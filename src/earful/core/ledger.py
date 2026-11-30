@@ -31,6 +31,7 @@ WITNESSES: dict[str, tuple[str, ...]] = {
     ),
     "voice": ("tts.synthesized",),
     "model": ("llm.request", "llm.response"),
+    "memory": ("memory.committed",),
     "tools": ("tool.called", "tool.returned", "tool.raised", "tool.cancelled"),
     "sink": (
         "sink.pause",
@@ -58,7 +59,7 @@ HARNESS_KINDS = ("run.start", "history.final", "run.end")
 DEFAULT_ID_PATTERN = re.compile(r"\b([A-Za-z][A-Za-z_]*_)[0-9a-f]{12}\b")
 # Where a framework's own identifier is recorded: a chat item's id and a speech's.
 FRAMEWORK_ID_FIELDS = ("id", "speech_id")
-_LISTS_CONTEXT_ITEMS = ("llm.request", "history.final")
+_LISTS_CONTEXT_ITEMS = ("llm.request", "history.final", "memory.committed")
 
 
 def _canonical(value: Any) -> str:

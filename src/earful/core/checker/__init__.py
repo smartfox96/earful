@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..ledger import session_scope
 from ..schema import validity
@@ -25,12 +25,28 @@ from .report import (
 )
 from .view import View
 
+if TYPE_CHECKING:
+    from ..temporal import Expectation
+
 _CHECKS: dict[str, Callable[[View, Any], ContractResult]] = {
     name: import_module(f"{__name__}.{name.lower()}").check for name in DECLARED
 }
 
 
-def check(events: list[dict[str, Any]]) -> Report:
+def _check_expectations(
+    events: list[dict[str, Any]], expectations: Sequence[Expectation]
+) -> ContractResult:
+    verdicts = tuple(exp.evaluate(events) for exp in expectations)
+    outcomes = {v.outcome for v in verdicts}
+    outcome = next((o for o in (FAIL, UNOBSERVABLE, PASS) if o in outcomes), NOT_EXERCISED)
+    return ContractResult("expect", outcome, {}, verdicts)
+
+
+def check(
+    events: list[dict[str, Any]],
+    *,
+    expect: Sequence[Expectation] = (),
+) -> Report:
     """Check every contract against one run's ledger; an invalid run yields no results.
 
     Raises ``PolicyError`` for a declared policy value its contract does not define.
@@ -70,11 +86,14 @@ def check(events: list[dict[str, Any]]) -> Report:
             unapplied=unapplied,
         )
     view = View(events)
+    results = judge(events, view)
+    if expect:
+        results["expect"] = _check_expectations(events, expect)
     return Report(
         run=run,
         valid=True,
         invalid=(),
-        results=judge(events, view),
+        results=results,
         tool_errors=errors,
         app_errors=app_errors,
         unheard=tuple(

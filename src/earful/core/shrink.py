@@ -10,7 +10,7 @@ from typing import Any, TypeVar
 
 from . import case as cases
 from .case import Variable
-from .predicate import Predicate
+from .predicate import ExpectationPredicate, Predicate
 from .search import DELAY_LIMIT_US, Run, Runner, Spent, Window, window
 
 T = TypeVar("T")
@@ -349,7 +349,8 @@ def shrink(
     """Reduce ``case`` towards ``author``, the scenario as written, while it still breaks
     ``predicate``. Once ``max_runs`` is spent, returns what it has with ``complete`` false.
     Raises ``ValueError`` if ``case`` does not break ``predicate`` to begin with."""
-    runner = run if isinstance(run, Runner) else Runner(run)
+    expect = (predicate.expectation,) if isinstance(predicate, ExpectationPredicate) else ()
+    runner = run if isinstance(run, Runner) else Runner(run, expect=expect)
     start = runner.runs
     if cases.validate(case) or not runner.breaks(case, predicate):
         raise ValueError(f"the case does not break {predicate}; there is nothing to reduce")

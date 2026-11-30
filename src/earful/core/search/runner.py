@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import case as cases
 from ..checker import check
 from ..ledger import ledger_hash
 from ..predicate import Predicate, failures
+
+if TYPE_CHECKING:
+    from ..temporal import Expectation
 
 Event = dict[str, Any]
 Run = Callable[[cases.Case], list[Event]]
@@ -54,9 +57,9 @@ class Outcome:
         return self.error if self.error is not None else "; ".join(self.invalid)
 
 
-def judged(case: cases.Case, events: list[Event]) -> Outcome:
+def judged(case: cases.Case, events: list[Event], *, expect: Sequence[Expectation] = ()) -> Outcome:
     """What the ledger of running ``case`` comes to. An invalid run has no failures."""
-    report = check(events)
+    report = check(events, expect=expect)
     if not report.valid:
         return Outcome(
             case,
@@ -78,7 +81,9 @@ def judged(case: cases.Case, events: list[Event]) -> Outcome:
     )
 
 
-def attempt(run: Run, case: cases.Case) -> tuple[Outcome, list[Event] | None]:
+def attempt(
+    run: Run, case: cases.Case, *, expect: Sequence[Expectation] = ()
+) -> tuple[Outcome, list[Event] | None]:
     """Run and check a case. A refused case or a run that raises is recorded, with no ledger.
     An explicit refusal, a process exit or an operating system failure is recorded as a refusal."""
     try:
@@ -89,12 +94,12 @@ def attempt(run: Run, case: cases.Case) -> tuple[Outcome, list[Event] | None]:
         return Outcome(case, refused=str(exc) or type(exc).__name__), None
     except Exception as exc:  # noqa: BLE001
         return Outcome(case, error=f"{type(exc).__name__}: {exc}"), None
-    outcome = judged(case, events)
+    outcome = judged(case, events, expect=expect)
     return outcome, events if outcome.ran else None
 
 
-def evaluate(run: Run, case: cases.Case) -> Outcome:
-    return attempt(run, case)[0]
+def evaluate(run: Run, case: cases.Case, *, expect: Sequence[Expectation] = ()) -> Outcome:
+    return attempt(run, case, expect=expect)[0]
 
 
 # How a batch of runs is carried out: ``map``, or a process pool's ``map``.
@@ -104,8 +109,9 @@ Each = Callable[..., Iterable[Any]]
 class Runner:
     """Runs each case once, however often it is asked for, and counts the runs by purpose."""
 
-    def __init__(self, run: Run) -> None:
+    def __init__(self, run: Run, *, expect: Sequence[Expectation] = ()) -> None:
         self.run = run
+        self.expect: tuple[Expectation, ...] = tuple(expect)
         self.runs = 0
         self.purpose = "other"  # what the runs made now are for
         self.by_purpose: dict[str, int] = {}
@@ -135,7 +141,16 @@ class Runner:
     def many(self, wanted: list[cases.Case], each: Each = map) -> list[Outcome]:
         keys = [cases.canonical(case) for case in wanted]
         todo = {key: case for key, case in zip(keys, wanted) if key not in self._seen}
-        for key, outcome in zip(todo, each(partial(evaluate, self.run), list(todo.values()))):
+        if self.expect and each is not map:
+            # Evaluate custom expectations in the parent process so closures need not be pickled.
+            self.ledgers(list(todo.values()), each)
+            return [self._seen[key] for key in keys]
+        fn = (
+            partial(evaluate, self.run, expect=self.expect)
+            if self.expect
+            else partial(evaluate, self.run)
+        )
+        for key, outcome in zip(todo, each(fn, list(todo.values()))):
             self._seen[key] = outcome
             self._counted()
         return [self._seen[key] for key in keys]
@@ -147,7 +162,21 @@ class Runner:
         """The ledger of each case, or None for a case whose run cannot be judged."""
         keys = [cases.canonical(case) for case in wanted]
         todo = {key: case for key, case in zip(keys, wanted) if key not in self._ledgers}
-        attempts = each(partial(attempt, self.run), list(todo.values()))
+        if self.expect and each is not map:
+            attempts = each(partial(attempt, self.run), list(todo.values()))
+            for key, (outcome, events) in zip(todo, attempts):
+                if events is not None:
+                    outcome = judged(todo[key], events, expect=self.expect)
+                self._ledgers[key] = events
+                self._seen.setdefault(key, outcome)
+                self._counted()
+            return [self._ledgers[key] for key in keys]
+        fn = (
+            partial(attempt, self.run, expect=self.expect)
+            if self.expect
+            else partial(attempt, self.run)
+        )
+        attempts = each(fn, list(todo.values()))
         for key, (outcome, events) in zip(todo, attempts):
             self._ledgers[key] = events
             self._seen.setdefault(key, outcome)

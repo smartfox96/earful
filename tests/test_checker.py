@@ -154,7 +154,9 @@ CHECKER = Path(__file__).resolve().parents[1] / "src" / "earful" / "core" / "che
 def test_the_rules_that_can_break_are_those_the_checker_names(fixed):
     assert list(RULES) == list(POLICIES) == list(check(fixed).results)
     for contract, rules in RULES.items():
-        source = (CHECKER / f"{contract.lower()}.py").read_text()
+        module = contract.lower()
+        paths = [CHECKER / f"{module}.py", *CHECKER.glob(f"{module}_*.py")]
+        source = "\n".join(path.read_text() for path in paths)
         named = set(re.findall(r'Finding\(\s*"([^"]+)"', source))
         named |= set(re.findall(r'"(milestone \d)"', source))
         assert named == set(rules), contract
@@ -254,7 +256,7 @@ def test_a_verdict_cites_the_events_and_witnesses_it_rests_on(affected):
     assert failed.witnesses == ("backend",)
     assert all("framework" not in v.witnesses for r in report.results.values() for v in r.verdicts)
     json.dumps(report.to_json())  # the whole report is plain JSON
-    assert report.to_json()["contracts"] == "earful.contracts/2"
+    assert report.to_json()["contracts"] == "earful.contracts/3"
 
 
 @pytest.mark.parametrize(
@@ -543,37 +545,6 @@ def test_a3_can_time_the_claim_at_the_start_of_its_first_word(fixed):
     started = of(fixed, "playout.started", 1)["t_us"]
     report = check(declare(fixed, A3={"claim_point": "span_start"}))
     assert report.results["A3"].verdicts[0].measures["claim_heard_us"] == started
-
-
-def test_a3_and_m1_are_unobservable_when_the_audio_cannot_be_attributed(fixed):
-    """The unmatched text may be the reply still unspoken, altered on its way to the voice."""
-    synthesized = of(fixed, "tts.synthesized", 1)["data"]
-    synthesized.update(call=None, attribution="none", candidates=[])
-    report = check(fixed)
-    assert report.outcome("A3") == UNOBSERVABLE
-    assert [v.outcome for v in report.results["M1"].verdicts] == [PASS, UNOBSERVABLE, UNOBSERVABLE]
-    assert report.lost() == [
-        "A3/audio-unattributed",
-        "L1/audio-unattributed",
-        "M1/audio-unattributed",
-    ]
-
-
-def test_a_text_the_application_spoke_that_shares_no_word_with_a_reply_is_judged_as_its_own(
-    fixed,
-):
-    """The voice spoke four words that cannot be "Your table is booked." altered: the text is
-    the application's own, and the reply was never voiced."""
-    synthesized = of(fixed, "tts.synthesized", 1)["data"]
-    synthesized.update(
-        call=None, attribution="none", candidates=[], text="Wonderful evening ahead, friends."
-    )
-    report = check(fixed)
-    assert report.lost() == []
-    verdicts = {json.dumps(v.instance): v for v in report.results["M1"].verdicts}
-    assert verdicts['{"reply": 2}'].findings[0].rule == "rule 4"  # remembered, never voiced
-    spoken = verdicts['{"utterance": 2}']
-    assert spoken.outcome == FAIL and spoken.findings[0].rule == "rule 2"  # heard, not remembered
 
 
 def remembered(events, call):
@@ -2255,7 +2226,7 @@ def test_every_missing_verdict_carries_a_code_of_its_contract_and_kind():
     lost = verdict("L1", {}, "", missing=[ended, ("tool-unwitnessed", "not witnessed")])
     assert lost.outcome == UNOBSERVABLE and [f.rule for f in lost.findings] == ["unobservable"] * 2
     assert [f.lost for f in lost.findings] == [False, True]
-    failed = verdict("L1", {}, "", findings=[Finding("milestone 1", "")], missing=[ended])
+    failed = verdict("L1", {}, "", findings=[Finding("milestone 3", "")], missing=[ended])
     assert failed.outcome == FAIL and [f.code for f in failed.findings] == [None]
     with pytest.raises(ValueError, match="A2 has no code 'run-ended'; its codes are"):
         verdict("A2", {}, "", missing=[ended])
@@ -2274,7 +2245,7 @@ def test_every_missing_verdict_carries_a_code_of_its_contract_and_kind():
 def test_a_contract_is_its_worst_verdict_and_nothing_to_judge_is_the_least(outcomes, contract):
     made = {
         PASS: {},
-        FAIL: {"findings": [Finding("milestone 1", "")]},
+        FAIL: {"findings": [Finding("milestone 3", "")]},
         UNOBSERVABLE: {"missing": [("tool-unwitnessed", "")]},
         NOT_EXERCISED: {"missing": [("run-ended", "")]},
     }

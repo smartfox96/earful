@@ -129,7 +129,7 @@ def _scripted(case: Case, context: RunContext) -> _Scripted:
 
 
 def _built(
-    case: Case, s: _Scripted, errors: list[str]
+    case: Case, s: _Scripted, ledger: Ledger, errors: list[str]
 ) -> tuple[LLMContext, pipelines.Plan, dict[str, Any]]:
     """The bot's context, the pipeline as inspected, and the header of the run."""
     model, witness = s.model, s.witness
@@ -160,7 +160,7 @@ def _built(
     if history:
         header["history"] = history
     model.listed = frozenset(witness.names)
-    memory = Memory(context, errors, s.voice.spoken_for)
+    memory = Memory(context, errors, s.voice.spoken_for, ledger=ledger)
     memory.seed()
     memory.watch(plan.user, plan.assistant)
     model.memory = memory

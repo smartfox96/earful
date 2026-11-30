@@ -66,6 +66,9 @@ def _tap(
     def item_added(e: Any) -> dict[str, Any]:
         if e.item.type == "message" and e.item.role == "user":
             memory.on_user_item_added(e.item)
+        elif e.item.type == "message" and e.item.role == "assistant":
+            committed = memory.items([e.item])[0]
+            ledger.append("llm", "memory.committed", item=committed)
         return {"item": summarize_item(e.item)}
 
     def speech_created(e: Any) -> dict[str, Any]:

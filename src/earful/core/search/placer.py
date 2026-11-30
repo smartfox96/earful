@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import os
 import random
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .. import case as cases
 from ..case import Variable
 from .coverage import Exploration, Plan, Tried, Unread
 from .runner import Each, Event, Outcome, Run, Runner
+
+if TYPE_CHECKING:
+    from ..temporal import Expectation
 from .space import (
     _MOVED_BY,
     DELAY_LIMIT_US,
@@ -126,6 +130,7 @@ def explore(
     each: Each = map,
     max_runs: int | None = None,
     planned: Callable[[Plan], None] | None = None,
+    expect: Sequence[Expectation] = (),
 ) -> Exploration:
     """Search ``case`` for the timings and faults at which it breaks a contract.
 
@@ -145,7 +150,7 @@ def explore(
     ):
         if type(value) is not int or value < least:
             raise ValueError(f"{name} is a number of microseconds, at least {least}; got {value!r}")
-    runner = Runner(run)
+    runner = Runner(run, expect=expect)
     runner.purpose = "read"
     events = runner.ledger(case)
     original = runner.outcome(case)

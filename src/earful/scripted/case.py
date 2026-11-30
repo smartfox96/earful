@@ -10,6 +10,7 @@ from typing import Any, get_args
 from ..core import case_rules as rules
 from ..core.backend import FAULTS, BackendMode, Effect
 from ..core.checker.policy import parse_all
+from ..core.context_policy import ContextPolicy
 from ..core.timebase import seconds, to_us
 from .model import Policy
 from .world import UserSpeech
@@ -80,6 +81,7 @@ class Case(Application):
     backend_mode: BackendMode = "plain"
     seconds_per_letter: float = 0.06  # the scripted voice: a five-letter word takes 0.3 s
     tts_ttfb: float = 0.2
+    context_policy: ContextPolicy = field(default_factory=ContextPolicy)
 
 
 @dataclass

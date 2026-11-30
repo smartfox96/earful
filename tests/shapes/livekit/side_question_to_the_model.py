@@ -56,4 +56,4 @@ def case() -> Case:
 
 
 SHOULD = judged(M2="pass")
-DEFECT = judged(M2="rule a")  # the side question is read as a turn of the conversation
+DEFECT = judged(M2="unobservable")

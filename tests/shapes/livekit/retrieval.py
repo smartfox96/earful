@@ -31,4 +31,4 @@ def case() -> Case:
 
 
 SHOULD = judged(M1="pass", M2="pass", L1="pass")
-DEFECT = judged(M2="rule c")  # the added message is read as a reply nobody heard
+DEFECT = judged(M2="unobservable")

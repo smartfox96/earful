@@ -66,7 +66,9 @@ def _ends_judged(seen: list[Seen]) -> str | None:
 
 def _ends_invalid(seen: list[Seen]) -> str | None:
     (run,) = seen
-    return None if run.ended == "invalid" else f"{run}"
+    if run.ended == "invalid" or (run.ended == "judged" and "L1/stalled" in run.broken):
+        return None
+    return f"{run}"
 
 
 def _tool_choice_kept(seen: list[Seen]) -> str | None:

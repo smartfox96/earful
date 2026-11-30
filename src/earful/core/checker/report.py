@@ -40,6 +40,7 @@ CODES: dict[str, str] = {
     "no-stable-text": LOST,
     "tool-unwitnessed": LOST,
     "work-pending": LOST,
+    "undeclared-context-transform": LOST,
 }
 MISSING: dict[str, tuple[str, ...]] = {name: c.codes for name, c in DECLARED.items()}
 
@@ -80,7 +81,13 @@ def allowed(allow: Iterable[Predicate | str] | str) -> set[str]:
     """The rules a caller lets break, each as ``CONTRACT/RULE`` text.
     Raises ``ValueError`` for a rule that does not exist."""
     names = [allow] if isinstance(allow, str) else [str(one) for one in allow]
-    return {"/".join(parse_rule(name)) for name in names}
+    out: set[str] = set()
+    for name in names:
+        if name.startswith("expect/") and len(name) > len("expect/"):
+            out.add(name)
+        else:
+            out.add("/".join(parse_rule(name)))
+    return out
 
 
 def required(require: Iterable[str] | str) -> list[str]:

@@ -3,15 +3,81 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from .report import Finding
 from .view import ToolInvocation, View
 
 _TOOL_ITEMS = {"function_call": "call", "function_call_output": "result"}
+_TRUNC_SUFFIX = re.compile(
+    r"(?:\s*(?:\.\.\.|…))?\s*(?:\[truncated\]|\(truncated\)|<truncated>)\s*$|(?:\s*(?:\.\.\.|…))+\s*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_truncation(text: str) -> str:
+    return _TRUNC_SUFFIX.sub("", text.rstrip()).rstrip()
+
+
+def _str_prefix_match(got: str, expected: str) -> bool:
+    if got == expected:
+        return True
+    if not got.strip():
+        return not expected.strip()
+    stem = _strip_truncation(got)
+    return bool(stem) and len(stem) <= len(expected) and expected.startswith(stem)
+
+
+def _json_subset(got: Any, expected: Any) -> bool:
+    if type(got) is not type(expected):
+        return False
+    if isinstance(got, dict):
+        if expected and not got:
+            return False
+        return all(k in expected and _json_subset(v, expected[k]) for k, v in got.items())
+    if isinstance(got, list):
+        if expected and not got:
+            return False
+        if len(got) > len(expected):
+            return False
+        return all(_json_subset(g, e) for g, e in zip(got, expected, strict=False))
+    if isinstance(got, str):
+        return _str_prefix_match(got, expected)
+    return bool(got == expected)
+
+
+def _compact_matches(got: str, expected: str) -> bool:
+    if not expected.strip():
+        return not got.strip()
+    if not got.strip():
+        return False
+    try:
+        got_json = json.loads(got)
+        exp_json = json.loads(expected)
+    except ValueError:
+        return _str_prefix_match(got, expected)
+    if isinstance(got_json, (dict, list)) and isinstance(exp_json, (dict, list)):
+        return _json_subset(got_json, exp_json)
+    return _str_prefix_match(got, expected)
+
+
+def _tool_output_matches(view: View, shown: dict[str, Any], expected: str) -> bool:
+    if shown.get("context_op"):
+        return True
+    got = shown["output"]
+    if got == expected:
+        return True
+    cp = view.context_policy
+    if cp.redact_patterns and got == cp.redact(expected):
+        return True
+    if cp.compact_tool_outputs and isinstance(got, str):
+        return _compact_matches(got, expected)
+    return False
 
 
 def _tool_call(
+    view: View,
     context: Any,
     tool: ToolInvocation,
     call_id: str,
@@ -27,19 +93,24 @@ def _tool_call(
         returned = None  # returned once the framework had ended the conversation
     calls = context.places("function_call", call_id)
     outputs = context.places("function_call_output", call_id)
+    if (
+        context.window_cutoff_seq is not None
+        and tool.called["seq"] < context.window_cutoff_seq
+        and not calls
+        and not outputs
+    ):
+        return False  # evicted cleanly before the active sliding window / fresh handoff boundary
     if returned and returned["t_us"] == event["t_us"] and later_turn:
-        # Requested for a later turn the instant the tool returned: no order is owed.
         returned = None
     handed_over = bool(returned and returned["data"].get("handoff"))
     if handed_over and not owed and not calls and not outputs:
-        return False  # the application builds the context of the agent handed over to
+        return False
     if not returned and not calls and not outputs:
         return False
     context.used += [tool.called, done]
     seqs = tuple(e["seq"] for e in (tool.called, done, event) if e is not None)
     name = f"{tool.name} ({call_id})"
     state = "finished" if done is not None else "was called"
-    # Only a call that returned is owed its call and result; none may be shown twice.
     if len(calls) > 1 or len(outputs) > 1 or (returned and (not calls or not outputs)):
         context.findings.append(
             Finding(
@@ -55,11 +126,10 @@ def _tool_call(
             Finding("rule d", f"the result of {name} comes before its call", seqs)
         )
     if not returned:
-        # A result shown for a running or cancelled call is a stand-in and is not judged.
         return bool(outputs) and (done is None or done["kind"] == "tool.cancelled")
     shown = context.items[outputs[0]]
     if shown["is_error"] and handed_over:
-        return True  # the framework's account of a handoff it did not make
+        return True
     if shown["is_error"]:
         context.findings.append(
             Finding(
@@ -70,7 +140,7 @@ def _tool_call(
         context.unknown.append(
             ("no-stable-text", f"the value {name} returned has no stable text form to compare")
         )
-    elif shown["output"] != returned["data"]["text"]:
+    elif not _tool_output_matches(view, shown, returned["data"]["text"]):
         context.findings.append(
             Finding(
                 "rule d",
@@ -83,8 +153,6 @@ def _tool_call(
 
 
 def _owes_a_handoff(view: View, context: Any, tool: ToolInvocation) -> bool:
-    """Whether ``context`` is owed a call that handed the session over: the model call that
-    follows it up, if it asked for one, and the final history."""
     done = tool.outcome
     if context.event["kind"] == "history.final" or done is None or not done["data"].get("handoff"):
         return True
@@ -110,13 +178,11 @@ def tool_calls(view: View, context: Any, by_request: dict[int, Any]) -> int:
             and tool.outcome is not None
             and tool.outcome["t_us"] >= view.closed_us
         )
-        stand_ins += _tool_call(context, tool, tool.call_id, later_turn, owed, after_close)
+        stand_ins += _tool_call(view, context, tool, tool.call_id, later_turn, owed, after_close)
     return stand_ins
 
 
 def _unlinked(view: View, context: Any, tool: ToolInvocation) -> None:
-    """Rule d cannot follow a tool that ran without a call id if the model asked for a call of
-    it that nothing else answered. With no such call, the application ran it itself."""
     asked = [
         call_id
         for call_id, call in view.asked.items()
@@ -129,31 +195,63 @@ def _unlinked(view: View, context: Any, tool: ToolInvocation) -> None:
         context.unknown.append(("tool-unwitnessed", why))
 
 
+def _synthetic_call_ids(view: View, context: Any) -> set[str]:
+    """Call IDs appearing in ``context`` as ``function_call`` items that the model never made."""
+    seq = context.event["seq"]
+    out: set[str] = set()
+    for item in context.items:
+        if item["type"] != "function_call":
+            continue
+        call_id = item["call_id"]
+        asked = view.request_of.get(call_id)
+        if asked is None or asked.answer["seq"] > seq:
+            out.add(call_id)
+    return out
+
+
 def unrun_results(view: View, context: Any) -> int:
     """Rule d: a result for a call no tool had received. Counts the calls the framework refused."""
     refused = 0
     event = context.event
+    cp = view.context_policy
+    synthetic = _synthetic_call_ids(view, context)
     for index, item in enumerate(context.items):
         if item["type"] != "function_call_output":
             continue
-        invocation = view.invocation_of.get(item["call_id"])
+        call_id = item["call_id"]
+        invocation = view.invocation_of.get(call_id)
         if invocation is not None and invocation.called["seq"] < event["seq"]:
             continue  # judged with its call
+        if item.get("context_op"):
+            continue
+        if invocation is None and call_id in synthetic:
+            if cp.allow_synthetic_tools:
+                continue
+            context.unknown.append(
+                (
+                    "undeclared-context-transform",
+                    (
+                        f"item {index} is a synthetic tool output for {call_id!r}, a call the "
+                        "model never made; set ContextPolicy(allow_synthetic_tools=True) or "
+                        "mark it with earful.mark_context() if intentional"
+                    ),
+                )
+            )
+            continue
         if invocation is None and item["is_error"]:
-            # The framework answered a call no tool received: its own account, not judged.
             refused += 1
         elif invocation is None and item.get("name") not in view.witnessed_tools:
             context.unknown.append(
                 (
                     "tool-unwitnessed",
-                    f"no witnessed tool call is behind result {item['call_id']!r}",
+                    f"no witnessed tool call is behind result {call_id!r}",
                 )
             )
         else:
             context.findings.append(
                 Finding(
                     "rule d",
-                    f"item {index} is a result for {item['call_id']!r}, a call no "
+                    f"item {index} is a result for {call_id!r}, a call no "
                     "witnessed tool had received",
                     (event["seq"],),
                 )
@@ -162,7 +260,6 @@ def unrun_results(view: View, context: Any) -> int:
 
 
 def _same_arguments(shown: str, asked: str) -> bool:
-    """Whether two argument texts are equal, as text or as JSON written out again."""
     if shown == asked:
         return True
     try:
@@ -172,24 +269,30 @@ def _same_arguments(shown: str, asked: str) -> bool:
 
 
 def as_asked(view: View, context: Any) -> None:
-    """Rule f: a call item or a result item is of a call the model made, as it made it."""
+    """Rule f: a call item or a result item is of a call the model made, as it made it;
+    uncorrelated synthetic tool calls require ``allow_synthetic_tools`` or ``context_op``."""
     event = context.event
+    cp = view.context_policy
     for index, item in enumerate(context.items):
         if item["type"] not in _TOOL_ITEMS:
             continue
         call_id = item["call_id"]
         asked = view.request_of.get(call_id)
         if asked is None or asked.answer["seq"] > event["seq"]:
-            if item["type"] == "function_call":
-                context.findings.append(
-                    Finding(
-                        "rule f",
-                        f"item {index} is {item['name']} ({call_id!r}), a call the model "
-                        "had not made",
-                        (event["seq"],),
+            if item["type"] == "function_call" and not item.get("context_op"):
+                if cp.allow_synthetic_tools:
+                    continue
+                context.unknown.append(
+                    (
+                        "undeclared-context-transform",
+                        (
+                            f"item {index} is a synthetic tool call {item['name']} ({call_id!r}) "
+                            "the model never made; set ContextPolicy(allow_synthetic_tools=True) "
+                            "or mark it with earful.mark_context() if intentional"
+                        ),
                     )
                 )
-            continue  # a result for such a call is rule d's
+            continue
         made = view.asked[call_id]
         context.used.append(asked.answer)
         seqs = (asked.answer["seq"], event["seq"])

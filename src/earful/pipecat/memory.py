@@ -18,6 +18,8 @@ from pipecat.frames.frames import (
 from pipecat.processors.aggregators import async_tool_messages
 from pipecat.processors.aggregators.llm_context import LLMStandardMessage
 
+from ..core.context_policy import context_op_of
+from ..core.ledger import Ledger
 from . import seams
 
 CALL = "earful_call"  # in the metadata of a response's start frame: its model call
@@ -30,8 +32,14 @@ SpokenFor = Callable[[str | None], tuple[int | None, int | None]]
 class Memory:
     """Assigns stable IDs to messages in one LLMContext and tracks observed reply/speech lineage."""
 
-    def __init__(self, context: Any, errors: list[str], spoken_for: SpokenFor) -> None:
-        self._context, self._errors = context, errors
+    def __init__(
+        self,
+        context: Any,
+        errors: list[str],
+        spoken_for: SpokenFor,
+        ledger: Ledger | None = None,
+    ) -> None:
+        self._context, self._errors, self._ledger = context, errors, ledger
         self._spoken_for = spoken_for  # voice context_id -> (call, utterance)
         self._ids: dict[int, tuple[str, Any]] = {}  # id(message) -> (item id, message ref)
         self._known: set[int] = set()  # id(message) already accounted for
@@ -74,6 +82,21 @@ class Memory:
             committed = self._stopped.pop(0)
             if message.interrupted:
                 self.interrupted.add(committed)
+            if self._ledger is not None and committed in self._ids:
+                item_id, msg = self._ids[committed]
+                text = message.content if isinstance(message.content, str) else ""
+                item: dict[str, Any] = {
+                    "type": "message",
+                    "id": item_id,
+                    "role": "assistant",
+                    "text": text,
+                    "interrupted": bool(message.interrupted),
+                    "parts": self.parts_for(msg, text),
+                }
+                op = context_op_of(msg)
+                if op is not None:
+                    item["context_op"] = op
+                self._ledger.append("llm", "memory.committed", item=item)
 
     def _hook(self, processor: Any, event: str, handler: Callable[[Any, Frame], None]) -> None:
         errors = self._errors
@@ -241,16 +264,18 @@ def summarize(
                 text = deferred.result
             if text == IN_PROGRESS:
                 continue  # no result yet; the summaries have no word for that
-            items.append(
-                {
-                    "type": "function_call_output",
-                    "id": key,
-                    "name": names.get(call_id or ""),
-                    "output": text,
-                    "call_id": call_id,
-                    "is_error": call_id in error_results and error_results[call_id] == text,
-                }
-            )
+            out_item: dict[str, Any] = {
+                "type": "function_call_output",
+                "id": key,
+                "name": names.get(call_id or ""),
+                "output": text,
+                "call_id": call_id,
+                "is_error": call_id in error_results and error_results[call_id] == text,
+            }
+            op = context_op_of(message)
+            if op is not None:
+                out_item["context_op"] = op
+            items.append(out_item)
             continue
         if text:
             item: dict[str, Any] = {
@@ -264,19 +289,24 @@ def summarize(
                 item["parts"] = memory.parts_for(message, text) if memory is not None else []
             elif role == "user":
                 item["speeches"] = memory.speeches.get(id(message), []) if memory else []
+            op = context_op_of(message)
+            if op is not None:
+                item["context_op"] = op
             items.append(item)
         for n, call in enumerate(message.get("tool_calls") or [], 1):
             function = call.get("function", {})
             names[call.get("id", "")] = function.get("name")
-            items.append(
-                {
-                    "type": "function_call",
-                    "id": f"{key}/fnc_{n}" if key is not None else None,
-                    "name": function.get("name"),
-                    "arguments": function.get("arguments"),
-                    "call_id": call.get("id"),
-                }
-            )
+            call_item: dict[str, Any] = {
+                "type": "function_call",
+                "id": f"{key}/fnc_{n}" if key is not None else None,
+                "name": function.get("name"),
+                "arguments": function.get("arguments"),
+                "call_id": call.get("id"),
+            }
+            op = context_op_of(message) or context_op_of(call)
+            if op is not None:
+                call_item["context_op"] = op
+            items.append(call_item)
     return items
 
 

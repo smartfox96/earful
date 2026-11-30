@@ -15,7 +15,9 @@ except ModuleNotFoundError as exc:
 with _importing("pipecat-ai", _pc.__version__):
     from ..core.backend import BackendError, BackendTimeout, Effect, effect
     from ..core.checker import ContractFailure
-    from ..core.predicate import Predicate
+    from ..core.context_policy import ContextPolicy, context_op, mark_context
+    from ..core.predicate import ExpectationPredicate, Predicate
+    from ..core.temporal import Expectation, expect
     from ..scripted.case import Delay, Fault, Intent, InvalidRun
     from ..scripted.model import Claim, Policy, Reply, ToolCall
     from ..scripted.playbook import (
@@ -43,10 +45,13 @@ __all__ = [
     "Claim",
     "Condition",
     "Context",
+    "ContextPolicy",
     "ContractFailure",
     "Delay",
     "Effect",
     "Ends",
+    "Expectation",
+    "ExpectationPredicate",
     "Fault",
     "Intent",
     "InvalidRun",
@@ -60,10 +65,13 @@ __all__ = [
     "ToolResult",
     "UserSpeech",
     "WorkersUnavailable",
+    "context_op",
     "cross_check",
     "effect",
+    "expect",
     "explore",
     "keep",
+    "mark_context",
     "replay",
     "reply",
     "run",

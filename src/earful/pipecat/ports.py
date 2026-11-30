@@ -60,7 +60,7 @@ async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
     run.raised.tool_errors = s.witness.exceptions
     token = backends.install(s.backend)
     try:
-        context, plan, header = _built(case, s, errors)
+        context, plan, header = _built(case, s, ledger, errors)
         worker, tap = _worker(plan, s, ledger, errors, run.warnings, run.virtual)
         runner = WorkerRunner(handle_sigint=False)
         loop = asyncio.get_running_loop()

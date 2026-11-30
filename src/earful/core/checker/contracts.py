@@ -101,13 +101,14 @@ DECLARED: dict[str, Contract] = {
             title="Played vs. remembered",
             statement="What the agent remembers having said matches what was played.",
             policy=M1,
-            rules=("rule 2", "rule 3", "rule 4", "rule 5"),
+            rules=("rule 1", "rule 2", "rule 3", "rule 4", "rule 5"),
             codes=(
                 "run-ended",
                 "no-memory-after",
                 "memory-unaligned",
                 "handoff-context",
                 "history-before-playout",
+                "undeclared-context-transform",
             ),
             exercised_by="reply or spoken text whose playout finished or was abandoned",
         ),
@@ -118,7 +119,12 @@ DECLARED: dict[str, Contract] = {
             "order.",
             policy=M2,
             rules=("rule a", "rule b", "rule c", "rule d", "rule e", "rule f"),
-            codes=("no-stable-text", "tool-unwitnessed", "handoff-context"),
+            codes=(
+                "no-stable-text",
+                "tool-unwitnessed",
+                "handoff-context",
+                "undeclared-context-transform",
+            ),
             exercised_by="model call",
         ),
         Contract(
@@ -126,7 +132,7 @@ DECLARED: dict[str, Contract] = {
             title="Progress",
             statement="A turn that is owed a response gets one within its budget.",
             policy=L1,
-            rules=("milestone 1", "milestone 2", "milestone 3"),
+            rules=("milestone 3", "stalled"),
             codes=(
                 "run-ended",
                 "handoff-context",

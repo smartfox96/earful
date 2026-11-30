@@ -15,7 +15,9 @@ except ModuleNotFoundError as exc:
 with _importing("livekit-agents", _lk.__version__):
     from ..core.backend import BackendError, BackendTimeout, Effect, effect
     from ..core.checker import ContractFailure
-    from ..core.predicate import Predicate
+    from ..core.context_policy import ContextPolicy, context_op, mark_context
+    from ..core.predicate import ExpectationPredicate, Predicate
+    from ..core.temporal import Expectation, expect
     from ..scripted.playbook import (
         Condition,
         Context,
@@ -43,9 +45,12 @@ __all__ = [
     "ClockedSink",
     "Condition",
     "Context",
+    "ContextPolicy",
     "ContractFailure",
     "Delay",
     "Effect",
+    "Expectation",
+    "ExpectationPredicate",
     "Fault",
     "Intent",
     "InvalidRun",
@@ -59,11 +64,14 @@ __all__ = [
     "ToolResult",
     "UserSpeech",
     "WorkersUnavailable",
+    "context_op",
     "cross_check",
     "effect",
     "effect_tool",
+    "expect",
     "explore",
     "keep",
+    "mark_context",
     "replay",
     "reply",
     "run",

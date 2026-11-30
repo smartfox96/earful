@@ -70,5 +70,5 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# The added message is read as a turn of the user's.
-DEFECT = judged(M2="rule a")
+# The added user message is uncorrelated and undeclared under strict ContextPolicy().
+DEFECT = judged(M2="unobservable")

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
+from ..context_policy import ContextPolicy
 from .memory import Holds, holds
 from .playing import Playing
 from .records import (
@@ -48,6 +49,15 @@ class View(Playing):
         self.pending: list[str] = (
             list(self.end["data"].get("pending", ())) if self.end["kind"] == "run.end" else []
         )
+        self.stalled: bool = (
+            bool(self.end["data"].get("stalled")) if self.end["kind"] == "run.end" else False
+        )
+        self.stalled_reason: str | None = (
+            self.end["data"].get("stalled_reason") if self.end["kind"] == "run.end" else None
+        )
+        self.context_policy: ContextPolicy = ContextPolicy.from_json(
+            self.scenario.get("context_policy")
+        )
         self.origin: Event | None = None
         self.hangup: Event | None = None
         self.calls: dict[int, ModelCall] = {}
@@ -56,6 +66,7 @@ class View(Playing):
         self.tools: dict[int, ToolInvocation] = {}
         self.effects: dict[int, Effect] = {}
         self.commands: list[Event] = []
+        self.commits: list[Event] = []
         self.raised: list[Event] = []
         self.history: Event | None = None
         self.seeded: list[dict[str, Any]] = [dict(i) for i in self.scenario.get("history", [])]
@@ -109,6 +120,8 @@ class View(Playing):
                 self.effects[d["request"]].outcome = e
             elif kind == "effect.timed_out":
                 self.effects[d["request"]].timed_out = e
+            elif kind == "memory.committed":
+                self.commits.append(e)
             elif kind == "app.raised":
                 self.raised.append(e)
             elif kind == "history.final":
@@ -325,6 +338,15 @@ class View(Playing):
             ),
             key=lambda e: e["seq"],
         )
+
+    @cached_property
+    def committed(self) -> list[Shown]:
+        """Each assistant message recorded at its public framework commit hook."""
+        out: list[Shown] = []
+        for idx, event in enumerate(self.commits, 1):
+            items = [event["data"]["item"]]
+            out.append(Shown(f"commit {idx}", event, items, holds(items), None))
+        return out
 
     @cached_property
     def contexts(self) -> list[Shown]:

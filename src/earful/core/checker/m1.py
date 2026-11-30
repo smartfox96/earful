@@ -10,21 +10,44 @@ from .report import ContractResult, Finding, result, verdict
 from .view import Playout, Shown, Spoken, View
 
 
+def _window_evicted(view: View, item: Spoken, context: Shown) -> bool:
+    """Whether ``item`` was born before the oldest retained turn of a declared sliding window."""
+    if view.context_policy.window != "sliding" or context.call is None:
+        return False
+    retained_seqs: list[int] = []
+    by_index = {s.index: s for s in view.speeches}
+    for _idx, speech_index in context.holds.speeches:
+        speech = by_index.get(speech_index)
+        if speech is not None and speech.final is not None:
+            retained_seqs.append(speech.final["seq"])
+    for key in context.holds.said:
+        spoken = view.spoken_by_key.get(key)
+        if spoken is not None:
+            retained_seqs.append(spoken.born["seq"])
+    if not retained_seqs:
+        return False
+    return item.born["seq"] < min(retained_seqs)
+
+
 def _judged_in(view: View, item: Spoken, playout: Playout) -> tuple[list[Shown], list[str]]:
-    """The contexts that must agree with what was played of it, and the flags that say which."""
+    """The commit points and contexts that must agree with what was played of ``item``."""
     calls = [c for c in view.contexts if c.call is not None]
     history = [c for c in view.contexts if c.call is None]
+    commits = [c for c in view.committed if item.key in c.holds.said]
     if playout.settled is None:
-        # No audio of it reached the sink, so it is owed absence from the moment it came to be.
         after = item.born["seq"]
         flags = ["never_reached_the_output", "judged_on_final_history"]
-        return [c for c in calls if c.event["seq"] > after] + history, flags
+        selected_commits = [c for c in commits if c.event["seq"] > after]
+        return selected_commits + [c for c in calls if c.event["seq"] > after] + history, flags
     after = playout.settled["seq"]
+    selected_commits = [c for c in commits if c.event["seq"] > after]
     following = [c for c in calls if c.event["seq"] > after]
     if following:
-        return following, []
-    # The final history counts only if it was read after the playout finished.
-    return [c for c in history if c.event["seq"] > after], ["judged_on_final_history"]
+        return selected_commits + following, []
+    hist = [c for c in history if c.event["seq"] > after]
+    if hist:
+        return selected_commits + hist, ["judged_on_final_history"]
+    return selected_commits, []
 
 
 def _compare(
@@ -37,9 +60,12 @@ def _compare(
     context: Shown,
 ) -> tuple[dict[str, Any], list[Finding]]:
     words, played, cut = item.words, playout.played, playout.cut
-    whole, partly = held_words(words, text) if text else (0, 0)
+    cp = view.context_policy
+    # When redact_patterns are declared, measure word counts against the redacted spoken text.
+    effective_text = cp.redact(item.text) if cp.redact_patterns else item.text
+    effective_words = effective_text.split() if cp.redact_patterns else words
+    whole, partly = held_words(effective_words, text) if text else (0, 0)
     remembered = whole + partly
-    # Positive drift: memory is ahead. The cut word may be remembered, whole or in part, or not.
     if remembered > played + cut:
         drift = view.end_us(item, remembered) - view.end_us(item, played + cut)
     elif whole < played:
@@ -57,6 +83,16 @@ def _compare(
     }
     findings: list[Finding] = []
     seqs = (context.event["seq"],)
+    if text is not None and not plain(effective_text).startswith(plain(text)):
+        findings.append(
+            Finding(
+                "rule 1",
+                f"{label}: what it holds ({text!r}) is not a prefix of what was spoken "
+                f"({effective_text!r})",
+                seqs,
+            )
+        )
+        return row, findings
     if playout.first_audible_us is None:
         if text:
             findings.append(
@@ -68,11 +104,8 @@ def _compare(
                 )
             )
         return row, findings
-    # A stop landing as the last word ended leaves the audio whole, so either mark is right.
     cut_short = played < len(words) or playout.interrupted
     if not cut_short and not text:
-        # It played to its end, so the framework knew all of it was said: the tolerance, which
-        # covers its estimate of how much of a cut-off reply was heard, does not apply.
         findings.append(
             Finding(
                 "rule 2",
@@ -90,7 +123,6 @@ def _compare(
             )
         )
     if not played and whole == len(words) > cut and drift <= policy.ahead_us:
-        # No word of it played whole, so no estimate of what was heard can reach all of it.
         findings.append(
             Finding(
                 "rule 3",
@@ -147,6 +179,7 @@ def _handoff_explains(view: View, item: Spoken, context: Shown) -> bool:
 
 def check(view: View, policy: policies.M1) -> ContractResult:
     verdicts = []
+    cp = view.context_policy
     for item in view.spoken:
         playout = view.playouts[item.key]
         instance = item.instance
@@ -170,7 +203,7 @@ def check(view: View, policy: policies.M1) -> ContractResult:
         if view.stopped_as_it_ended(playout, len(item.words)):
             flags.append("stopped_as_it_ended")
         if playout.outlasted_hangup:
-            flags.append("played_on_after_the_hangup")  # judged on what the user heard
+            flags.append("played_on_after_the_hangup")
             base.append(view.hangup)
         findings, rows = [], []
         unknown: list[tuple[str, str]] = []
@@ -179,9 +212,16 @@ def check(view: View, policy: policies.M1) -> ContractResult:
             text: str | None = None
             marked: bool | None = None
             if item.key in held.said:
+                first_idx = held.first(item.key)
+                if first_idx is not None and context.items[first_idx].get("context_op"):
+                    continue
                 text = held.remembered(item.key)
-                marked = bool(context.items[held.first(item.key) or 0].get("interrupted"))
+                marked = bool(context.items[first_idx or 0].get("interrupted"))
+            if text is None and _window_evicted(view, item, context):
+                continue
             if text is None and played and _handoff_explains(view, item, context):
+                if cp.handoff == "fresh_allowed":
+                    continue
                 unknown.append(
                     (
                         "handoff-context",
@@ -192,14 +232,49 @@ def check(view: View, policy: policies.M1) -> ContractResult:
                     )
                 )
                 continue
-            if text is not None and not plain(item.text).startswith(plain(text)):
-                unknown.append(
+            if (
+                text is None
+                and context.event["kind"] in ("llm.request", "history.final")
+                and context.holds.unsaid
+            ):
+                effective = cp.redact(item.text) if cp.redact_patterns else item.text
+                cut_short = played < len(item.words) or playout.interrupted
+                marked_match = next(
                     (
-                        "memory-unaligned",
-                        f"{context.label}: what it holds of it is not how it begins (M2, rule c)",
-                    )
+                        context.items[i]
+                        for i in context.holds.unsaid
+                        if context.items[i].get("context_op")
+                        and context.items[i].get("text")
+                        and (
+                            plain(effective).startswith(plain(context.items[i].get("text") or ""))
+                            if cut_short
+                            else plain(context.items[i].get("text") or "") == plain(effective)
+                        )
+                    ),
+                    None,
                 )
-                continue
+                if marked_match is not None:
+                    text = marked_match.get("text")
+                    marked = bool(marked_match.get("interrupted"))
+                elif not cp.allow_synthetic_turns:
+                    unmarked = [
+                        i
+                        for i in context.holds.unsaid
+                        if not context.items[i].get("context_op") and context.items[i].get("text")
+                    ]
+                    if unmarked:
+                        unknown.append(
+                            (
+                                "undeclared-context-transform",
+                                (
+                                    f"{context.label}: uncorrelated assistant message(s) "
+                                    f"{unmarked} prevent checking whether this spoken reply was "
+                                    "preserved; mark intentional replacements with "
+                                    "earful.mark_context()"
+                                ),
+                            )
+                        )
+                        continue
             row, found = _compare(view, policy, item, playout, text, marked, context)
             rows.append(row)
             findings += found

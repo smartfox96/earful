@@ -88,6 +88,10 @@ def _items(walk: Walk, e: Event, where: str) -> None:
     walk.contexts.append((e, e["data"].get("items", [])))
 
 
+def _committed(walk: Walk, e: Event, where: str) -> None:
+    walk.contexts.append((e, [e["data"]["item"]]))
+
+
 def _llm_response(walk: Walk, e: Event, where: str) -> None:
     d, errors = e["data"], walk.errors
     if d["call"] not in walk.requests or d["call"] in walk.responses:
@@ -228,6 +232,7 @@ BY_KIND: dict[str, Callable[[Walk, Event, str], None]] = {
     "user.transcript_final": _user_event,
     "llm.request": _llm_request,
     "llm.response": _llm_response,
+    "memory.committed": _committed,
     "history.final": _items,
     "tts.synthesized": _tts_synthesized,
     "tool.called": _tool_called,

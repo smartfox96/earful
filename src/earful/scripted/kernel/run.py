@@ -11,6 +11,7 @@ from typing import TypeVar
 
 from ...core import case as cases
 from ...core.backend import EffectBackend
+from ...core.context_policy import active_marks
 from ...core.ledger import WITNESSES, Ledger, ledger_hash
 from ...core.schema import validity
 from ...core.timebase import to_us
@@ -50,6 +51,8 @@ class RunContext:
     stamp_errors: int = 0
     underruns: int = 0
     executor_calls: int | None = None
+    stalled: bool = False
+    stalled_reason: str | None = None
 
     def __post_init__(self) -> None:
         self.raised = Raised(self.ledger, self.errors)
@@ -95,6 +98,7 @@ def run(
             ledger, on_virtual_clock, errors, backend, declared_us, origin, asyncio.Event()
         )
         async with AsyncExitStack() as stack:
+            stack.enter_context(active_marks())
             stack.enter_context(context.raised.on_loop(loop))
             ports = await stack.enter_async_context(build(case, context))
             ledger.append(
@@ -121,6 +125,8 @@ def run(
             "closed": {"t_us": own_end.t_us, "reason": own_end.reason} if own_end else None,
             "pending": left_running(loop),  # the application's, which may still write
             "unapplied": cases.unapplied(ledger.events),
+            "stalled": True if context.stalled else None,
+            "stalled_reason": context.stalled_reason if context.stalled else None,
         }
         ledger.append(
             "harness",

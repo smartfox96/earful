@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from functools import wraps
 from typing import Any
 
+from ..core.context_policy import context_op_of
 from ..scripted.kernel.raised import Raised
 from ..scripted.model import Replies
 from . import seams
@@ -195,6 +196,9 @@ class Memory:
         for item, summary in zip(items, out):
             if summary["type"] == "message" and summary["role"] == "assistant":
                 summary["parts"] = self._parts(item, summary["text"] or "")
+            op = context_op_of(item)
+            if op is not None:
+                summary["context_op"] = op
         return out
 
     def _parts(self, item: Any, text: str) -> list[dict[str, Any]]:

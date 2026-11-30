@@ -1,4 +1,5 @@
-"""M2. Turn integrity: each model call is shown the conversation that happened, in order."""
+"""M2. Turn integrity: each model call is shown the conversation that happened, in order,
+governed by the declared ``ContextPolicy``."""
 
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ class _Context:
     findings: list[Finding] = field(default_factory=list)
     unknown: list[tuple[str, str]] = field(default_factory=list)  # code, why not compared
     used: list[Event | None] = field(default_factory=list)
+    window_cutoff_seq: int | None = None
 
     @property
     def present(self) -> set[int]:
@@ -39,10 +41,12 @@ class _Context:
         ]
 
 
-def _fresh_handoff(view: View, shown: Shown, delivered: list[Speech]) -> tuple[list[Speech], bool]:
+def _fresh_handoff(
+    view: View, shown: Shown, delivered: list[Speech]
+) -> tuple[list[Speech], bool, int | None]:
     """If a receiving agent started a fresh context after a handoff, scope delivered turns."""
     if not view.handoffs or not delivered:
-        return delivered, False
+        return delivered, False, None
     present = shown.holds.present
     for boundary in reversed(view.handoffs):
         if boundary["seq"] >= shown.event["seq"]:
@@ -54,20 +58,60 @@ def _fresh_handoff(view: View, shown: Shown, delivered: list[Speech]) -> tuple[l
             and not (earlier & present)
             and (not present or present <= {s.index for s in later})
         ):
-            return later, True
-    return delivered, False
+            return later, True, int(boundary["seq"])
+    return delivered, False, None
+
+
+def _system_injections(view: View, context: _Context) -> None:
+    """Allow system/developer messages by default; flag undeclared injections when disabled."""
+    if view.context_policy.allow_system_injections:
+        return
+    for index, item in enumerate(context.items):
+        if item["type"] != "message" or item.get("role") not in ("system", "developer"):
+            continue
+        if index == 0 or item.get("context_op"):
+            continue  # initial instructions or explicitly marked context op
+        context.unknown.append(
+            (
+                "undeclared-context-transform",
+                (
+                    f"item {index} is a {item.get('role')} message while "
+                    "ContextPolicy(allow_system_injections=False); set "
+                    "allow_system_injections=True or mark it with earful.mark_context()"
+                ),
+            )
+        )
 
 
 def _user_text(view: View, context: _Context) -> None:
-    """Rule a: the user text is the delivered transcripts, whole and in order."""
+    """Rule a: correlated user items match delivered transcripts (modulo redact_patterns);
+    uncorrelated user items require ``allow_synthetic_turns`` or ``context_op``."""
+    cp = view.context_policy
     by_index = {s.index: s for s in view.speeches}
+    present_texts = {plain(by_index[s].transcript) for s in context.present}
+    present_texts.discard("")
     for index in context.holds.stray:
-        text = context.items[index].get("text")
-        context.findings.append(
-            Finding(
-                "rule a",
-                f"item {index} holds user text that belongs to no delivered speech: {text!r}",
-                (context.event["seq"],),
+        item = context.items[index]
+        if item.get("context_op") or cp.allow_synthetic_turns:
+            continue
+        text = item.get("text")
+        if plain(text) in present_texts:
+            context.findings.append(
+                Finding(
+                    "rule a",
+                    f"item {index} repeats a delivered user turn: {text!r}",
+                    (context.event["seq"],),
+                )
+            )
+            continue
+        context.unknown.append(
+            (
+                "undeclared-context-transform",
+                (
+                    f"item {index} is an uncorrelated user message ({text!r}); set "
+                    "ContextPolicy(allow_synthetic_turns=True) or mark it with "
+                    "earful.mark_context() if intentional"
+                ),
             )
         )
     seen: list[int] = []
@@ -77,16 +121,22 @@ def _user_text(view: View, context: _Context) -> None:
         speeches = item.get("speeches", [])
         if not speeches:
             continue
-        expected = plain(" ".join(by_index[s].transcript for s in speeches))
-        got = plain(item.get("text"))
-        if got != expected:
-            context.findings.append(
-                Finding(
-                    "rule a",
-                    f"item {index} holds {got!r}, but its speeches {speeches} said {expected!r}",
-                    (context.event["seq"],),
+        if not item.get("context_op"):
+            raw_expected = " ".join(by_index[s].transcript for s in speeches)
+            expected = plain(raw_expected)
+            got = plain(item.get("text"))
+            ok = got == expected
+            if not ok and cp.redact_patterns:
+                ok = got == plain(cp.redact(raw_expected))
+            if not ok:
+                context.findings.append(
+                    Finding(
+                        "rule a",
+                        f"item {index} holds {got!r}, but its speeches {speeches} said "
+                        f"{expected!r}",
+                        (context.event["seq"],),
+                    )
                 )
-            )
         seen.extend(speeches)
     if seen != sorted(seen) or len(seen) != len(set(seen)):
         context.findings.append(
@@ -98,37 +148,173 @@ def _user_text(view: View, context: _Context) -> None:
         )
 
 
-def _no_loss(view: View, policy: policies.M2, context: _Context) -> None:
-    """Rule b: a delivered transcript is not lost once the user's turn can be over."""
+def _stray_covers_speech(view: View, context: _Context, speech: Speech) -> bool:
+    """Whether an eligible uncorrelated user item matches ``speech``'s exact turn text.
+    Unattributed synthetic turns under ``allow_synthetic_turns=True`` never mask a missing
+    delivered speech."""
+    if not context.holds.stray:
+        return False
+    cp = view.context_policy
+    eligible = [
+        idx
+        for idx in context.holds.stray
+        if context.items[idx].get("context_op") is not None or not cp.allow_synthetic_turns
+    ]
+    if not eligible:
+        return False
+    candidates = {plain(speech.transcript)}
+    if cp.redact_patterns:
+        candidates.add(plain(cp.redact(speech.transcript)))
+    delivered = [s for s in context.delivered if not s.backchannel and s.words]
+    pos = next((i for i, s in enumerate(delivered) if s.index == speech.index), None)
+    if pos is not None:
+        for start in range(pos + 1):
+            for end in range(pos, len(delivered)):
+                if start == pos and end == pos:
+                    continue
+                joined = " ".join(s.transcript for s in delivered[start : end + 1])
+                candidates.add(plain(joined))
+                if cp.redact_patterns:
+                    candidates.add(plain(cp.redact(joined)))
+    candidates.discard("")
+    if not candidates:
+        return False
+    for idx in eligible:
+        text = plain(context.items[idx].get("text"))
+        if text in candidates:
+            return True
+    return False
+
+
+def _no_loss(
+    view: View,
+    policy: policies.M2,
+    context: _Context,
+    prev_cutoff: int | None,
+) -> int | None:
+    """Rule b: delivered transcripts are conserved (or evicted monotonically under a sliding
+    window keeping at least ``min_kept_turns``)."""
+    cp = view.context_policy
     event = context.event
-    for speech in context.delivered:
-        if speech.index in context.present or speech.backchannel or not speech.words:
-            continue
-        context.used.append(speech.delivery)
-        late = event["t_us"] - view.turn_over_us(speech)
-        if late > policy.user_commit_lag_us:
+    owed = [
+        s
+        for s in context.delivered
+        if not s.backchannel
+        and s.words
+        and event["t_us"] - view.turn_over_us(s) > policy.user_commit_lag_us
+    ]
+    if not owed:
+        return prev_cutoff
+
+    if cp.window == "sliding" and context.event["kind"] == "llm.request":
+        present_all = [
+            s
+            for s in context.delivered
+            if not s.backchannel and s.words and s.index in context.present
+        ]
+        all_turns = [s for s in context.delivered if not s.backchannel and s.words]
+        need = min(len(all_turns), cp.min_kept_turns)
+        if not present_all:
+            # Check whether all owed turns were wholesale lineage-stripped into stray items.
+            uncovered = [s for s in owed if not _stray_covers_speech(view, context, s)]
+            if uncovered and need > 0:
+                speech = uncovered[-1]
+                context.used.append(speech.delivery)
+                late = event["t_us"] - view.turn_over_us(speech)
+                context.findings.append(
+                    Finding(
+                        "rule b",
+                        f"the turn of speech {speech.index} was over {late} us before "
+                        "this context, which retains fewer than "
+                        f"min_kept_turns={cp.min_kept_turns} user turn(s)",
+                        (speech.delivery["seq"], event["seq"]),
+                    )
+                )
+            return prev_cutoff
+        earliest = present_all[0]
+        if prev_cutoff is not None and earliest.index < prev_cutoff:
+            context.findings.append(
+                Finding(
+                    "rule b",
+                    f"sliding window moved backwards from speech {prev_cutoff} to "
+                    f"speech {earliest.index}",
+                    (earliest.delivery["seq"], event["seq"]),
+                )
+            )
+        suffix = [s for s in owed if s.index >= earliest.index]
+        if len(present_all) < need:
+            context.findings.append(
+                Finding(
+                    "rule b",
+                    f"sliding window kept {len(present_all)} turn(s), fewer than "
+                    f"min_kept_turns={cp.min_kept_turns}",
+                    (event["seq"],),
+                )
+            )
+        for speech in suffix:
+            if speech.index in context.present or _stray_covers_speech(view, context, speech):
+                continue
+            context.used.append(speech.delivery)
+            late = event["t_us"] - view.turn_over_us(speech)
             context.findings.append(
                 Finding(
                     "rule b",
                     f"the turn of speech {speech.index} was over {late} us before "
-                    "this context, which does not hold its transcript",
+                    "this context and fell inside the kept sliding window, yet is missing",
                     (speech.delivery["seq"], event["seq"]),
                 )
             )
+        context.window_cutoff_seq = earliest.delivery["seq"]
+        return max(prev_cutoff or 0, earliest.index)
+
+    for speech in owed:
+        if speech.index in context.present:
+            continue
+        if _stray_covers_speech(view, context, speech):
+            continue
+        context.used.append(speech.delivery)
+        late = event["t_us"] - view.turn_over_us(speech)
+        context.findings.append(
+            Finding(
+                "rule b",
+                f"the turn of speech {speech.index} was over {late} us before "
+                "this context, which does not hold its transcript",
+                (speech.delivery["seq"], event["seq"]),
+            )
+        )
+    return prev_cutoff
 
 
 def _replies(view: View, context: _Context) -> None:
-    """Rule c: the assistant messages are the scripted speech, one to one and in order."""
+    """Rule c: correlated assistant messages are valid prefixes of scripted speech, in order;
+    uncorrelated assistant messages require ``allow_synthetic_turns`` or ``context_op``."""
+    cp = view.context_policy
     event = context.event
-    if context.holds.unsaid:
-        texts = [repr(context.items[i].get("text")) for i in context.holds.unsaid]
-        context.findings.append(
-            Finding(
-                "rule c",
-                "assistant message(s) with text outside any spoken reply: " + ", ".join(texts),
-                (event["seq"],),
+    for index in context.holds.unsaid:
+        item = context.items[index]
+        if item.get("context_op"):
+            continue
+        if item.get("parts"):
+            context.findings.append(
+                Finding(
+                    "rule c",
+                    f"item {index} holds assistant text outside its spoken parts: "
+                    f"{item.get('text')!r}",
+                    (event["seq"],),
+                )
             )
-        )
+        elif not cp.allow_synthetic_turns:
+            context.unknown.append(
+                (
+                    "undeclared-context-transform",
+                    (
+                        f"item {index} is an uncorrelated assistant message "
+                        f"({item.get('text')!r}); set "
+                        "ContextPolicy(allow_synthetic_turns=True) or mark it with "
+                        "earful.mark_context() if intentional"
+                    ),
+                )
+            )
     by_key = view.spoken_by_key
     order: list[tuple[int, int, str]] = []
     for key, entries in context.holds.said.items():
@@ -138,18 +324,21 @@ def _replies(view: View, context: _Context) -> None:
                 Finding("rule c", f"{key} appears before it was generated", (event["seq"],))
             )
             continue
-        remembered = context.holds.remembered(key)
-        if not plain(spoken.text).startswith(plain(remembered)):
-            context.findings.append(
-                Finding(
-                    "rule c",
-                    f"{key} is remembered as {remembered!r}, which is not a prefix of "
-                    f"{spoken.text!r}",
-                    (spoken.born["seq"], event["seq"]),
+        first_idx = entries[0][0]
+        if not context.items[first_idx].get("context_op"):
+            remembered = context.holds.remembered(key)
+            expected = cp.redact(spoken.text) if cp.redact_patterns else spoken.text
+            if not plain(expected).startswith(plain(remembered)):
+                context.findings.append(
+                    Finding(
+                        "rule c",
+                        f"{key} is remembered as {remembered!r}, which is not a prefix of "
+                        f"{expected!r}",
+                        (spoken.born["seq"], event["seq"]),
+                    )
                 )
-            )
         if spoken.call is not None:
-            order.append((entries[0][0], spoken.born["seq"], key))
+            order.append((first_idx, spoken.born["seq"], key))
     order.sort()
     last_born = -1
     for _index, born, key in order:
@@ -204,7 +393,7 @@ def _causal_order(view: View, context: _Context, by_request: dict[int, _Context]
         call_id = item["call_id"]
         asked = view.request_of.get(call_id)
         if asked is None or asked.request["seq"] >= context.event["seq"]:
-            continue  # no call the model had made: rule f
+            continue
         what = f"item {index}, the {_TOOL_ITEMS[item['type']]} of "
         what += f"{view.asked[call_id]['name']} ({call_id!r})"
         shown = by_request[asked.request["seq"]]
@@ -216,7 +405,7 @@ def _causal_order(view: View, context: _Context, by_request: dict[int, _Context]
 def _played_before(view: View, context: _Context) -> None:
     """Rule e: what finished playing before a user turn began comes before that turn."""
     if view.origin is None:
-        return  # no true start for any speech
+        return
     by_index = {s.index: s for s in view.speeches}
     for key, entries in context.holds.said.items():
         playout = view.playouts.get(key)
@@ -244,30 +433,36 @@ def _played_before(view: View, context: _Context) -> None:
 
 
 def check(view: View, policy: policies.M2) -> ContractResult:
+    cp = view.context_policy
     contexts = []
     for shown in view.contexts:
         delivered = [s for s in view.delivered if s.delivery["seq"] < shown.event["seq"]]
-        delivered, fresh = _fresh_handoff(view, shown, delivered)
+        delivered, fresh, handoff_seq = _fresh_handoff(view, shown, delivered)
         context = _Context(
             shown.label, shown.event, shown.items, delivered, shown.holds, used=[shown.event]
         )
         if fresh:
-            context.unknown.append(
-                (
-                    "handoff-context",
+            if cp.handoff == "fresh_allowed":
+                context.window_cutoff_seq = handoff_seq
+            else:
+                context.unknown.append(
                     (
-                        "the receiving agent supplied its own "
-                        "context; earlier conversation cannot be attributed"
-                    ),
+                        "handoff-context",
+                        (
+                            "the receiving agent supplied its own "
+                            "context; earlier conversation cannot be attributed"
+                        ),
+                    )
                 )
-            )
         contexts.append(context)
     by_request = {c.event["seq"]: c for c in contexts}
 
     verdicts = []
+    prev_cutoff: int | None = None
     for context in contexts:
+        _system_injections(view, context)
         _user_text(view, context)
-        _no_loss(view, policy, context)
+        prev_cutoff = _no_loss(view, policy, context, prev_cutoff)
         _replies(view, context)
         stand_ins = m2_tools.tool_calls(view, context, by_request)
         refused = m2_tools.unrun_results(view, context)

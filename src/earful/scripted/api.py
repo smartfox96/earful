@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import warnings
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -16,6 +16,7 @@ from ..core import bundle, crosscheck, search
 from ..core import case as cases
 from ..core.predicate import Predicate
 from ..core.shrink import nearest
+from ..core.temporal import Expectation
 from .scenario import INLINE
 
 # Named as an adapter names its own classes: help() prints these names.
@@ -134,6 +135,7 @@ class AdapterAPI(Generic[Case, RunResult]):
         delay_limit_us: int = search.DELAY_LIMIT_US,
         wait_us: int = search.WAIT_US,
         stretch_us: int = search.STRETCH_US,
+        expect: Sequence[Expectation] = (),
     ) -> search.Exploration:
         """Search a scenario for the timings and faults at which it breaks a contract.
         ``workers`` above 0 runs cases in that many processes and needs an importable scenario;
@@ -159,6 +161,7 @@ class AdapterAPI(Generic[Case, RunResult]):
                 "delay_limit_us": delay_limit_us,
                 "wait_us": wait_us,
                 "stretch_us": stretch_us,
+                "expect": expect,
             }
             auto = self._suited(found.reference)
             if auto:
@@ -187,6 +190,7 @@ class AdapterAPI(Generic[Case, RunResult]):
             "delay_limit_us": delay_limit_us,
             "wait_us": wait_us,
             "stretch_us": stretch_us,
+            "expect": expect,
         }
         if workers == 0:
 

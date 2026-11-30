@@ -267,7 +267,11 @@ class Exploration:
                 example, what = nearest.candidate.case, self._what(nearest.candidate)
             with self.runner.counting("examples"):
                 ledger = self.runner.ledger(example)
-            details = details_of(check(ledger), predicate) if ledger is not None else ()
+            details = (
+                details_of(check(ledger, expect=self.runner.expect), predicate)
+                if ledger is not None
+                else ()
+            )
             out.append(
                 Break(
                     predicate=predicate,

@@ -78,6 +78,7 @@
             "effect.deduplicated",
             "effect.failed",
             "effect.timed_out",
+            "memory.committed",
             "app.raised"
           ]
         },
@@ -731,6 +732,28 @@
           },
           "data": {
             "$ref": "#/$defs/fw.*"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "memory.committed"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "llm"
+          },
+          "data": {
+            "$ref": "#/$defs/memory.committed"
           }
         }
       }
@@ -1529,6 +1552,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "stalled": {
+          "description": "True when the framework or application did not settle within the drain timeout.",
+          "type": "boolean"
+        },
+        "stalled_reason": {
+          "description": "Diagnostic note describing what remained active when the run stalled.",
+          "type": "string"
         }
       }
     },
@@ -2402,6 +2433,19 @@
               "id": true
             }
           }
+        }
+      }
+    },
+    "memory.committed": {
+      "description": "An assistant message committed to conversation memory by the framework's public commit hook.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "item"
+      ],
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/context_message_said"
         }
       }
     },

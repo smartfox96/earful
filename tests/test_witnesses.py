@@ -10,7 +10,6 @@ import pytest
 pytest.importorskip("livekit.agents")
 
 import livekit.agents as lk
-from shapes.corpus import KnownDefect
 
 from earful.core.backend import (
     effect,

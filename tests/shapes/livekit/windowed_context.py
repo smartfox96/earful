@@ -45,5 +45,5 @@ from invariants import HISTORY
 SHOULD = judged(M1="pass", M2="pass", L1="pass")
 DEFECT = judged(M1="rule 2", M2="rule b")
 DEFECT_VARIED = {
-    HISTORY: judged(M1="rule 2", M2="rule b", L1="milestone 1"),
+    HISTORY: judged(M1="rule 2", M2="rule b", L1="milestone 3"),
 }
