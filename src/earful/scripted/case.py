@@ -156,8 +156,9 @@ def check_case(case: Case) -> None:
             raise ValueError(f"unknown fault {fault.of!r}; choose from {list(ALL_FAULT_KINDS)}")
         if fault.nth < 1 or rules.wrong_wait(fault.of, fault.seconds):
             raise ValueError(
-                f"fault {fault.of} #{fault.nth}: nth counts from 1; {fault.of} requires "
-                "a wait/delay in seconds (backend.error omits it)"
+                f"fault {fault.of} #{fault.nth}: nth counts from 1; timeout, drop and "
+                "provider faults take how long the caller waits or the fault's delay, "
+                "and an error does not"
             )
         scope = rules.fault_scope(fault.of)
         if rules.repeated((scope, fault.nth), faulted):

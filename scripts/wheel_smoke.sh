@@ -31,7 +31,7 @@ echo "ok: $version"
 
 echo "=== what the wheel holds"
 listing="$(python3 -m zipfile -l "$wheel")"
-for wanted in earful/py.typed earful/core/schemas/earful.ledger-1.schema.json \
+for wanted in earful/py.typed earful/core/schemas/earful.ledger-2.schema.json \
   earful/core/schemas/earful.case-1.schema.json earful/core/schemas/earful.bundle-1.schema.json \
   earful/cli.py earful/pytest_plugin.py earful/pipecat/harness.py earful/scripted/scenario.py; do
   grep -q "$wanted" <<<"$listing" || {
@@ -48,7 +48,7 @@ echo "ok"
 echo "=== what the source distribution holds"
 sources="$(tar tzf "$sdist")"
 for wanted in pyproject.toml README.md CHANGELOG.md LICENSE NOTICE src/earful/py.typed \
-  src/earful/core/schemas/earful.ledger-1.schema.json tests/test_golden.py docs/testing.md \
+  src/earful/core/schemas/earful.ledger-2.schema.json tests/test_golden.py docs/testing.md \
   examples/booking/agent.py scripts/ci_scope.py .github/workflows/checks.yml \
   .github/dependabot.yml .pre-commit-config.yaml SECURITY.md; do
   grep -q "/$wanted\$" <<<"$sources" || {
