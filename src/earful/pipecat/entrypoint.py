@@ -104,6 +104,10 @@ async def start_entrypoint(
         runner: WorkerRunner, orig_run: Any, worker: Any = None, *, auto_end: bool = True
     ) -> None:
         pipeline_worker = _find_pipeline_worker(runner, worker)
+        early_eou = {
+            k: v for k, v in run.declared_faults("turn.early_eou").items() if v is not None
+        }
+        late_eou = {k: v for k, v in run.declared_faults("turn.late_eou").items() if v is not None}
         vp = virtualize_pipeline(
             pipeline_worker,
             user_input=s.user,
@@ -113,6 +117,9 @@ async def start_entrypoint(
             output=s.output,
             default_vad_start=case.vad_start_secs,
             default_vad_stop=case.vad_stop_secs,
+            ledger=ledger,
+            early_eou=early_eou,
+            late_eou=late_eou,
         )
         tap = Tap(ledger)
         seams.append_to_pipeline(seams.worker_pipeline(pipeline_worker), tap)

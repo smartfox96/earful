@@ -33,7 +33,16 @@ with _importing("pipecat-ai", _pc.__version__):
         user_said,
     )
     from ..scripted.world import UserSpeech
-    from .api import WorkersUnavailable, cross_check, explore, keep, replay, run
+    from .api import (
+        WorkersUnavailable,
+        cross_check,
+        diff,
+        explore,
+        keep,
+        metamorphic,
+        replay,
+        run,
+    )
     from .harness import Case, RunResult, run_case
     from .pipeline import Ends
     from .scenario import Scenario
@@ -67,11 +76,13 @@ __all__ = [
     "WorkersUnavailable",
     "context_op",
     "cross_check",
+    "diff",
     "effect",
     "expect",
     "explore",
     "keep",
     "mark_context",
+    "metamorphic",
     "replay",
     "reply",
     "run",

@@ -7,6 +7,7 @@ import random
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TypeVar
 
 from ...core import case as cases
@@ -14,8 +15,14 @@ from ...core.backend import EffectBackend
 from ...core.context_policy import active_marks
 from ...core.ledger import WITNESSES, Ledger, ledger_hash
 from ...core.schema import validity
-from ...core.timebase import to_us
-from ..case import Case, DrainOptions, InvalidRun
+from ..case import (
+    Case,
+    DrainOptions,
+    InvalidRun,
+    backend_faults,
+    declared_delays,
+    declared_faults,
+)
 from ..clock import VirtualTimeLoop, left_the_clock, now_us, patch_report, run_real, run_virtual
 from ..result import RunEvidence, RunResult
 from ..timing import WorldOrigin
@@ -37,6 +44,7 @@ class RunContext:
     errors: list[str]
     backend: EffectBackend
     declared_us: Callable[[str], dict[int, int]]
+    declared_faults: Callable[[str], dict[int, int | None]]
     origin: WorldOrigin
     disconnected: asyncio.Event
     raised: Raised = field(init=False)
@@ -75,20 +83,16 @@ def run(
             for name in (patch_report().unpatched if on_virtual_clock else ())
         ]
 
-        def declared_us(of: str) -> dict[int, int]:
-            return {delay.nth: to_us(delay.seconds) for delay in case.delays if delay.of == of}
-
+        delays, faults = partial(declared_delays, case), partial(declared_faults, case)
         backend = EffectBackend(
             ledger,
             mode=case.backend_mode,
-            latencies_us=declared_us("backend.latency"),
-            faults={
-                f.nth: (f.of, None if f.seconds is None else to_us(f.seconds)) for f in case.faults
-            },
+            latencies_us=delays("backend.latency"),
+            faults=backend_faults(case),
         )
         origin = WorldOrigin(ledger)
         context = RunContext(
-            ledger, on_virtual_clock, errors, backend, declared_us, origin, asyncio.Event()
+            ledger, on_virtual_clock, errors, backend, delays, faults, origin, asyncio.Event()
         )
         async with AsyncExitStack() as stack:
             stack.enter_context(active_marks())

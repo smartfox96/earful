@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from typing import Any, get_args
 
 from ..core import case_rules as rules
-from ..core.backend import FAULTS, BackendMode, Effect
+from ..core.backend import BackendMode, Effect
+from ..core.case import ALL_FAULT_KINDS
 from ..core.checker.policy import parse_all
 from ..core.context_policy import ContextPolicy
 from ..core.timebase import seconds, to_us
@@ -145,21 +146,24 @@ def check_case(case: Case) -> None:
             )
         if rules.repeated((delay.of, delay.nth), seen):
             raise ValueError(f"delay {delay.of} #{delay.nth} is declared more than once")
-    faulted: set[int] = set()
+    faulted: set[tuple[str, int]] = set()
     for fault in case.faults:
         if fault.seconds is not None:
             seconds("fault.seconds", fault.seconds)
         if type(fault.nth) is not int:
             raise ValueError("fault.nth must be an integer")
-        if fault.of not in FAULTS:
-            raise ValueError(f"unknown fault {fault.of!r}; choose from {list(FAULTS)}")
+        if fault.of not in ALL_FAULT_KINDS:
+            raise ValueError(f"unknown fault {fault.of!r}; choose from {list(ALL_FAULT_KINDS)}")
         if fault.nth < 1 or rules.wrong_wait(fault.of, fault.seconds):
             raise ValueError(
-                f"fault {fault.of} #{fault.nth}: nth counts from 1; a timeout or a drop says "
-                "how long the caller waits, and an error does not"
+                f"fault {fault.of} #{fault.nth}: nth counts from 1; {fault.of} requires "
+                "a wait/delay in seconds (backend.error omits it)"
             )
-        if rules.repeated(fault.nth, faulted):
-            raise ValueError(f"backend write #{fault.nth} has more than one fault")
+        scope = rules.fault_scope(fault.of)
+        if rules.repeated((scope, fault.nth), faulted):
+            if scope == "backend":
+                raise ValueError(f"backend write #{fault.nth} has more than one fault")
+            raise ValueError(f"{scope} #{fault.nth} has more than one fault")
     if case.hangup is not None:
         seconds("hangup", case.hangup)
         if not case.speeches:
@@ -207,3 +211,21 @@ def declared_intents(
         if undeclared:
             raise ValueError(f"speech at {speech.start} s retires undeclared intents {undeclared}")
     return list(intents.values())
+
+
+def declared_delays(case: Case, of: str) -> dict[int, int]:
+    return {d.nth: to_us(d.seconds) for d in case.delays if d.of == of}
+
+
+def declared_faults(case: Case, of: str) -> dict[int, int | None]:
+    return {
+        f.nth: None if f.seconds is None else to_us(f.seconds) for f in case.faults if f.of == of
+    }
+
+
+def backend_faults(case: Case) -> dict[int, tuple[str, int | None]]:
+    return {
+        f.nth: (f.of, None if f.seconds is None else to_us(f.seconds))
+        for f in case.faults
+        if f.of.startswith("backend.")
+    }

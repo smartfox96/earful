@@ -79,7 +79,8 @@
             "effect.failed",
             "effect.timed_out",
             "memory.committed",
-            "app.raised"
+            "app.raised",
+            "provider.fault_injected"
           ]
         },
         {
@@ -779,6 +780,28 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "provider.fault_injected"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "world"
+          },
+          "data": {
+            "$ref": "#/$defs/provider.fault_injected"
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -1006,13 +1029,19 @@
                 "enum": [
                   "backend.error",
                   "backend.timeout",
-                  "backend.drop"
+                  "backend.drop",
+                  "stt.trailing_interim",
+                  "stt.revise",
+                  "tts.drop_word_events",
+                  "tts.reconnect_delay",
+                  "turn.early_eou",
+                  "turn.late_eou"
                 ],
-                "description": "backend.error: the backend rejects the write and tells the caller. backend.timeout: the caller stops waiting; the write still commits at its own latency. backend.drop: the write is lost and the caller is told it timed out."
+                "description": "backend.*: backend write rejection, timeout, or drop. stt.*: trailing interim or revised final transcript. tts.*: dropped word alignment events or reconnection stall. turn.*: early or late end-of-turn perturbation."
               },
               "nth": {
                 "$ref": "#/$defs/ordinal",
-                "description": "Which backend request, from 1."
+                "description": "Which occurrence, from 1."
               },
               "us": {
                 "anyOf": [
@@ -1023,7 +1052,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "How long the caller waits before it is told the write timed out. Null for backend.error."
+                "description": "Fault timing parameter in microseconds. Null for backend.error and optional for tts.drop_word_events."
               }
             }
           }
@@ -2472,6 +2501,47 @@
         },
         "message": {
           "type": "string"
+        }
+      }
+    },
+    "provider.fault_injected": {
+      "description": "A declared provider fault fired during the run.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "of",
+        "nth",
+        "us"
+      ],
+      "properties": {
+        "of": {
+          "enum": [
+            "stt.trailing_interim",
+            "stt.revise",
+            "tts.drop_word_events",
+            "tts.reconnect_delay",
+            "turn.early_eou",
+            "turn.late_eou"
+          ]
+        },
+        "nth": {
+          "$ref": "#/$defs/ordinal"
+        },
+        "us": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/microseconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     }

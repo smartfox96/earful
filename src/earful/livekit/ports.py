@@ -83,8 +83,12 @@ async def _session(
             "or Case(scripted_turns=True) for silence-based turn detection."
         )
     ledger, harness_errors = context.ledger, context.errors
-    declared_us = context.declared_us
+    declared_us, declared_faults = context.declared_us, context.declared_faults
     world_origin = context.origin
+
+    def _int_faults(of: str) -> dict[int, int]:
+        return {k: v for k, v in declared_faults(of).items() if v is not None}
+
     vctx = VirtualJobContext(
         room_name=case.room_name,
         job_metadata=case.job_metadata,
@@ -93,7 +97,13 @@ async def _session(
         ledger=ledger,
     )
     stack.enter_context(seams.bind_job_context(vctx))
-    stt = ScriptedSTT(ledger, case.speeches, world_origin)
+    stt = ScriptedSTT(
+        ledger,
+        case.speeches,
+        world_origin,
+        trailing_interim=_int_faults("stt.trailing_interim"),
+        revise=_int_faults("stt.revise"),
+    )
     handles = Handles()
     model = ScriptedLLM(
         ledger,
@@ -111,6 +121,8 @@ async def _session(
         seconds_per_letter=case.seconds_per_letter,
         ttfb=case.tts_ttfb,
         ttfb_us=declared_us("tts.ttfb"),
+        drop_word_events=declared_faults("tts.drop_word_events"),
+        reconnect_delay=_int_faults("tts.reconnect_delay"),
     )
     session = lk.AgentSession(
         vad=ScriptedVAD(
@@ -119,6 +131,8 @@ async def _session(
             world_origin,
             min_speech_duration=case.vad_min_speech,
             min_silence_duration=case.vad_min_silence,
+            early_eou=_int_faults("turn.early_eou"),
+            late_eou=_int_faults("turn.late_eou"),
         ),
         stt=stt,
         llm=model,

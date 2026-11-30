@@ -95,7 +95,15 @@ class _Scripted:
 
 def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = False) -> _Scripted:
     ledger, errors, virtual = context.ledger, context.errors, context.virtual
-    backend, declared_us = context.backend, context.declared_us
+    backend, declared_us, declared_faults = (
+        context.backend,
+        context.declared_us,
+        context.declared_faults,
+    )
+
+    def _int_faults(of: str) -> dict[int, int]:
+        return {k: v for k, v in declared_faults(of).items() if v is not None}
+
     origin = context.origin
     witness = ToolWitness(ledger, case.effects)
     left = context.disconnected
@@ -106,8 +114,17 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         left,
         start_secs=case.vad_start_secs,
         stop_secs=case.vad_stop_secs,
+        early_eou=_int_faults("turn.early_eou"),
+        late_eou=_int_faults("turn.late_eou"),
     )
-    stt = ScriptedSTT(ledger, case.speeches, origin, left)
+    stt = ScriptedSTT(
+        ledger,
+        case.speeches,
+        origin,
+        left,
+        trailing_interim=_int_faults("stt.trailing_interim"),
+        revise=_int_faults("stt.revise"),
+    )
     model = ScriptedLLM(
         ledger,
         case.policy,
@@ -124,6 +141,8 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         ttfb=case.tts_ttfb,
         ttfb_us=declared_us("tts.ttfb"),
         word_timestamps=case.tts_word_timestamps,
+        drop_word_events=declared_faults("tts.drop_word_events"),
+        reconnect_delay=_int_faults("tts.reconnect_delay"),
     )
     output = ClockedOutput(ledger, voice.table, late_us=0 if virtual else REAL_CLOCK_LATE_US)
     return _Scripted(backend, origin, witness, left, user, stt, model, voice, output)

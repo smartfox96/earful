@@ -63,6 +63,7 @@ class Exploration:
     not_run: int = 0  # cases the budget left untried
     cut: dict[Predicate, int] = field(default_factory=dict)  # values it left unmeasured
     unread: list[Unread] = field(default_factory=list)  # runs that read where to put things
+    metamorphic: Any = None  # MetamorphicReport when explore(..., metamorphic=True) ran
 
     @property
     def unmeasured(self) -> int:
@@ -245,7 +246,9 @@ class Exploration:
         out = []
         for predicate in self.predicates():
             breaking = self.breaking(predicate)
-            measure = windows is True or (wanted is not None and predicate in wanted)
+            measure = predicate.contract != "METAMORPHIC" and (
+                windows is True or (wanted is not None and predicate in wanted)
+            )
             measured, unmeasured = self._measured(predicate) if measure else ([], 0)
             unmoved = predicate in self.original.failures or any(
                 t.candidate.variable is None for t in breaking
@@ -267,11 +270,16 @@ class Exploration:
                 example, what = nearest.candidate.case, self._what(nearest.candidate)
             with self.runner.counting("examples"):
                 ledger = self.runner.ledger(example)
-            details = (
+            details: tuple[str, ...] = (
                 details_of(check(ledger, expect=self.runner.expect), predicate)
                 if ledger is not None
                 else ()
             )
+            if predicate.contract == "METAMORPHIC" and self.metamorphic is not None:
+                mf = next((r for r in self.metamorphic.failures if r.predicate == predicate), None)
+                if mf is not None:
+                    details = mf.reasons
+                    measured = list(mf.windows)
             out.append(
                 Break(
                     predicate=predicate,

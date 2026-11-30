@@ -65,16 +65,29 @@ async def start_entrypoint(
     assert case.entrypoint is not None
     entry_fn = _resolve_entrypoint(case.entrypoint)
     ledger, harness_errors = context.ledger, context.errors
-    declared_us, world_origin = context.declared_us, context.origin
+    declared_us, declared_faults = context.declared_us, context.declared_faults
+    world_origin = context.origin
 
+    def _int_faults(of: str) -> dict[int, int]:
+        return {k: v for k, v in declared_faults(of).items() if v is not None}
+
+    early_eou, late_eou = _int_faults("turn.early_eou"), _int_faults("turn.late_eou")
     vad = ScriptedVAD(
         ledger,
         case.speeches,
         world_origin,
         min_speech_duration=case.vad_min_speech,
         min_silence_duration=case.vad_min_silence,
+        early_eou=early_eou,
+        late_eou=late_eou,
     )
-    stt = ScriptedSTT(ledger, case.speeches, world_origin)
+    stt = ScriptedSTT(
+        ledger,
+        case.speeches,
+        world_origin,
+        trailing_interim=_int_faults("stt.trailing_interim"),
+        revise=_int_faults("stt.revise"),
+    )
     handles = Handles()
     model = ScriptedLLM(
         ledger,
@@ -92,8 +105,10 @@ async def start_entrypoint(
         seconds_per_letter=case.seconds_per_letter,
         ttfb=case.tts_ttfb,
         ttfb_us=declared_us("tts.ttfb"),
+        drop_word_events=declared_faults("tts.drop_word_events"),
+        reconnect_delay=_int_faults("tts.reconnect_delay"),
     )
-    turn_detector = ScriptedTurnDetector()
+    turn_detector = ScriptedTurnDetector(ledger=ledger, early_eou=early_eou, late_eou=late_eou)
     microphone = Microphone(case.speeches, world_origin)
     sink = case.sink(ledger, tts.table, can_pause=case.sink_can_pause)
     sync = TranscriptSynchronizer(next_in_chain_audio=sink, next_in_chain_text=_NullTextOutput())
@@ -212,6 +227,8 @@ async def start_entrypoint(
         captured["session"] = session
         captured["agent"] = agent
         substitute_agent_providers(agent, substituted, turn_detector)
+        if any(k == "turn_detection" or k.endswith(".turn_detection") for k in substituted):
+            vad.clear_turn_faults()
         checked.append(agent)
         found_tools.update(tools.witness_session_tools(session))
         found_tools.update(await tools.witness_agent_tools(agent))

@@ -30,7 +30,16 @@ with _importing("livekit-agents", _lk.__version__):
         user_ever_said,
         user_said,
     )
-    from .api import WorkersUnavailable, cross_check, explore, keep, replay, run
+    from .api import (
+        WorkersUnavailable,
+        cross_check,
+        diff,
+        explore,
+        keep,
+        metamorphic,
+        replay,
+        run,
+    )
     from .harness import Case, Delay, Fault, Intent, InvalidRun, RunResult, run_case
     from .providers import Claim, Policy, Reply, ToolCall, UserSpeech
     from .scenario import Scenario
@@ -66,12 +75,14 @@ __all__ = [
     "WorkersUnavailable",
     "context_op",
     "cross_check",
+    "diff",
     "effect",
     "effect_tool",
     "expect",
     "explore",
     "keep",
     "mark_context",
+    "metamorphic",
     "replay",
     "reply",
     "run",

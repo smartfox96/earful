@@ -1,0 +1,380 @@
+"""Differential version search and ledger comparison across two runs or environments."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import case as cases
+from . import crosscheck
+from .checker import check
+from .checker.records import plain
+from .reduce import reduce_case
+from .search import (
+    DEFAULT_VARIABLES,
+    DELAY_LIMIT_US,
+    OFFSETS_US,
+    WAIT_US,
+    Event,
+    Run,
+    Runner,
+    Window,
+    candidates,
+    delay_handles,
+    faulted_versions,
+    hangup_handle,
+    speech_handles,
+    transitions,
+)
+
+DIFF_ASPECTS = ("effects", "spoken", "liveness", "verdicts", "memory")
+
+
+@dataclass(frozen=True)
+class AspectDiff:
+    """One behavioral difference observed between run A and run B on the same case."""
+
+    aspect: str
+    detail: str
+
+    def to_json(self) -> dict[str, str]:
+        return {"aspect": self.aspect, "detail": self.detail}
+
+
+@dataclass(frozen=True)
+class DiffResult:
+    """Outcome of differential search between two implementations or releases."""
+
+    diverged: bool
+    aspects: tuple[str, ...]
+    label_a: str
+    label_b: str
+    original_diverged: bool = False
+    differences: tuple[AspectDiff, ...] = ()
+    found_case: cases.Case | None = None
+    minimal_case: cases.Case | None = None
+    steps: tuple[str, ...] = ()
+    windows: tuple[Window, ...] = ()
+    candidates_tried: int = 0
+    runs_a: int = 0
+    runs_b: int = 0
+    errors: tuple[str, ...] = field(default_factory=tuple)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "diverged": self.diverged,
+            "original_diverged": self.original_diverged,
+            "aspects": list(self.aspects),
+            "label_a": self.label_a,
+            "label_b": self.label_b,
+            "candidates_tried": self.candidates_tried,
+            "runs_a": self.runs_a,
+            "runs_b": self.runs_b,
+            "differences": [d.to_json() for d in self.differences],
+            "found_case": self.found_case,
+            "minimal_case": self.minimal_case,
+            "steps": list(self.steps),
+            "windows": [w.to_json() for w in self.windows],
+            "errors": list(self.errors),
+        }
+
+    def describe(self) -> str:
+        status = "DIVERGED" if self.diverged else "AGREES"
+        aspects = ", ".join(self.aspects)
+        lines = [
+            f"diff {status}: {self.label_a} vs {self.label_b} (aspects: {aspects})",
+            (
+                f"  candidates tried: {self.candidates_tried} "
+                f"(runs: {self.runs_a} on {self.label_a}, {self.runs_b} on {self.label_b})"
+            ),
+        ]
+        for d in self.differences:
+            lines.append(f"  [{d.aspect}] {d.detail}")
+        if self.steps:
+            lines.append("  shrink:")
+            for step in self.steps:
+                lines.append(f"    - {step}")
+        for w in self.windows:
+            lines.append(
+                f"  window {w.variable}: {w.lo_us / 1e6:.3f} s .. {w.hi_us / 1e6:.3f} s "
+                f"({w.lo_end} .. {w.hi_end})"
+            )
+        for err in self.errors:
+            lines.append(f"  error: {err}")
+        return "\n".join(lines)
+
+
+def _spoken_diff(a: list[Event], b: list[Event]) -> list[AspectDiff]:
+    segs_a = [
+        (plain(s["text"]), s["played"], s["interrupted"], s["audible"])
+        for s in crosscheck._segments(a)
+    ]
+    segs_b = [
+        (plain(s["text"]), s["played"], s["interrupted"], s["audible"])
+        for s in crosscheck._segments(b)
+    ]
+    if segs_a == segs_b:
+        return []
+    return [AspectDiff("spoken", f"B played {segs_b!r}; A played {segs_a!r}")]
+
+
+def _liveness_diff(a: list[Event], b: list[Event]) -> list[AspectDiff]:
+    out: list[AspectDiff] = []
+    stalled_a = bool(a and a[-1]["data"].get("stalled"))
+    stalled_b = bool(b and b[-1]["data"].get("stalled"))
+    if stalled_a != stalled_b:
+        out.append(AspectDiff("liveness", f"stalled: B={stalled_b}, A={stalled_a}"))
+    l1_a = check(a).results["L1"].outcome
+    l1_b = check(b).results["L1"].outcome
+    if l1_a != l1_b:
+        out.append(AspectDiff("liveness", f"L1 outcome: B={l1_b}, A={l1_a}"))
+    return out
+
+
+def _verdicts_diff(a: list[Event], b: list[Event]) -> list[AspectDiff]:
+    out: list[AspectDiff] = []
+    outcomes_a, outcomes_b = check(a).outcomes(), check(b).outcomes()
+    if outcomes_a != outcomes_b:
+        changed = {
+            k: (outcomes_a.get(k), outcomes_b.get(k))
+            for k in sorted(outcomes_a.keys() | outcomes_b.keys())
+            if outcomes_a.get(k) != outcomes_b.get(k)
+        }
+        out.append(AspectDiff("verdicts", f"contract outcomes changed (A->B): {changed}"))
+    rules_a, rules_b = crosscheck._broken(a), crosscheck._broken(b)
+    if rules_a != rules_b:
+        out.append(AspectDiff("verdicts", f"broken rules: B={list(rules_b)}, A={list(rules_a)}"))
+    return out
+
+
+def compare_ledgers(
+    events_a: list[Event],
+    events_b: list[Event],
+    *,
+    aspects: Sequence[str] = ("effects",),
+) -> list[AspectDiff]:
+    """Compare two valid ledgers across the requested behavioral ``aspects``."""
+    unknown = sorted(set(aspects) - set(DIFF_ASPECTS))
+    if unknown:
+        raise ValueError(f"unknown diff aspects {unknown}; choose from {list(DIFF_ASPECTS)}")
+    diffs: list[AspectDiff] = []
+    for aspect in aspects:
+        if aspect == "effects":
+            diffs.extend(
+                AspectDiff("effects", d.detail) for d in crosscheck._effects(events_a, events_b)
+            )
+        elif aspect == "spoken":
+            diffs.extend(_spoken_diff(events_a, events_b))
+        elif aspect == "liveness":
+            diffs.extend(_liveness_diff(events_a, events_b))
+        elif aspect == "verdicts":
+            diffs.extend(_verdicts_diff(events_a, events_b))
+        elif aspect == "memory":
+            tol = crosscheck.Tolerance(time_us=0, words=0)
+            diffs.extend(
+                AspectDiff("memory", d.detail) for d in crosscheck._memory(events_a, events_b, tol)
+            )
+    return diffs
+
+
+def _candidates_for(
+    case: cases.Case,
+    events: list[Event],
+    runner_a: Runner,
+    variables: tuple[str, ...],
+    faults: tuple[str, ...],
+    wait_us: int,
+    offsets_us: tuple[int, ...],
+) -> list[cases.Case]:
+    out: dict[str, cases.Case] = {}
+    base_key = cases.canonical(case)
+
+    def add(cand: cases.Case) -> None:
+        key = cases.canonical(cand)
+        if key != base_key and key not in out:
+            out[key] = cand
+
+    speech_kinds = [k for k in variables if k in cases.SPEECH_KINDS]
+    # Try exact transition placements (offset 0) across all handles first, then micro-offsets.
+    ordered_offsets = (
+        tuple(o for o in offsets_us if o == 0),
+        tuple(o for o in offsets_us if o != 0),
+    )
+    for phase in ordered_offsets:
+        if not phase:
+            continue
+        if speech_kinds:
+            for idx in range(len(case["speeches"])):
+                alone = runner_a.ledger(cases.without_speech(case, idx))
+                if alone is None:
+                    continue
+                handles = speech_handles(case, idx, events, speech_kinds)
+                tried, _ = candidates(
+                    case,
+                    handles,
+                    transitions(alone, words=False),
+                    offsets_us=phase,
+                    delay_limit_us=DELAY_LIMIT_US,
+                    apart=True,
+                )
+                for c in tried:
+                    add(c.case)
+
+        delay_kinds = [k for k in variables if k in cases.DELAY_KINDS]
+        if delay_kinds:
+            tried, _ = candidates(
+                case,
+                delay_handles(events, delay_kinds),
+                transitions(events, words=False),
+                offsets_us=phase,
+                delay_limit_us=DELAY_LIMIT_US,
+            )
+            for c in tried:
+                add(c.case)
+
+        if cases.HANGUP in variables:
+            stays = (
+                events if case["hangup_us"] is None else runner_a.ledger(cases.without_hangup(case))
+            )
+            if stays is not None:
+                tried, _ = candidates(
+                    case,
+                    [hangup_handle(case, stays)],
+                    transitions(stays, words=False),
+                    offsets_us=phase,
+                    delay_limit_us=DELAY_LIMIT_US,
+                    apart=True,
+                )
+                for c in tried:
+                    add(c.case)
+
+    if faults:
+        for faulted in faulted_versions(case, events, faults, wait_us):
+            add(faulted.case)
+
+    return list(out.values())
+
+
+def diff_runs(
+    case: cases.Case,
+    run_a: Run,
+    run_b: Run,
+    *,
+    aspects: Sequence[str] = ("effects",),
+    variables: Iterable[str] = DEFAULT_VARIABLES,
+    faults: Iterable[str] = (),
+    offsets_us: Iterable[int] = OFFSETS_US,
+    wait_us: int = WAIT_US,
+    max_runs: int | None = None,
+    shrink: bool = True,
+    label_a: str = "A",
+    label_b: str = "B",
+) -> DiffResult:
+    """Search ``case`` for behavioral divergence between ``run_a`` and ``run_b``, then shrink."""
+    chosen = tuple(aspects)
+    unknown = sorted(set(chosen) - set(DIFF_ASPECTS))
+    if unknown:
+        raise ValueError(f"unknown diff aspects {unknown}; choose from {list(DIFF_ASPECTS)}")
+    if errors := cases.validate(case):
+        raise ValueError("not an earful.case/1 document: " + "; ".join(errors))
+    var_tuple = tuple(variables)
+    fault_tuple = tuple(faults)
+    runner_a, runner_b = Runner(run_a), Runner(run_b)
+
+    def compare_one(cand: cases.Case) -> tuple[list[AspectDiff], list[Event] | None]:
+        ev_a = runner_a.ledger(cand)
+        ev_b = runner_b.ledger(cand)
+        if ev_a is None and ev_b is None:
+            return [], None
+        if ev_a is None:
+            out_a = runner_a.outcome(cand)
+            msg = f"{label_a} failed ({out_a.reason}); {label_b} ran"
+            return [AspectDiff("validity", msg)], None
+        if ev_b is None:
+            out_b = runner_b.outcome(cand)
+            msg = f"{label_b} failed ({out_b.reason}); {label_a} ran"
+            return [AspectDiff("validity", msg)], ev_a
+        return compare_ledgers(ev_a, ev_b, aspects=chosen), ev_a
+
+    diffs, base_a = compare_one(case)
+    found_case: cases.Case | None = case if diffs else None
+    original_diverged = bool(diffs)
+    tried = 1
+
+    if found_case is None and base_a is not None:
+        pool = _candidates_for(
+            case, base_a, runner_a, var_tuple, fault_tuple, wait_us, tuple(offsets_us)
+        )
+        for cand in pool:
+            if max_runs is not None and max(runner_a.runs, runner_b.runs) >= max_runs:
+                break
+            tried += 1
+            cand_diffs, _ = compare_one(cand)
+            if cand_diffs:
+                found_case, diffs = cand, cand_diffs
+                break
+
+    if found_case is None:
+        errs = (
+            (f"{label_a} baseline could not be judged: {runner_a.outcome(case).reason}",)
+            if base_a is None and not diffs
+            else ()
+        )
+        return DiffResult(
+            diverged=False,
+            aspects=chosen,
+            label_a=label_a,
+            label_b=label_b,
+            candidates_tried=tried,
+            runs_a=runner_a.runs,
+            runs_b=runner_b.runs,
+            errors=errs,
+        )
+
+    minimal = found_case
+    steps: tuple[str, ...] = ()
+    windows: tuple[Window, ...] = ()
+    if shrink:
+        target_aspects = tuple({d.aspect for d in diffs} & set(chosen)) or chosen
+        budget = 80 if max_runs is None else max(1, max_runs - max(runner_a.runs, runner_b.runs))
+
+        def _holds(cand: cases.Case) -> bool:
+            ev_a = runner_a.ledger(cand)
+            ev_b = runner_b.ledger(cand)
+            if ev_a is None or ev_b is None:
+                return (ev_a is None) != (ev_b is None)
+            return bool(compare_ledgers(ev_a, ev_b, aspects=target_aspects))
+
+        reduced = reduce_case(found_case, _holds, author=case, max_runs=budget)
+        minimal = reduced.case
+        steps = tuple(reduced.steps)
+        windows = tuple(reduced.windows)
+        min_diffs, _ = compare_one(minimal)
+        if min_diffs:
+            diffs = min_diffs
+
+    return DiffResult(
+        diverged=True,
+        aspects=chosen,
+        label_a=label_a,
+        label_b=label_b,
+        original_diverged=original_diverged,
+        differences=tuple(diffs),
+        found_case=found_case,
+        minimal_case=minimal,
+        steps=steps,
+        windows=windows,
+        candidates_tried=tried,
+        runs_a=runner_a.runs,
+        runs_b=runner_b.runs,
+    )
+
+
+__all__ = [
+    "DIFF_ASPECTS",
+    "AspectDiff",
+    "DiffResult",
+    "compare_ledgers",
+    "diff_runs",
+]

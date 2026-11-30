@@ -12,8 +12,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Generic, ParamSpec, Protocol, TypeVar
 
-from ..core import bundle, crosscheck, search
-from ..core import case as cases
+from ..core import bundle, crosscheck, diff, metamorphic, search
 from ..core.predicate import Predicate
 from ..core.shrink import nearest
 from ..core.temporal import Expectation
@@ -124,7 +123,8 @@ class AdapterAPI(Generic[Case, RunResult]):
         seed: int | None = None,
         workers: int | None = None,
         variables: Iterable[str] = search.DEFAULT_VARIABLES,
-        faults: Iterable[str] = cases.FAULT_KINDS,
+        faults: Iterable[str] | None = None,
+        fault_profile: str | None = None,
         pairs: bool = False,
         profiles: int = 0,
         speeches: Iterable[int] | None = None,
@@ -136,6 +136,7 @@ class AdapterAPI(Generic[Case, RunResult]):
         wait_us: int = search.WAIT_US,
         stretch_us: int = search.STRETCH_US,
         expect: Sequence[Expectation] = (),
+        metamorphic: bool | Iterable[str] = False,
     ) -> search.Exploration:
         """Search a scenario for the timings and faults at which it breaks a contract.
         ``workers`` above 0 runs cases in that many processes and needs an importable scenario;
@@ -151,6 +152,7 @@ class AdapterAPI(Generic[Case, RunResult]):
                 "seed": seed,
                 "variables": variables,
                 "faults": faults,
+                "fault_profile": fault_profile,
                 "pairs": pairs,
                 "profiles": profiles,
                 "speeches": speeches,
@@ -162,6 +164,7 @@ class AdapterAPI(Generic[Case, RunResult]):
                 "wait_us": wait_us,
                 "stretch_us": stretch_us,
                 "expect": expect,
+                "metamorphic": metamorphic,
             }
             auto = self._suited(found.reference)
             if auto:
@@ -174,12 +177,14 @@ class AdapterAPI(Generic[Case, RunResult]):
             self.scenario.importable(found.reference, "search in worker processes")
         start = found.default(seeded(None, seed)) if data is None else data
         # Checked here too, before any worker process is started.
-        variables, faults = search.check_arguments(start, variables, faults)
+        variables, resolved_faults = search.check_arguments(
+            start, variables, faults, fault_profile=fault_profile
+        )
         seeded(data, seed)
         same_scenario(found.reference, data)
         options: dict[str, Any] = {
             "variables": variables,
-            "faults": faults,
+            "faults": resolved_faults,
             "pairs": pairs,
             "profiles": profiles,
             "speeches": speeches,
@@ -191,6 +196,7 @@ class AdapterAPI(Generic[Case, RunResult]):
             "wait_us": wait_us,
             "stretch_us": stretch_us,
             "expect": expect,
+            "metamorphic": metamorphic,
         }
         if workers == 0:
 
@@ -305,6 +311,72 @@ class AdapterAPI(Generic[Case, RunResult]):
             scenario_digest=self.scenario.fingerprint(reference),
         )
         return bundle.load(directory)
+
+    def metamorphic(
+        self,
+        source: str | Case | Callable[[], Case],
+        *,
+        data: dict[str, Any] | None = None,
+        seed: int | None = None,
+        relations: Iterable[str] = metamorphic.RELATIONS,
+        shrink: bool = True,
+        max_runs: int | None = None,
+        wait_us: int = search.WAIT_US,
+    ) -> metamorphic.MetamorphicReport:
+        """Run zero-config metamorphic relations (noise invariance, keyed retry idempotency)
+        on a scenario and shrink any violation."""
+        found = self.scenario.Scenario.of(source)
+        same_scenario(found.reference, data)
+        start = found.default(seeded(None, seed)) if data is None else data
+        seeded(data, seed)
+
+        def quietly(case_data: dict[str, Any]) -> list[dict[str, Any]]:
+            with self.quiet():
+                return found.run(case_data)
+
+        return metamorphic.metamorphic(
+            start, quietly, relations=relations, shrink=shrink, max_runs=max_runs, wait_us=wait_us
+        )
+
+    def diff(
+        self,
+        source_a: str | Case | Callable[[], Case],
+        source_b: str | Case | Callable[[], Case],
+        *,
+        data: dict[str, Any] | None = None,
+        seed: int | None = None,
+        aspects: Sequence[str] = ("effects",),
+        variables: Iterable[str] = search.DEFAULT_VARIABLES,
+        faults: Iterable[str] = (),
+        max_runs: int | None = None,
+        shrink: bool = True,
+    ) -> diff.DiffResult:
+        """Run differential search between two scenarios in-process and shrink any divergence."""
+        a = self.scenario.Scenario.of(source_a)
+        b = self.scenario.Scenario.of(source_b)
+        start = a.default(seeded(None, seed)) if data is None else data
+        seeded(data, seed)
+
+        def run_a(case_data: dict[str, Any]) -> list[dict[str, Any]]:
+            with self.quiet():
+                return a.run(case_data)
+
+        def run_b(case_data: dict[str, Any]) -> list[dict[str, Any]]:
+            with self.quiet():
+                return b.run(case_data)
+
+        return diff.diff_runs(
+            start,
+            run_a,
+            run_b,
+            aspects=aspects,
+            variables=variables,
+            faults=faults,
+            max_runs=max_runs,
+            shrink=shrink,
+            label_a=a.reference or "scenario A",
+            label_b=b.reference or "scenario B",
+        )
 
     def replay(self, directory: Path | str | bundle.Bundle, *, repeats: int = 3) -> bundle.Replay:
         """Run a bundle's reduced case again: ``reproduced`` if every run breaks its rule, ``clean``

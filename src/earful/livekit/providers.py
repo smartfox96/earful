@@ -3,6 +3,7 @@ Authors give times in seconds; the providers compute in integer microseconds."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, NoReturn
 
 from livekit.agents import llm as lk_llm
@@ -10,7 +11,7 @@ from livekit.agents import tts as lk_tts
 from livekit.agents import utils
 
 from ..core.ledger import Ledger
-from ..core.timebase import to_us
+from ..core.timebase import to_seconds, to_us
 from ..scripted.model import Claim, Policy, Replies, Reply, ToolCall, misfit
 from ..scripted.parties.activity import Activity
 from ..scripted.parties.model import claim_spans, fragments, identified_calls, reply_for
@@ -216,6 +217,8 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
         seconds_per_letter: float = 0.06,
         ttfb: float = 0.2,
         ttfb_us: dict[int, int] | None = None,
+        drop_word_events: dict[int, int | None] | None = None,
+        reconnect_delay: dict[int, int] | None = None,
     ) -> None:
         super().__init__(
             capabilities=lk_tts.TTSCapabilities(streaming=True),
@@ -228,12 +231,51 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
         self._ttfb_us = to_us(ttfb)
         # Utterance (from 1) -> a time to first audio the scenario declared for it.
         self._ttfb_by_utterance = dict(ttfb_us or {})
+        self._drop_word_events = dict(drop_word_events or {})
+        self._reconnect_delay = dict(reconnect_delay or {})
+        self._needs_reconnect = False
+        self._last_utterance_seq = -1
+        self._reconnects = 0
         self._letter_us = to_us(seconds_per_letter)
         if (sample_rate * self._letter_us + 500_000) // 1_000_000 < SHORTEST:
             raise ValueError(f"seconds_per_letter is shorter than {SHORTEST} audio samples")
         self._utterances = 0
         self.activity = Activity()
         self.table = StampTable(sample_rate=sample_rate)
+
+    async def maybe_reconnect(self) -> None:
+        cleared = self._last_utterance_seq >= 0 and any(
+            e["kind"] == "sink.clear" and e["seq"] > self._last_utterance_seq
+            for e in self._ledger.events
+        )
+        if not (self._needs_reconnect or cleared):
+            return
+        self._needs_reconnect = False
+        self._last_utterance_seq = len(self._ledger.events)
+        self._reconnects += 1
+        delay_us = self._reconnect_delay.get(self._reconnects)
+        if delay_us is not None:
+            self._ledger.append(
+                "world",
+                "provider.fault_injected",
+                of="tts.reconnect_delay",
+                nth=self._reconnects,
+                us=delay_us,
+            )
+            await asyncio.sleep(to_seconds(delay_us))
+
+    def note_interrupted(self) -> None:
+        self._needs_reconnect = True
+
+    def note_drop_words(self, utterance: int) -> None:
+        if utterance in self._drop_word_events:
+            self._ledger.append(
+                "world",
+                "provider.fault_injected",
+                of="tts.drop_word_events",
+                nth=utterance,
+                us=self._drop_word_events[utterance],
+            )
 
     def synthesize(
         self, text: str, *, conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS
@@ -250,6 +292,7 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
     def _begin(self, served: tuple[int, int] | None) -> _Synthesis:
         """A new utterance, spoken for the reply ``served`` names if a model call gave one."""
         self._utterances += 1
+        self._last_utterance_seq = len(self._ledger.events)
         call = self._replies.serving.get(served) if served is not None else None
         handle = served[0] if served is not None else None
         if call is None and handle is not None:
@@ -287,13 +330,18 @@ class _StampedChunkedStream(lk_tts.ChunkedStream):
             mime_type="audio/pcm",
         )
         with tts.activity.working():
+            await tts.maybe_reconnect()
             synthesis = tts._begin(self.served)
+            tts.note_drop_words(synthesis.number)
             try:
                 pcm = b"".join(synthesis.render(word) for word in seams.input_text(self).split())
                 if pcm:
                     await _sleep_until(synthesis.t0_us, synthesis.ttfb_us)
                     _push_pcm(output_emitter, pcm, tts.sample_rate)
                 output_emitter.flush()
+            except asyncio.CancelledError:
+                tts.note_interrupted()
+                raise
             finally:
                 synthesis.finish()
 
@@ -321,7 +369,9 @@ class _StampedSynthesizeStream(lk_tts.SynthesizeStream):
                 for word in words:
                     first = synthesis is None
                     if synthesis is None:
+                        await tts.maybe_reconnect()
                         synthesis = tts._begin(self.served)
+                        tts.note_drop_words(synthesis.number)
                         seams.mark_started(self)
                     pcm = synthesis.render(word)
                     if first:
@@ -343,6 +393,9 @@ class _StampedSynthesizeStream(lk_tts.SynthesizeStream):
                             synthesis.finish()
                             synthesis = None
                             output_emitter.end_segment()
+            except asyncio.CancelledError:
+                tts.note_interrupted()
+                raise
             finally:
                 if synthesis is not None:
                     synthesis.finish()

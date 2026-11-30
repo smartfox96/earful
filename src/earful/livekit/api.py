@@ -34,8 +34,19 @@ def _run_quietly(data: cases.Case) -> list[dict[str, Any]]:
 _api = AdapterAPI[Case, RunResult](scenario, run_case, _run_quietly, _quiet_framework)
 run = function(_api.run, __name__)
 explore = function(_api.explore, __name__)
+metamorphic = function(_api.metamorphic, __name__)
+diff = function(_api.diff, __name__)
 cross_check = function(_api.cross_check, __name__)
 keep = function(_api.keep, __name__)
 replay = function(_api.replay, __name__)
 
-__all__ = ["WorkersUnavailable", "cross_check", "explore", "keep", "replay", "run"]
+__all__ = [
+    "WorkersUnavailable",
+    "cross_check",
+    "diff",
+    "explore",
+    "keep",
+    "metamorphic",
+    "replay",
+    "run",
+]

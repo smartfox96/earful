@@ -68,13 +68,20 @@ def validate(case: Any) -> list[str]:
     declared: set[tuple[str, int]] = set()
     if any(rules.repeated((d["of"], d["nth"]), declared) for d in case["delays"]):
         errors.append("delays: a delay is declared more than once")
-    faulted: set[int] = set()
-    if any(rules.repeated(f["nth"], faulted) for f in case["faults"]):
-        errors.append("faults: a backend write has more than one fault")
+    faulted: set[tuple[str, int]] = set()
+    for fault in case["faults"]:
+        scope = rules.fault_scope(fault["of"])
+        if rules.repeated((scope, fault["nth"]), faulted):
+            if scope == "backend":
+                errors.append("faults: a backend write has more than one fault")
+            else:
+                errors.append(f"faults: {scope} occurrence {fault['nth']} has more than one fault")
+            break
     for n, fault in enumerate(case["faults"]):
         if rules.wrong_wait(fault["of"], fault["us"]):
             errors.append(
-                f"faults/{n}: a timeout or a drop says how long the caller waits; an error does not"
+                f"faults/{n}: {fault['of']} requires a wait/delay in microseconds; "
+                "backend.error must omit it"
             )
     return errors
 
@@ -110,6 +117,20 @@ DELAY_KINDS = ("llm.ttft", "llm.duration", "tts.ttfb", "backend.latency")
 WAIT = "backend.wait"  # how long the caller of a write with a timeout or a drop waits
 HANGUP = "user.hangup"
 FAULT_KINDS = ("backend.error", "backend.timeout", "backend.drop")
+PROVIDER_FAULT_KINDS = (
+    "stt.trailing_interim",
+    "stt.revise",
+    "tts.drop_word_events",
+    "tts.reconnect_delay",
+    "turn.early_eou",
+    "turn.late_eou",
+)
+ALL_FAULT_KINDS = (*FAULT_KINDS, *PROVIDER_FAULT_KINDS)
+FAULT_PROFILES: dict[str, tuple[str, ...]] = {
+    "backend": FAULT_KINDS,
+    "providers": PROVIDER_FAULT_KINDS,
+    "all": ALL_FAULT_KINDS,
+}
 
 
 def value(case: Case, variable: Variable) -> int | None:
@@ -125,7 +146,14 @@ def value(case: Case, variable: Variable) -> int | None:
             "speech.stt_delay": speech["stt_delay_us"],
         }[variable.kind]
     if variable.kind == WAIT:
-        return next((f["us"] for f in case["faults"] if f["nth"] == variable.index), None)
+        return next(
+            (
+                f["us"]
+                for f in case["faults"]
+                if f["of"].startswith("backend.") and f["nth"] == variable.index
+            ),
+            None,
+        )
     return next(
         (d["us"] for d in case["delays"] if (d["of"], d["nth"]) == (variable.kind, variable.index)),
         None,
@@ -143,7 +171,14 @@ def with_value(case: Case, variable: Variable, us: int) -> Case | None:
         return None if validate(out) else out
     if variable.kind == WAIT:
         fault = next(
-            (f for f in out["faults"] if f["nth"] == variable.index and f["us"] is not None), None
+            (
+                f
+                for f in out["faults"]
+                if f["of"].startswith("backend.")
+                and f["nth"] == variable.index
+                and f["us"] is not None
+            ),
+            None,
         )
         if fault is None:
             return None  # the write has no fault with a wait to move
@@ -182,8 +217,9 @@ def without_hangup(case: Case) -> Case:
 
 
 def with_fault(case: Case, of: str, nth: int, us: int | None = None) -> Case | None:
-    """``case`` with a fault declared for backend write ``nth``, or None if it has one."""
-    if any(f["nth"] == nth for f in case["faults"]):
+    """``case`` with a fault declared for ``nth``, or None if that scope already has one."""
+    scope = rules.fault_scope(of)
+    if any(rules.fault_scope(f["of"]) == scope and f["nth"] == nth for f in case["faults"]):
         return None
     out = copy.deepcopy(case)
     out["faults"].append({"of": of, "nth": nth, "us": us})
@@ -222,7 +258,16 @@ def unapplied(events: list[dict[str, Any]]) -> list[str]:
         return []
     scenario = events[0]["data"]["scenario"]
     out = list(unused_effects(events).values())
+    injected = {
+        (e["data"]["of"], e["data"]["nth"])
+        for e in events
+        if e["kind"] == "provider.fault_injected"
+    }
     for declared in [*scenario.get("delays", []), *scenario.get("faults", [])]:
+        if declared["of"] in PROVIDER_FAULT_KINDS:
+            if (declared["of"], declared["nth"]) not in injected:
+                out.append(f"{declared['of']} {declared['nth']}: the fault was never injected")
+            continue
         counted, noun = _COUNTED_BY.get(declared["of"], ("effect.requested", "write"))
         made = sum(e["kind"] == counted for e in events)
         if declared["nth"] > made:
@@ -231,9 +276,12 @@ def unapplied(events: list[dict[str, Any]]) -> list[str]:
 
 
 __all__ = [
+    "ALL_FAULT_KINDS",
     "DELAY_KINDS",
     "FAULT_KINDS",
+    "FAULT_PROFILES",
     "HANGUP",
+    "PROVIDER_FAULT_KINDS",
     "SCHEMA",
     "SPEECH_KINDS",
     "WAIT",

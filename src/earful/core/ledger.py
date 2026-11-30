@@ -28,6 +28,7 @@ WITNESSES: dict[str, tuple[str, ...]] = {
         "user.vad_end",
         "user.transcript_final",
         "user.hangup",
+        "provider.fault_injected",
     ),
     "voice": ("tts.synthesized",),
     "model": ("llm.request", "llm.response"),

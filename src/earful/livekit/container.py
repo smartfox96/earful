@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,48 +14,25 @@ from livekit.agents.utils import is_given
 
 from ..core.ledger import Ledger
 from ..core.search import CaseRefused
+from ..scripted.env import VIRTUAL_ENV_DEFAULTS, VirtualEnv
 from ..scripted.kernel.ports import Ended
 from . import seams
-
-# Dummy credentials set only when unset in os.environ so SDK provider constructors succeed offline.
-VIRTUAL_ENV_DEFAULTS: dict[str, str] = {
-    "LIVEKIT_API_KEY": "earful-virtual-livekit-api-key",
-    "LIVEKIT_API_SECRET": "earful-virtual-livekit-api-secret-key-000000",
-    "LIVEKIT_URL": "wss://virtual.earful.local",
-    "OPENAI_API_KEY": "sk-earful-virtual",
-    "DEEPGRAM_API_KEY": "dg-earful-virtual",
-    "CARTESIA_API_KEY": "ct-earful-virtual",
-    "ELEVEN_API_KEY": "el-earful-virtual",
-    "GOOGLE_API_KEY": "gg-earful-virtual",
-    "ANTHROPIC_API_KEY": "an-earful-virtual",
-}
-
-
-class VirtualEnv:
-    """Context manager supplying dummy provider API keys only when absent from ``os.environ``."""
-
-    def __init__(self, extra: dict[str, str] | None = None) -> None:
-        self._defaults = {**VIRTUAL_ENV_DEFAULTS, **(extra or {})}
-        self._added: list[str] = []
-
-    def __enter__(self) -> None:
-        for key, value in self._defaults.items():
-            if not os.environ.get(key):
-                os.environ[key] = value
-                self._added.append(key)
-
-    def __exit__(self, *_exc: object) -> None:
-        for key in self._added:
-            os.environ.pop(key, None)
-        self._added.clear()
 
 
 class ScriptedTurnDetector:
     """Deterministic end-of-turn detector satisfying ``livekit.agents.voice.turn._TurnDetector``."""
 
-    def __init__(self, probability: float = 1.0, threshold: float = 0.5) -> None:
-        self._probability = probability
-        self._threshold = threshold
+    def __init__(
+        self,
+        probability: float = 1.0,
+        threshold: float = 0.5,
+        *,
+        ledger: Ledger | None = None,
+        early_eou: dict[int, int] | None = None,
+        late_eou: dict[int, int] | None = None,
+    ) -> None:
+        self._probability, self._threshold, self._ledger = probability, threshold, ledger
+        self._early, self._late, self._calls = dict(early_eou or {}), dict(late_eou or {}), 0
 
     @property
     def model(self) -> str:
@@ -73,6 +49,23 @@ class ScriptedTurnDetector:
         return True
 
     async def predict_end_of_turn(self, chat_ctx: Any, *, timeout: float | None = None) -> float:
+        self._calls += 1
+        if self._calls in self._early:
+            us = self._early[self._calls]
+            if self._ledger is not None:
+                self._ledger.append(
+                    "world", "provider.fault_injected", of="turn.early_eou", nth=self._calls, us=us
+                )
+            return 1.0
+        if self._calls in self._late:
+            us = self._late[self._calls]
+            if self._ledger is not None:
+                self._ledger.append(
+                    "world", "provider.fault_injected", of="turn.late_eou", nth=self._calls, us=us
+                )
+            if us > 0:
+                await asyncio.sleep(min(us / 1_000_000, (timeout or 10.0) * 0.5))
+            return 0.0
         return self._probability
 
 

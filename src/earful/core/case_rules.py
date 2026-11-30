@@ -27,5 +27,18 @@ def after_hangup(end: int, hangup: int) -> bool:
     return end > hangup
 
 
+def fault_scope(kind: str) -> str:
+    """Which occurrence counter ``kind`` shares: at most one fault per (scope, nth)."""
+    if kind.startswith("backend."):
+        return "backend"
+    if kind.startswith("turn."):
+        return "turn"
+    return kind
+
+
 def wrong_wait(kind: str, wait: float | None) -> bool:
-    return (wait is None) != (kind == "backend.error")
+    if kind == "backend.error":
+        return wait is not None
+    if kind == "tts.drop_word_events":
+        return False
+    return wait is None

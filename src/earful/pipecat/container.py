@@ -3,7 +3,7 @@ ScriptedTurnAnalyzer, and in-place pipeline service virtualization."""
 
 from __future__ import annotations
 
-import os
+import asyncio
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -39,46 +39,13 @@ from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
     TurnAnalyzerUserTurnStopStrategy,
 )
 
+from ..core.ledger import Ledger
 from ..core.search import CaseRefused
-from ..core.timebase import to_us
+from ..core.timebase import to_seconds, to_us
+from ..scripted.env import VIRTUAL_ENV_DEFAULTS, VirtualEnv
 from . import seams
 from .providers import ScriptedLLM, ScriptedSTT, ScriptedUser, StampedTTS
 from .sink import ClockedOutput
-
-# Dummy credentials set only when unset in os.environ so SDK service constructors succeed offline.
-VIRTUAL_ENV_DEFAULTS: dict[str, str] = {
-    "OPENAI_API_KEY": "sk-earful-virtual",
-    "DEEPGRAM_API_KEY": "dg-earful-virtual",
-    "CARTESIA_API_KEY": "ct-earful-virtual",
-    "ELEVENLABS_API_KEY": "el-earful-virtual",
-    "ELEVEN_API_KEY": "el-earful-virtual",
-    "ANTHROPIC_API_KEY": "an-earful-virtual",
-    "GOOGLE_API_KEY": "gg-earful-virtual",
-    "GEMINI_API_KEY": "gg-earful-virtual",
-    "GROQ_API_KEY": "gq-earful-virtual",
-    "ASSEMBLYAI_API_KEY": "aa-earful-virtual",
-    "DAILY_API_KEY": "dl-earful-virtual",
-    "DAILY_SAMPLE_ROOM_URL": "https://virtual.earful.local/room",
-}
-
-
-class VirtualEnv:
-    """Context manager supplying dummy provider API keys only when absent from ``os.environ``."""
-
-    def __init__(self, extra: dict[str, str] | None = None) -> None:
-        self._defaults = {**VIRTUAL_ENV_DEFAULTS, **(extra or {})}
-        self._added: list[str] = []
-
-    def __enter__(self) -> None:
-        for key, value in self._defaults.items():
-            if not os.environ.get(key):
-                os.environ[key] = value
-                self._added.append(key)
-
-    def __exit__(self, *_exc: object) -> None:
-        for key in self._added:
-            os.environ.pop(key, None)
-        self._added.clear()
 
 
 class VirtualClient(dict[str, Any]):
@@ -166,10 +133,21 @@ class VirtualTransport(BaseTransport):
 class ScriptedTurnAnalyzer(BaseTurnAnalyzer):
     """Deterministic zero-thread ``BaseTurnAnalyzer`` for virtualized turn stop strategies."""
 
-    def __init__(self, *, sample_rate: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        sample_rate: int | None = None,
+        ledger: Ledger | None = None,
+        early_eou: dict[int, int] | None = None,
+        late_eou: dict[int, int] | None = None,
+    ) -> None:
         super().__init__(sample_rate=sample_rate)
         self._turn_params = BaseTurnParams()
         self._triggered = False
+        self._ledger = ledger
+        self._early = dict(early_eou or {})
+        self._late = dict(late_eou or {})
+        self._turns = 0
 
     @property
     def speech_triggered(self) -> bool:
@@ -185,6 +163,23 @@ class ScriptedTurnAnalyzer(BaseTurnAnalyzer):
         return EndOfTurnState.INCOMPLETE
 
     async def analyze_end_of_turn(self) -> tuple[EndOfTurnState, Any]:
+        self._turns += 1
+        if self._turns in self._early:
+            us = self._early[self._turns]
+            if self._ledger is not None:
+                self._ledger.append(
+                    "world", "provider.fault_injected", of="turn.early_eou", nth=self._turns, us=us
+                )
+            return EndOfTurnState.COMPLETE, None
+        if self._turns in self._late:
+            us = self._late[self._turns]
+            if self._ledger is not None:
+                self._ledger.append(
+                    "world", "provider.fault_injected", of="turn.late_eou", nth=self._turns, us=us
+                )
+            if us > 0:
+                await asyncio.sleep(to_seconds(us))
+            return EndOfTurnState.COMPLETE, None
         return EndOfTurnState.COMPLETE, None
 
     def clear(self) -> None:
@@ -277,6 +272,9 @@ def virtualize_pipeline(
     output: ClockedOutput,
     default_vad_start: float,
     default_vad_stop: float,
+    ledger: Ledger | None = None,
+    early_eou: dict[int, int] | None = None,
+    late_eou: dict[int, int] | None = None,
 ) -> VirtualizedPipeline:
     """Inspect ``worker``'s pipeline graph and substitute provider services in place."""
     outer = seams.worker_pipeline(worker)
@@ -368,9 +366,11 @@ def virtualize_pipeline(
 
     # Virtualize any TurnAnalyzerUserTurnStopStrategy (e.g. SmartTurn) on the user aggregator.
     for strategy in seams.turn_analyzer_strategies(user_agg):
-        old_analyzer = seams.replace_turn_analyzer(strategy, ScriptedTurnAnalyzer())
+        analyzer = ScriptedTurnAnalyzer(ledger=ledger, early_eou=early_eou, late_eou=late_eou)
+        old_analyzer = seams.replace_turn_analyzer(strategy, analyzer)
         if not isinstance(old_analyzer, ScriptedTurnAnalyzer):
             substituted["turn_analyzer"] = describe_service(old_analyzer)
+        user_input.clear_turn_faults()
 
     # Read effective turn strategy and timing metadata for the run header.
     user_params = seams.aggregator_params(user_agg)

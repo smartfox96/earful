@@ -97,6 +97,8 @@ class ScriptedVAD(lk_vad.VAD):
         *,
         min_speech_duration: float = 0.05,
         min_silence_duration: float = 0.5,
+        early_eou: dict[int, int] | None = None,
+        late_eou: dict[int, int] | None = None,
     ) -> None:
         # The framework paces its VAD metrics by this interval.
         capabilities = lk_vad.VADCapabilities(update_interval=min_speech_duration)
@@ -108,8 +110,14 @@ class ScriptedVAD(lk_vad.VAD):
         self._min_silence_us = to_us(min_silence_duration)
         if self._min_speech_us <= 0:
             raise ValueError("min_speech_duration must be positive")
+        self._early_eou = dict(early_eou or {})
+        self._late_eou = dict(late_eou or {})
         self._starts: set[int] = set()  # segments whose start is in the ledger
         self._ends: set[int] = set()  # segments whose end has been reported
+
+    def clear_turn_faults(self) -> None:
+        self._early_eou.clear()
+        self._late_eou.clear()
 
     def stream(self) -> lk_vad.VADStream:
         return _ScriptedVADStream(self)
@@ -187,6 +195,8 @@ class _ScriptedVADStream(lk_vad.VADStream):
             opened=opened - t0,
             ended=vad._ends,
             ticks=True,
+            early_eou=vad._early_eou,
+            late_eou=vad._late_eou,
         )
         kinds = {
             "start": lk_vad.VADEventType.START_OF_SPEECH,
@@ -202,6 +212,9 @@ class _ScriptedVADStream(lk_vad.VADStream):
                 started.add(event.segment)
             elif event.segment not in started:
                 continue  # its start came while no audio arrived
+            if event.fault is not None:
+                of, nth, us = event.fault
+                vad._ledger.append("world", "provider.fault_injected", of=of, nth=nth, us=us)
             self._emit(kinds[event.kind], event.spans, now_us() - t0)
             if event.kind == "start" and event.segment not in vad._starts:
                 vad._starts.add(event.segment)
@@ -233,12 +246,25 @@ class _ScriptedVADStream(lk_vad.VADStream):
 
 # The type argument names a provider's extra events: none here (NoReturn is 3.10's Never).
 class ScriptedSTT(lk_stt.STT[NoReturn]):
-    def __init__(self, ledger: Ledger, speeches: list[UserSpeech], origin: WorldOrigin) -> None:
+    def __init__(
+        self,
+        ledger: Ledger,
+        speeches: list[UserSpeech],
+        origin: WorldOrigin,
+        *,
+        trailing_interim: dict[int, int] | None = None,
+        revise: dict[int, int] | None = None,
+    ) -> None:
         # It sends one interim transcript per speech, half way through the recognizer's delay.
         super().__init__(capabilities=lk_stt.STTCapabilities(streaming=True, interim_results=True))
         self._ledger = ledger
         self._origin = origin
-        self.script = Recognition(_check_speeches(speeches), chronological=False)
+        self.script = Recognition(
+            _check_speeches(speeches),
+            chronological=False,
+            trailing_interim=trailing_interim,
+            revise=revise,
+        )
         if not speeches:
             self.script.finish()
         # The framework opens a stream for each agent or task it starts, and may hand one on.
@@ -262,11 +288,16 @@ class ScriptedSTT(lk_stt.STT[NoReturn]):
         try:
             await self._origin.started.wait()
             assert self._origin.t0_us is not None
-            await self.script.deliver(self._origin.t0_us, self._hearers, self._send)
+            await self.script.deliver(
+                self._origin.t0_us, self._hearers, self._send, on_fault=self._on_fault
+            )
         except Exception:
             # The scenario ends on the last transcript: a run must not wait for it now.
             self.script.finish()
             raise
+
+    def _on_fault(self, of: str, nth: int, us: int | None) -> None:
+        self._ledger.append("world", "provider.fault_injected", of=of, nth=nth, us=us)
 
     def _hearers(self, at_us: int) -> list[_ScriptedRecognizeStream]:
         return [stream for stream, ears in self._listening if ears.heard(at_us)]

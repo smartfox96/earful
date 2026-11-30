@@ -67,6 +67,8 @@ class Predicate:
         """Raises ``ValueError`` for a rule no contract has."""
         if text.startswith("expect/") and len(text) > len("expect/"):
             return cls("expect", text[len("expect/") :])
+        if text.startswith("METAMORPHIC/") and len(text) > len("METAMORPHIC/"):
+            return cls("METAMORPHIC", text[len("METAMORPHIC/") :])
         return cls(*parse_rule(text))
 
 
