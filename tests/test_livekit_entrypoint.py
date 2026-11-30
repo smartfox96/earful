@@ -1,0 +1,297 @@
+"""LiveKit entrypoint integration tests: VirtualJobContext, deterministic entropy,
+provider & turn-detector substitution, dynamic tool witnessing, and RealtimeModel refusal."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import importlib.util
+import secrets
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+
+pytest.importorskip("livekit.agents")
+
+import livekit.agents as lk
+from livekit.agents import llm
+
+from earful.core.checker import PASS
+from earful.core.search import CaseRefused
+from earful.livekit import (
+    Case,
+    ContextPolicy,
+    ScriptedModel,
+    UserSpeech,
+    run_case,
+    tool_returned,
+    user_said,
+)
+
+
+@dataclass
+class _OrderState:
+    orders: list[str] = field(default_factory=list)
+
+
+class _DummyTurnDetector:
+    """Mimics MultilingualModel / EnglishModel / inference.TurnDetector."""
+
+    @property
+    def model(self) -> str:
+        return "multilingual-eou"
+
+    @property
+    def provider(self) -> str:
+        return "livekit"
+
+    async def unlikely_threshold(self, language: Any = None) -> float | None:
+        return 0.5
+
+    async def supports_language(self, language: Any = None) -> bool:
+        return True
+
+    async def predict_end_of_turn(self, chat_ctx: Any, *, timeout: float | None = None) -> float:
+        raise AssertionError(
+            "real turn detector should have been substituted by ScriptedTurnDetector"
+        )
+
+
+class _FakeRealtime(llm.RealtimeModel):
+    def __init__(self) -> None:
+        pass
+
+    def session(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise NotImplementedError
+
+    async def aclose(self) -> None:
+        pass
+
+
+def test_static_ast_analyzer_is_deleted():
+    assert importlib.util.find_spec("earful.livekit.application") is None
+
+
+def test_starter_entrypoint_substitutes_providers_and_turn_detector_and_greets():
+    """Starter shape: @server.rtc_session(), Agent(llm=...), turn_detection=..., greeting."""
+    server = lk.AgentServer()
+
+    class StarterAssistant(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="You are a helpful host.", llm="openai/gpt-4o-mini")
+
+    @server.rtc_session()
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        session: lk.AgentSession[Any] = lk.AgentSession(
+            stt="deepgram/nova-3",
+            llm="openai/gpt-4o",
+            tts="cartesia/sonic-2",
+            turn_detection=_DummyTurnDetector(),
+        )
+        await session.start(agent=StarterAssistant(), room=ctx.room)
+        await session.generate_reply(instructions="Greet the caller warmly.")
+
+    case = Case(
+        name="starter_shape",
+        entrypoint=entrypoint,
+        speeches=[UserSpeech(start=3.0, end=4.0, transcript="Hello there.")],
+        policy=ScriptedModel()
+        .when(user_said("Hello"), say="Nice to hear from you.")
+        .otherwise(say="Welcome to Earful."),
+    )
+    result = run_case(case)
+    assert result.report.valid
+    assert result.report.outcome("L1") == PASS
+    assert result.report.outcome("M1") == PASS
+    assert result.report.outcome("M2") == PASS
+    substituted = result.events[0]["data"]["scenario"]["substituted"]
+    assert "llm" in substituted
+    assert "stt" in substituted
+    assert "tts" in substituted
+    assert "turn_detection" in substituted
+    assert "_DummyTurnDetector" in substituted["turn_detection"]
+    assert "StarterAssistant.llm" in substituted
+    assert "substituted providers" in result.report.session_scope
+
+
+def test_outbound_sip_entrypoint_uses_job_context_tool_wait_and_deletes_room():
+    """Outbound/SIP: get_job_context(), participant.identity, 3s tool_wait_us, delete_room."""
+    observed: dict[str, Any] = {}
+
+    class OutboundAgent(lk.Agent):
+        def __init__(self, caller_id: str) -> None:
+            super().__init__(instructions=f"Outbound call to {caller_id}.")
+            self._caller_id = caller_id
+
+        @lk.function_tool
+        async def lookup_account(self) -> str:
+            """Look up the caller's account (takes 3s)."""
+            job_ctx = lk.get_job_context()
+            observed["tool_room"] = job_ctx.room.name
+            await asyncio.sleep(3.0)
+            return f"account:{self._caller_id}:active"
+
+        @lk.function_tool
+        async def hangup_call(self) -> None:
+            """Disconnect and delete the room."""
+            job_ctx = lk.get_job_context()
+            await job_ctx.api.room.delete_room(type("Req", (), {"room": job_ctx.room.name})())
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        participant = await ctx.wait_for_participant()
+        observed["identity"] = participant.identity
+        observed["tier"] = participant.attributes.get("tier")
+        observed["job_meta"] = ctx.job.metadata
+        session: lk.AgentSession[Any] = lk.AgentSession(llm="openai/gpt-4o-mini")
+        await session.start(agent=OutboundAgent(participant.identity), room=ctx.room)
+
+    case = Case(
+        name="outbound_sip",
+        entrypoint=entrypoint,
+        room_name="sip-call-42",
+        job_metadata='{"campaign": "renewal"}',
+        participant_identity="sip_+15551234567",
+        participant_attributes={"tier": "gold"},
+        speeches=[
+            UserSpeech(start=0.5, end=1.5, transcript="Check my account."),
+            UserSpeech(start=8.0, end=9.0, transcript="Thanks, goodbye."),
+        ],
+        policy=ScriptedModel()
+        .when(user_said("goodbye"), say="Goodbye.", call="hangup_call")
+        .when(tool_returned("lookup_account"), say="Your account is active.")
+        .otherwise(call="lookup_account"),
+        contracts={"L1": {"tool_wait_us": {"lookup_account": 3_500_000}}},
+    )
+    result = run_case(case)
+    assert result.report.valid
+    assert result.report.outcome("L1") == PASS
+    assert result.report.outcome("M2") == PASS
+    assert observed == {
+        "identity": "sip_+15551234567",
+        "tier": "gold",
+        "job_meta": '{"campaign": "renewal"}',
+        "tool_room": "sip-call-42",
+    }
+    assert any(
+        e["kind"] == "fw.room_deleted" and e["data"]["room"] == "sip-call-42" for e in result.events
+    )
+
+
+def test_stateful_userdata_and_deterministic_entropy_yield_identical_hashes():
+    """Shape 3: userdata + uuid4/secrets.choice/token_hex/datetime.now are 100% deterministic."""
+
+    class OrderAgent(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="Take orders.")
+
+        @lk.function_tool
+        async def create_order(self, context: lk.RunContext[_OrderState], item: str) -> str:
+            """Create a deterministic order id."""
+            code = secrets.choice(["ALPHA", "BETA", "GAMMA"])
+            token = secrets.token_hex(4)
+            order_uuid = str(uuid.uuid4())
+            stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            order_id = f"{code}-{token}-{order_uuid[:8]}@{stamp}"
+            context.userdata.orders.append(order_id)
+            return order_id
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        session = lk.AgentSession[_OrderState](userdata=_OrderState(), llm="openai/gpt-4o-mini")
+        await session.start(agent=OrderAgent(), room=ctx.room)
+
+    def make_case() -> Case:
+        return Case(
+            name="deterministic_orders",
+            entrypoint=entrypoint,
+            speeches=[UserSpeech(start=0.5, end=1.5, transcript="Order a latte.")],
+            policy=ScriptedModel()
+            .when(tool_returned("create_order"), say="Your order is placed.")
+            .otherwise(call=("create_order", {"item": "latte"})),
+        )
+
+    r1 = run_case(make_case(), seed=42)
+    r2 = run_case(make_case(), seed=42)
+    r3 = run_case(make_case(), seed=99)
+    assert r1.report.valid and r2.report.valid and r3.report.valid
+    assert r1.hash == r2.hash
+    out1 = next(e["data"]["output"] for e in r1.events if e["kind"] == "tool.returned")
+    out2 = next(e["data"]["output"] for e in r2.events if e["kind"] == "tool.returned")
+    out3 = next(e["data"]["output"] for e in r3.events if e["kind"] == "tool.returned")
+    assert out1 == out2
+    assert out1 != out3
+
+
+def test_multi_agent_handoff_session_events_and_dynamic_update_tools():
+    """Shape 4: multi-agent handoff, session.on wired in entrypoint, dynamic update_tools."""
+    states_seen: list[str] = []
+
+    class BillingAgent(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="You handle billing.", llm="openai/gpt-4o")
+
+        @lk.function_tool
+        async def check_invoice(self) -> str:
+            """Check latest invoice."""
+            return "invoice-paid"
+
+    class Receptionist(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="You greet and route callers.")
+
+        @lk.function_tool
+        async def to_billing(self) -> tuple[lk.Agent, str]:
+            """Hand off to billing."""
+            return BillingAgent(), "Transferring to billing."
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        session: lk.AgentSession[Any] = lk.AgentSession(llm="openai/gpt-4o-mini")
+
+        @session.on("agent_state_changed")
+        def _on_state(ev: Any) -> None:
+            states_seen.append(str(ev.new_state))
+
+        await session.start(agent=Receptionist(), room=ctx.room)
+
+    case = Case(
+        name="handoff_entrypoint",
+        entrypoint=entrypoint,
+        speeches=[
+            UserSpeech(start=0.5, end=1.5, transcript="Transfer me to billing."),
+            UserSpeech(start=5.5, end=6.5, transcript="Check my invoice."),
+        ],
+        policy=ScriptedModel()
+        .when(tool_returned("check_invoice"), say="Your invoice is paid.")
+        .when(user_said("invoice"), call="check_invoice")
+        .when(tool_returned("to_billing"), say="Billing speaking, how can I help?")
+        .otherwise(call="to_billing"),
+        context_policy=ContextPolicy(handoff="fresh_allowed"),
+    )
+    result = run_case(case)
+    assert result.report.valid
+    assert result.report.outcome("L1") == PASS
+    assert result.report.outcome("M2") == PASS
+    assert states_seen  # session.on wired inside entrypoint fired!
+    tool_names = [e["data"]["name"] for e in result.events if e["kind"] == "tool.called"]
+    assert tool_names == ["to_billing", "check_invoice"]
+
+
+def test_realtime_model_in_entrypoint_is_refused_by_exact_runtime_class():
+    async def realtime_entry(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        session: lk.AgentSession[Any] = lk.AgentSession(llm=_FakeRealtime())
+        await session.start(agent=lk.Agent(instructions="hi"), room=ctx.room)
+
+    case = Case(
+        name="realtime_refused",
+        entrypoint=realtime_entry,
+        speeches=[UserSpeech(start=0.5, end=1.5, transcript="Hi.")],
+        policy=ScriptedModel().otherwise(say="Hello."),
+    )
+    with pytest.raises(CaseRefused, match="_FakeRealtime is a speech-to-speech model"):
+        run_case(case)

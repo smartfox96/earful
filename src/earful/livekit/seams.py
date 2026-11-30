@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import contextlib
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import livekit.agents as lk
+from livekit.agents import job as lk_job
+from livekit.agents import llm as lk_llm
 from livekit.agents import stt as lk_stt
-from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions
+from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN, APIConnectOptions
 from livekit.agents.voice import agent_activity, io
 from livekit.agents.voice.transcription.synchronizer import TranscriptSynchronizer
 
-__all__ = ["DEFAULT_API_CONNECT_OPTIONS", "APIConnectOptions", "TranscriptSynchronizer", "io"]
+__all__ = [
+    "DEFAULT_API_CONNECT_OPTIONS",
+    "NOT_GIVEN",
+    "APIConnectOptions",
+    "TranscriptSynchronizer",
+    "io",
+]
 
 
 def speech_data(text: str) -> lk_stt.SpeechData:
@@ -187,3 +196,77 @@ _EFFECT = "__earful_effect__"
 def mark_witnessed(wrapper: Callable[..., Any], effect: Any) -> None:
     setattr(wrapper, _MARK, True)
     setattr(wrapper, _EFFECT, effect)
+
+
+@contextlib.contextmanager
+def bind_job_context(ctx: Any) -> Iterator[None]:
+    """Bind ``ctx`` into LiveKit's job ContextVar so ``get_job_context()`` returns it."""
+    token = lk_job._JobContextVar.set(ctx)
+    try:
+        yield
+    finally:
+        lk_job._JobContextVar.reset(token)
+
+
+@contextlib.contextmanager
+def patch_agent_session(
+    on_init: Callable[..., Any], on_start: Callable[..., Any]
+) -> Iterator[tuple[Callable[..., Any], Callable[..., Any]]]:
+    """Intercept ``AgentSession.__init__`` and ``AgentSession.start`` for the duration of a run."""
+    orig_init = lk.AgentSession.__init__
+    orig_start = lk.AgentSession.start
+
+    def _init(self: Any, *args: Any, **kwargs: Any) -> None:
+        on_init(self, orig_init, *args, **kwargs)
+
+    async def _start(self: Any, *args: Any, **kwargs: Any) -> Any:
+        return await on_start(self, orig_start, *args, **kwargs)
+
+    lk.AgentSession.__init__ = _init  # type: ignore[method-assign]
+    lk.AgentSession.start = _start  # type: ignore[method-assign]
+    try:
+        yield orig_init, orig_start
+    finally:
+        lk.AgentSession.__init__ = orig_init  # type: ignore[method-assign]
+        lk.AgentSession.start = orig_start  # type: ignore[method-assign]
+
+
+def watch_activity_updates(session: Any, on_agent: Callable[[lk.Agent], None]) -> None:
+    """Invoke ``on_agent`` before every activity transition (handoffs and AgentTasks)."""
+    orig = getattr(session, "_update_activity", None)
+    if not callable(orig):
+        return
+
+    async def _wrapped(agent: lk.Agent, *args: Any, **kwargs: Any) -> Any:
+        on_agent(agent)
+        return await orig(agent, *args, **kwargs)
+
+    session._update_activity = _wrapped
+
+
+def is_realtime_model(provider: object) -> bool:
+    return isinstance(provider, lk_llm.RealtimeModel)
+
+
+def provider_model(provider: object) -> str | None:
+    model = getattr(provider, "model", None)
+    return model if isinstance(model, str) and model else None
+
+
+def field(obj: Any, name: str, default: Any = None) -> Any:
+    """Read an optional attribute from a framework request/object."""
+    return getattr(obj, name, default)
+
+
+def clear_agent_provider(agent: lk.Agent, option: str) -> None:
+    """Clear an agent-level provider override so the agent inherits the session's scripted one."""
+    attr = f"_{option}"
+    if hasattr(agent, attr):
+        setattr(agent, attr, NOT_GIVEN)
+
+
+def set_agent_turn_detector(agent: lk.Agent, detector: Any) -> None:
+    """Replace an agent-level turn_detection override with Earful's scripted turn detector."""
+    handling = getattr(agent, "_turn_handling", None)
+    if isinstance(handling, dict) and "turn_detection" in handling:
+        handling["turn_detection"] = detector

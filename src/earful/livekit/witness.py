@@ -12,6 +12,7 @@ from ..core.backend import BackendError, BackendTimeout
 from ..core.ledger import Ledger
 from ..scripted.kernel.raised import Raised
 from . import options, seams
+from .container import ScriptedTurnDetector, substitute_agent_providers
 from .memory import Handles, Memory, watch_agent
 from .providers import (
     summarize_item,
@@ -26,6 +27,10 @@ def _check_handover(
     checked: list[lk.Agent],
     errors: list[str],
     raised: Raised | None = None,
+    *,
+    allow_provider_substitution: bool = False,
+    substituted: dict[str, str] | None = None,
+    turn_detector: ScriptedTurnDetector | None = None,
 ) -> None:
     """An agent that becomes active later, by a handover or a task, is held to the same."""
     try:
@@ -37,6 +42,9 @@ def _check_handover(
     checked.append(agent)
     if raised is not None:
         watch_agent(agent, raised)
+    if allow_provider_substitution and substituted is not None and turn_detector is not None:
+        substitute_agent_providers(agent, substituted, turn_detector)
+        return
     refusal = options.agent_refusal(agent, session)
     if refusal is not None:
         errors.append(f"an agent that became active during the run: {refusal}")
@@ -51,12 +59,23 @@ def _tap(
     handles: Handles,
     memory: Memory,
     raised: Raised,
+    allow_provider_substitution: bool = False,
+    substituted: dict[str, str] | None = None,
+    turn_detector: ScriptedTurnDetector | None = None,
 ) -> None:
     # A handler must never raise into the framework: failures are collected and fail the run.
     def on(name: EventTypes, fields: Callable[[Any], dict[str, Any]]) -> None:
         def handler(ev: Any) -> None:
             try:
-                _check_handover(session, checked, errors, raised)
+                _check_handover(
+                    session,
+                    checked,
+                    errors,
+                    raised,
+                    allow_provider_substitution=allow_provider_substitution,
+                    substituted=substituted,
+                    turn_detector=turn_detector,
+                )
                 ledger.append("framework", f"fw.{name}", **fields(ev))
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"tap {name}: {type(exc).__name__}: {exc}")

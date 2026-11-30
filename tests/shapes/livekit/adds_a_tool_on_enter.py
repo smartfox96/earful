@@ -5,7 +5,7 @@ from __future__ import annotations
 import livekit.agents as lk
 
 from earful.livekit import Case, ScriptedModel, UserSpeech, tool_returned
-from shapes.corpus import invalid, judged
+from shapes.corpus import judged
 
 
 @lk.function_tool
@@ -34,5 +34,3 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# The added tool is unknown to the witness, and the run is thrown out.
-DEFECT = invalid("without the witness")

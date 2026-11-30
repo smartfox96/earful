@@ -5,23 +5,23 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
 import livekit.agents as lk
 
 from ..core import backend as backends
-from ..scripted.case import (
-    check_intent_tools,
-)
+from ..core.search import CaseRefused
+from ..scripted.case import check_intent_tools
 from ..scripted.ceilings import cancel
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
 from ..scripted.parties.activity import Observed
 from . import options, seams, tools
-from .application import check_session
 from .case import Case
 from .config import _declared_session, _effective_session, _header, _session_kwargs, _switches
+from .container import VirtualJobContext
+from .entrypoint import start_entrypoint
 from .memory import Handles, watch_agent, watch_session_events
 from .providers import (
     ScriptedLLM,
@@ -57,7 +57,11 @@ async def build(case: Case, context: RunContext) -> AsyncIterator[RunPorts]:
     backend_token = backends.install(backend)
     errors_token = record_errors_in(harness_errors)
     try:
-        yield await _session(case, context, witness)
+        async with AsyncExitStack() as stack:
+            if case.entrypoint is not None:
+                yield await start_entrypoint(case, context, witness, stack)
+            else:
+                yield await _session(case, context, witness, stack)
     finally:
         warnings.close()
         stop_recording_errors(errors_token)
@@ -68,10 +72,27 @@ async def build(case: Case, context: RunContext) -> AsyncIterator[RunPorts]:
     context.warnings = warnings.messages
 
 
-async def _session(case: Case, context: RunContext, witness: tools.ToolWitness) -> RunPorts:
+async def _session(
+    case: Case, context: RunContext, witness: tools.ToolWitness, stack: AsyncExitStack
+) -> RunPorts:
+    assert case.agent is not None
+    if case.scripted_turns is not True:
+        raise CaseRefused(
+            "Earful builds its own LiveKit session and cannot verify the application's "
+            "turn detector. Pass Case(entrypoint=...) to run the application's entrypoint, "
+            "or Case(scripted_turns=True) for silence-based turn detection."
+        )
     ledger, harness_errors = context.ledger, context.errors
     declared_us = context.declared_us
     world_origin = context.origin
+    vctx = VirtualJobContext(
+        room_name=case.room_name,
+        job_metadata=case.job_metadata,
+        participant_identity=case.participant_identity,
+        participant_attributes=case.participant_attributes,
+        ledger=ledger,
+    )
+    stack.enter_context(seams.bind_job_context(vctx))
     stt = ScriptedSTT(ledger, case.speeches, world_origin)
     handles = Handles()
     model = ScriptedLLM(
@@ -116,9 +137,14 @@ async def _session(case: Case, context: RunContext, witness: tools.ToolWitness) 
     agent = case.agent()
     refusal = options.agent_refusal(agent, session)
     if refusal is not None:
-        raise ValueError(refusal)
-    check_session(type(agent), case.scripted_turns, declaration="Case(scripted_turns=True)")
+        raise CaseRefused(refusal)
     found = {**tools.witness_session_tools(session), **await tools.witness_agent_tools(agent)}
+
+    def _on_next_agent(next_agent: lk.Agent) -> None:
+        tools.witness_agent_tools_sync(next_agent)
+        watch_agent(next_agent, context.raised)
+
+    seams.watch_activity_updates(session, _on_next_agent)
     scenario = _header(case, found, starting_history(agent.chat_ctx.items))
 
     declared = {**_declared_session(case), **_switches(case)}

@@ -8,7 +8,7 @@ from typing import Any
 import livekit.agents as lk
 
 from earful.livekit import Case, Reply, ToolCall, UserSpeech
-from shapes.corpus import invalid, judged
+from shapes.corpus import judged
 
 
 class GetEmail(lk.AgentTask[str]):
@@ -63,5 +63,5 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# The task's own tool is unknown to the witness, and the run is thrown out.
-DEFECT = invalid("without the witness")
+# AgentTask excludes its internal function calls when merging back into the parent context.
+DEFECT = judged(M1="rule 2", M2="rule d")

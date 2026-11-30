@@ -132,16 +132,17 @@ def session_scope(header: dict[str, Any]) -> str:
             f"Earful ran the case's bot with {pipeline}, scripted recognition, model "
             "replies and voice. Application entry code was not run."
         )
-    if (
-        framework.get("name") == "livekit-agents"
-        and isinstance(session, dict)
-        and "turn_detection" in session
-        and session["turn_detection"] is None
-    ):
-        lines.append(
-            "Earful built the session with scripted speech recognition, model replies, "
-            "speech synthesis and silence-based turn detection. Application entry code was not run."
-        )
+    if framework.get("name") == "livekit-agents" and isinstance(session, dict):
+        substituted = scenario.get("substituted") if isinstance(scenario, dict) else None
+        if isinstance(substituted, dict) and substituted:
+            names = ", ".join(f"{k}={v}" for k, v in sorted(substituted.items()))
+            lines.append(f"Earful ran the LiveKit entrypoint with substituted providers ({names}).")
+        elif "turn_detection" in session and session["turn_detection"] is None:
+            lines.append(
+                "Earful built the session with scripted speech recognition, model replies, "
+                "speech synthesis and silence-based turn detection. "
+                "Application entry code was not run."
+            )
     return " ".join(lines)
 
 

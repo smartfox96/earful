@@ -68,8 +68,8 @@ class Application:
 class Case(Application):
     """The scripted inputs shared by every adapter."""
 
-    speeches: list[UserSpeech]
-    policy: Policy
+    speeches: list[UserSpeech] = field(default_factory=list)
+    policy: Policy = field(default=None)  # type: ignore[assignment]
     intents: list[Intent] = field(default_factory=list)
     # Tool name -> the durable write a call of that tool makes, in place of its body.
     effects: dict[str, Effect] = field(default_factory=dict)
@@ -94,6 +94,10 @@ class DrainOptions:
 
 def check_case(case: Case) -> None:
     """Reject contradictory speeches, contracts and backend declarations."""
+    if not callable(case.policy):
+        raise ValueError(  # noqa: TRY004 - a refused case raises ValueError
+            "policy must be callable (such as a ScriptedModel or function)"
+        )
     parse_all(case.contracts)  # raises PolicyError, a ValueError, on anything undefined
     for speech in case.speeches:
         for name in ("start", "end", "stt_delay"):

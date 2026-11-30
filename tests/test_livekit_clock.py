@@ -205,6 +205,7 @@ def test_the_reads_the_clock_cannot_reach_return_real_time_and_the_run_is_valid(
 
     assert run_case(_a_tool_that_awaits(wait)).invalid == []
     assert seen.pop("time.time") < WALL_CLOCK_EPOCH + 60
+    assert seen.pop("datetime.now") < WALL_CLOCK_EPOCH + 60
     assert seen and all(abs(at - time.time()) < 60 for at in seen.values()), seen
 
 

@@ -16,14 +16,7 @@ from ...core.ledger import WITNESSES, Ledger, ledger_hash
 from ...core.schema import validity
 from ...core.timebase import to_us
 from ..case import Case, DrainOptions, InvalidRun
-from ..clock import (
-    VirtualTimeLoop,
-    left_the_clock,
-    now_us,
-    patch_report,
-    run_real,
-    run_virtual,
-)
+from ..clock import VirtualTimeLoop, left_the_clock, now_us, patch_report, run_real, run_virtual
 from ..result import RunEvidence, RunResult
 from ..timing import WorldOrigin
 from .lifecycle import drive, within
@@ -143,7 +136,11 @@ def run(
         )
         return result_of(result, context)
 
-    result = run_virtual(execute) if virtual else run_real(execute, timeout=REAL_CLOCK_TIMEOUT)
+    result = (
+        run_virtual(execute, seed=seed)
+        if virtual
+        else run_real(execute, timeout=REAL_CLOCK_TIMEOUT)
+    )
     if result.invalid and require_valid:
         raise InvalidRun(result.invalid, result)
     return result

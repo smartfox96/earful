@@ -8,7 +8,7 @@ from typing import Any
 import livekit.agents as lk
 
 from earful.livekit import Case, Reply, ToolCall, UserSpeech
-from shapes.corpus import ends_within, invalid, judged
+from shapes.corpus import ends_within, judged
 
 
 class CollectConsent(lk.AgentTask[bool]):
@@ -52,5 +52,5 @@ def case() -> Case:
 
 
 SHOULD = ends_within(20, judged())
-# The task's tool runs without the witness.
-DEFECT = invalid("without the witness")
+# AgentTask excludes its internal function calls when merging back into the parent context.
+DEFECT = judged(M1="rule 2", M2="rule d")
