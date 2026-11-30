@@ -57,6 +57,7 @@ class ScriptedLLM(LLMService):
         *,
         ttft_us: dict[int, int],
         duration_us: dict[int, int],
+        allow_dynamic_tools: bool = False,
     ) -> None:
         self.error_results: dict[str, str] = {}
         self.memory: Memory | None = None
@@ -78,6 +79,7 @@ class ScriptedLLM(LLMService):
         )
         self._ledger, self._policy, self._errors, self._witness = ledger, policy, errors, witness
         self._ttft_us, self._duration_us = ttft_us, duration_us
+        self._allow_dynamic_tools = allow_dynamic_tools
         self._call_ids: set[str] = set()
         self._calls = 0
         self._explicit: dict[str, Any] = {}
@@ -85,6 +87,45 @@ class ScriptedLLM(LLMService):
         self.listed: frozenset[str] | None = None  # the functions the header names, once written
         self.activity = Activity()
         self.replies = Replies()
+
+    def register_function(
+        self,
+        function_name: str | None,
+        handler: Any,
+        *,
+        cancel_on_interruption: bool | None = None,
+        timeout_secs: float | None = None,
+        cancellable_by_llm: bool | None = None,
+    ) -> None:
+        super().register_function(
+            function_name,
+            handler,
+            cancel_on_interruption=cancel_on_interruption,
+            timeout_secs=timeout_secs,
+            cancellable_by_llm=cancellable_by_llm,
+        )
+        if self._allow_dynamic_tools:
+            self.witness_tools()
+
+    def register_direct_function(
+        self,
+        handler: Any,
+        *,
+        cancel_on_interruption: bool | None = None,
+        timeout_secs: float | None = None,
+    ) -> None:
+        super().register_direct_function(
+            handler,
+            cancel_on_interruption=cancel_on_interruption,
+            timeout_secs=timeout_secs,
+        )
+        if self._allow_dynamic_tools:
+            self.witness_tools()
+
+    def unregister_function(self, function_name: str | None) -> None:
+        super().unregister_function(function_name)
+        if self._allow_dynamic_tools:
+            self.witness_tools()
 
     def witness_tools(self, advertised: Any = None) -> None:
         """Put the witness around every function the application has registered, however
@@ -104,7 +145,7 @@ class ScriptedLLM(LLMService):
                 item.handler = self._witness.wrap(item.handler)
                 self._witnessed.append(item.handler)
         names = {name or "*" for name in functions if name not in cancel}
-        if self.listed is not None:
+        if self.listed is not None and not self._allow_dynamic_tools:
             new = sorted(names - self.listed)
             if new:
                 self._witness.refusal = (

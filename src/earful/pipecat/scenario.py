@@ -46,6 +46,7 @@ def _copied(case: Case) -> Case:
         contracts=copy.deepcopy(case.contracts),
         delays=list(case.delays),
         faults=list(case.faults),
+        runner_args_body=copy.deepcopy(case.runner_args_body),
     )
 
 

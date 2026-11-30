@@ -48,6 +48,7 @@ class Memory:
         self._stopped: list[int] = []  # id(message) awaiting on_assistant_turn_stopped
         self._reply: int | None = None  # model call whose response is streaming
         self._speeches: list[int] = []  # speeches accumulated since last user commit
+        self._pending_speech: int | None = None  # speech currently inside user aggregator
         self._lengths: dict[int, int] = {}  # id(aggregator) -> aggregation_string length
         self.parts: dict[int, list[dict[str, Any]]] = {}  # id(message) -> parts
         self._part_texts: dict[int, str] = {}  # id(message) -> content when parts were bound
@@ -134,6 +135,10 @@ class Memory:
     def _before_user(self, aggregator: Any, frame: Frame) -> None:
         if isinstance(frame, TranscriptionFrame):
             self._lengths[id(aggregator)] = len(aggregator.aggregation_string())
+            speech = frame.metadata.get(SPEECH)
+            self._pending_speech = (
+                speech if isinstance(speech, int) and frame.text.strip() else None
+            )
 
     def _taken(self, aggregator: Any) -> tuple[int, int, str] | None:
         """The span of text the aggregator's last frame added to its aggregation, if any."""
@@ -203,10 +208,14 @@ class Memory:
                 speech = frame.metadata.get(SPEECH)
                 if isinstance(speech, int) and speech not in self._speeches:
                     self._speeches.append(speech)
+            self._pending_speech = None
 
     def _user_pushes(self, _aggregator: Any, frame: Frame) -> None:
         if not isinstance(frame, LLMContextUserTurnFrame):
             return
+        if self._pending_speech is not None and self._pending_speech not in self._speeches:
+            self._speeches.append(self._pending_speech)
+            self._pending_speech = None
         for message in self._new_messages():
             if isinstance(message, dict) and message.get("role") == "user":
                 self.speeches[id(message)] = list(self._speeches)

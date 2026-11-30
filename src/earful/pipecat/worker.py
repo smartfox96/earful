@@ -93,7 +93,7 @@ class _Scripted:
     output: ClockedOutput
 
 
-def _scripted(case: Case, context: RunContext) -> _Scripted:
+def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = False) -> _Scripted:
     ledger, errors, virtual = context.ledger, context.errors, context.virtual
     backend, declared_us = context.backend, context.declared_us
     origin = context.origin
@@ -115,6 +115,7 @@ def _scripted(case: Case, context: RunContext) -> _Scripted:
         witness,
         ttft_us=declared_us("llm.ttft"),
         duration_us=declared_us("llm.duration"),
+        allow_dynamic_tools=allow_dynamic_tools,
     )
     voice = StampedTTS(
         ledger,
@@ -128,19 +129,10 @@ def _scripted(case: Case, context: RunContext) -> _Scripted:
     return _Scripted(backend, origin, witness, left, user, stt, model, voice, output)
 
 
-def _built(
-    case: Case, s: _Scripted, ledger: Ledger, errors: list[str]
-) -> tuple[LLMContext, pipelines.Plan, dict[str, Any]]:
-    """The bot's context, the pipeline as inspected, and the header of the run."""
-    model, witness = s.model, s.witness
-    context = bot_context(case.bot, model)
-    ends = Ends(s.user, s.stt, model, s.voice, s.output, context)
-    timeouts = (case.user_speech_timeout, case.user_turn_stop_timeout)
-    build = case.pipeline or pipelines.standard(*timeouts)
-    plan = pipelines.inspect(build(ends), ends, *timeouts, own=case.pipeline is not None)
-    # Manual summary frames reach this aggregator even when automatic summaries are off.
-    params = seams.aggregator_params(plan.assistant)
-    process = plan.assistant.process_frame
+def attach_summary_guard(assistant: FrameProcessor, witness: ToolWitness) -> None:
+    """Refuse manual ``LLMSummarizeContextFrame`` requests targeting an external model."""
+    params = seams.aggregator_params(assistant)
+    process = assistant.process_frame
 
     async def guard_summary(frame: Frame, direction: FrameDirection) -> None:
         if isinstance(frame, LLMSummarizeContextFrame) and seams.external_summary_model(
@@ -152,7 +144,52 @@ def _built(
             return
         await process(frame, direction)
 
-    plan.assistant.process_frame = guard_summary  # type: ignore[method-assign]
+    assistant.process_frame = guard_summary  # type: ignore[method-assign]
+
+
+def attach_pipeline_error(
+    worker: PipelineWorker,
+    witness: ToolWitness,
+    ledger: Ledger,
+    errors: list[str],
+    reported: list[str],
+) -> None:
+    """Record processor exceptions and framework error frames on ``worker``."""
+
+    def pipeline_error(_worker: PipelineWorker, frame: ErrorFrame) -> None:
+        if any(exc is frame.exception for exc in witness.exceptions):
+            return  # a tool raised: the witness has recorded it
+        if frame.exception is not None or frame.fatal:
+            message = _UNSTABLE.sub("#", frame.error)
+            if frame.processor is not None:
+                message = f"{type(frame.processor).__name__}: {message}"
+            if message not in errors:
+                errors.append(message)
+            return
+        # Something Pipecat says of itself, such as a voice that sent no audio in time.
+        reported.append(frame.error)
+        ledger.append(
+            "framework",
+            "fw.error",
+            error=_UNSTABLE.sub("#", frame.error),
+        )
+
+    worker.add_event_handler("on_pipeline_error", pipeline_error)
+
+
+def _built(
+    case: Case, s: _Scripted, ledger: Ledger, errors: list[str]
+) -> tuple[LLMContext, pipelines.Plan, dict[str, Any]]:
+    """The bot's context, the pipeline as inspected, and the header of the run."""
+    assert case.bot is not None
+    model, witness = s.model, s.witness
+    context = bot_context(case.bot, model)
+    ends = Ends(s.user, s.stt, model, s.voice, s.output, context)
+    timeouts = (case.user_speech_timeout, case.user_turn_stop_timeout)
+    build = case.pipeline or pipelines.standard(*timeouts)
+    plan = pipelines.inspect(build(ends), ends, *timeouts, own=case.pipeline is not None)
+    # Manual summary frames reach this aggregator even when automatic summaries are off.
+    attach_summary_guard(plan.assistant, witness)
     seams.check_service(model)
     model.witness_tools(context.tools)
     header = _header(case, witness.names, plan.options)
@@ -187,24 +224,5 @@ def _worker(
         enable_turn_tracking=False,
         idle_timeout_secs=None,
     )
-
-    def pipeline_error(_worker: PipelineWorker, frame: ErrorFrame) -> None:
-        if any(exc is frame.exception for exc in s.witness.exceptions):
-            return  # a tool raised: the witness has recorded it
-        if frame.exception is not None or frame.fatal:
-            message = _UNSTABLE.sub("#", frame.error)
-            if frame.processor is not None:
-                message = f"{type(frame.processor).__name__}: {message}"
-            if message not in errors:
-                errors.append(message)
-            return
-        # Something Pipecat says of itself, such as a voice that sent no audio in time.
-        reported.append(frame.error)
-        ledger.append(
-            "framework",
-            "fw.error",
-            error=_UNSTABLE.sub("#", frame.error),
-        )
-
-    worker.add_event_handler("on_pipeline_error", pipeline_error)
+    attach_pipeline_error(worker, s.witness, ledger, errors, reported)
     return worker, tap

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
 from pipecat.frames.frames import (
@@ -19,6 +19,7 @@ from ..scripted.kernel.pending import is_application_callback
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
 from ..scripted.parties.activity import Observed
+from . import entrypoint as entrypoints
 from . import pipeline as pipelines
 from . import seams
 from .case import Case
@@ -56,10 +57,31 @@ def _history(
 @asynccontextmanager
 async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
     ledger, errors = run.ledger, run.errors
-    s = _scripted(case, run)
+    s = _scripted(case, run, allow_dynamic_tools=case.entrypoint is not None)
     run.raised.tool_errors = s.witness.exceptions
+    wrapped_handlers: dict[tuple[type[object], str, int], Any] = {}
+
+    def _wrap_handler(obj: object, name: str, handler: Any) -> Any:
+        key = (type(obj), name, id(handler))
+        cached = wrapped_handlers.get(key)
+        if cached is not None:
+            return cached
+        wrapped = (
+            run.raised.wrap(handler, where=f"{type(obj).__name__}.{name}")
+            if is_application_callback(handler)
+            else handler
+        )
+        wrapped_handlers[key] = wrapped
+        return wrapped
+
     token = backends.install(s.backend)
     try:
+        if case.entrypoint is not None:
+            async with AsyncExitStack() as stack:
+                stack.enter_context(seams.invoke_handlers(_wrap_handler))
+                yield await entrypoints.start_entrypoint(case, run, s, stack)
+            return
+
         context, plan, header = _built(case, s, ledger, errors)
         worker, tap = _worker(plan, s, ledger, errors, run.warnings, run.virtual)
         runner = WorkerRunner(handle_sigint=False)
@@ -95,21 +117,6 @@ async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
                     if not errors:
                         errors.append(f"the pipeline did not stop within {case.drain_timeout:g} s")
             run.stamp_errors = s.output.stamp_errors
-
-        wrapped_handlers: dict[tuple[type[object], str, int], Any] = {}
-
-        def _wrap_handler(obj: object, name: str, handler: Any) -> Any:
-            key = (type(obj), name, id(handler))
-            cached = wrapped_handlers.get(key)
-            if cached is not None:
-                return cached
-            wrapped = (
-                run.raised.wrap(handler, where=f"{type(obj).__name__}.{name}")
-                if is_application_callback(handler)
-                else handler
-            )
-            wrapped_handlers[key] = wrapped
-            return wrapped
 
         with seams.invoke_handlers(_wrap_handler):
             yield RunPorts(

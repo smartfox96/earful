@@ -125,13 +125,18 @@ def session_scope(header: dict[str, Any]) -> str:
             f"Untested framework release: {framework.get('name')} {framework.get('version')}."
         )
     if framework.get("name") == "pipecat-ai" and isinstance(session, dict):
-        options = session.get("extra_options")
-        custom = isinstance(options, dict) and "pipeline" in options
-        pipeline = "the case's pipeline factory" if custom else "Earful's standard pipeline"
-        lines.append(
-            f"Earful ran the case's bot with {pipeline}, scripted recognition, model "
-            "replies and voice. Application entry code was not run."
-        )
+        substituted = scenario.get("substituted") if isinstance(scenario, dict) else None
+        if isinstance(substituted, dict) and substituted:
+            names = ", ".join(f"{k}={v}" for k, v in sorted(substituted.items()))
+            lines.append(f"Earful ran the Pipecat entrypoint with substituted services ({names}).")
+        else:
+            options = session.get("extra_options")
+            custom = isinstance(options, dict) and "pipeline" in options
+            pipeline = "the case's pipeline factory" if custom else "Earful's standard pipeline"
+            lines.append(
+                f"Earful ran the case's bot with {pipeline}, scripted recognition, model "
+                "replies and voice. Application entry code was not run."
+            )
     if framework.get("name") == "livekit-agents" and isinstance(session, dict):
         substituted = scenario.get("substituted") if isinstance(scenario, dict) else None
         if isinstance(substituted, dict) and substituted:

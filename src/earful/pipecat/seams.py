@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 from unittest.mock import patch
 
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.processors.frame_processor import FrameProcessor
+from pipecat.processors.frameworks.rtvi.processor import RTVIProcessor
+from pipecat.services.llm_service import LLMService
+from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
+    TurnAnalyzerUserTurnStopStrategy,
+)
 from pipecat.utils.base_object import BaseObject
+from pipecat.workers.runner import WorkerRunner
 
 
 @contextmanager
@@ -19,6 +29,218 @@ def invoke_handlers(witness: Callable[[BaseObject, str, Any], Any]) -> Iterator[
 
     with patch.object(BaseObject, "_run_handler", run):
         yield
+
+
+@contextmanager
+def patch_runner_run(on_run: Callable[..., Awaitable[None]]) -> Iterator[None]:
+    """Intercept ``WorkerRunner.run`` (shared by ``PipelineRunner``)."""
+    orig_run = WorkerRunner.run
+
+    async def patched_run(self: WorkerRunner, worker: Any = None, *, auto_end: bool = True) -> None:
+        await on_run(self, orig_run, worker, auto_end=auto_end)
+
+    if PipelineRunner.run is WorkerRunner.run:
+        with patch.object(WorkerRunner, "run", patched_run):
+            yield
+    else:
+        orig_pipeline_run = PipelineRunner.run
+
+        async def patched_pipeline_run(
+            self: PipelineRunner, worker: Any = None, *, auto_end: bool = True
+        ) -> None:
+            await on_run(self, orig_pipeline_run, worker, auto_end=auto_end)
+
+        with (
+            patch.object(WorkerRunner, "run", patched_run),
+            patch.object(PipelineRunner, "run", patched_pipeline_run),
+        ):
+            yield
+
+
+def field(obj: object, name: str, default: Any = None) -> Any:
+    """Read an optional attribute from a framework object."""
+    return getattr(obj, name, default)
+
+
+def runner_workers(runner: WorkerRunner) -> list[Any]:
+    """Workers already registered on ``runner`` via ``add_workers``."""
+    entries = getattr(runner, "_entries", {})
+    return [entry.worker for entry in entries.values()]
+
+
+def worker_pipeline(worker: PipelineWorker) -> Pipeline:
+    """The outer ``Pipeline`` owned by ``worker``."""
+    return _setting(worker, "_pipeline")
+
+
+def worker_rtvis(worker: PipelineWorker) -> list[Any]:
+    """Every ``RTVIProcessor`` attached to ``worker`` or inside its pipeline."""
+    found: list[Any] = []
+    attached = getattr(worker, "_rtvi", None)
+    if attached is not None:
+        found.append(attached)
+
+    def _collect(root: FrameProcessor) -> None:
+        for proc in root.processors:
+            if isinstance(proc, RTVIProcessor) and not any(proc is seen for seen in found):
+                found.append(proc)
+            _collect(proc)
+
+    _collect(worker_pipeline(worker))
+    return found
+
+
+def configure_worker(worker: PipelineWorker, *, clock: Any | None, sample_rate: int) -> None:
+    """Attach Earful's clock, disable idle timeout, and match output sample rate."""
+    if clock is not None:
+        worker._clock = clock
+    worker._idle_timeout_secs = None
+    params = getattr(worker, "_params", None)
+    if params is not None:
+        params.audio_out_sample_rate = sample_rate
+
+
+def replace_in_pipeline(pipeline: Pipeline, old: FrameProcessor, new: FrameProcessor) -> bool:
+    """Replace ``old`` with ``new`` anywhere inside ``pipeline`` (including nested pipelines)."""
+    processors = getattr(pipeline, "_processors", None)
+    if not isinstance(processors, list):
+        return False
+    for index, proc in enumerate(processors):
+        if proc is old:
+            processors[index] = new
+            pipeline._link_processors()  # type: ignore[no-untyped-call]
+            return True
+        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):
+            return True
+    return False
+
+
+def insert_after_in_pipeline(
+    pipeline: Pipeline, anchor: FrameProcessor, new: FrameProcessor
+) -> bool:
+    """Insert ``new`` immediately after ``anchor`` inside ``pipeline`` (including nested)."""
+    processors = getattr(pipeline, "_processors", None)
+    if not isinstance(processors, list):
+        return False
+    for index, proc in enumerate(processors):
+        if proc is anchor:
+            processors.insert(index + 1, new)
+            pipeline._link_processors()  # type: ignore[no-untyped-call]
+            return True
+        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):
+            return True
+    return False
+
+
+def append_to_pipeline(pipeline: Pipeline, processor: FrameProcessor) -> None:
+    """Insert ``processor`` immediately before ``pipeline``'s sink and relink."""
+    processors = getattr(pipeline, "_processors", None)
+    if not isinstance(processors, list) or len(processors) < 2:
+        raise ValueError("pipeline has no source/sink list to append to")
+    processors.insert(-1, processor)
+    pipeline._link_processors()  # type: ignore[no-untyped-call]
+
+
+def copy_event_handlers(
+    src: BaseObject,
+    dst: BaseObject,
+    *,
+    skip: frozenset[str] = frozenset(
+        {
+            "on_before_process_frame",
+            "on_after_process_frame",
+            "on_before_push_frame",
+            "on_after_push_frame",
+        }
+    ),
+) -> None:
+    """Copy registered event handlers from ``src`` to ``dst`` for shared event names."""
+    src_handlers = getattr(src, "_event_handlers", {})
+    dst_handlers = getattr(dst, "_event_handlers", {})
+    for name, entry in src_handlers.items():
+        if name in skip or name not in dst_handlers:
+            continue
+        for handler in list(entry.handlers):
+            if handler not in dst_handlers[name].handlers:
+                dst.add_event_handler(name, handler)
+
+
+def register_transport_event(obj: BaseObject, name: str, *, sync: bool = True) -> None:
+    """Register an event handler slot on a transport object."""
+    obj._register_event_handler(name, sync=sync)
+
+
+def call_event(obj: BaseObject, name: str, *args: Any) -> Awaitable[None]:
+    """Invoke registered handlers for ``name`` on ``obj``."""
+    return obj._call_event_handler(name, *args)
+
+
+def has_event_handlers(obj: BaseObject, name: str) -> bool:
+    """Whether ``obj`` has any handlers registered for ``name``."""
+    entry = getattr(obj, "_event_handlers", {}).get(name)
+    return bool(entry is not None and entry.handlers)
+
+
+def tts_text_transforms(tts: Any) -> list[tuple[Any, Any]]:
+    """Text transformers attached to a ``TTSService``."""
+    return list(getattr(tts, "_text_transforms", []))
+
+
+def copy_llm_functions(src: LLMService, dst: LLMService) -> None:
+    """Transfer user-registered function entries from ``src`` onto ``dst``."""
+    src_funcs = getattr(src, "_functions", {})
+    src_cancel = cancel_tools(src)
+    dst_funcs = registered(dst)
+    for name, item in src_funcs.items():
+        if name in src_cancel:
+            continue
+        dst_funcs[name] = item
+
+
+def virtualize_vad(user: Any) -> tuple[Any | None, float | None, float | None]:
+    """Read and disable ``vad_analyzer`` and ``_vad_controller`` on an ``LLMUserAggregator``."""
+    params = aggregator_params(user)
+    vad = getattr(params, "vad_analyzer", None)
+    if vad is None:
+        return None, None, None
+    vad_params = getattr(vad, "params", None)
+    start_secs = getattr(vad_params, "start_secs", None)
+    stop_secs = getattr(vad_params, "stop_secs", None)
+    params.vad_analyzer = None
+    user._vad_controller = None
+    return vad, start_secs, stop_secs
+
+
+def turn_analyzer_strategies(user: Any) -> list[TurnAnalyzerUserTurnStopStrategy]:
+    """All ``TurnAnalyzerUserTurnStopStrategy`` stop strategies on ``user``."""
+    strategies = turn_controller(user).user_turn_strategies
+    return [s for s in (strategies.stop or []) if isinstance(s, TurnAnalyzerUserTurnStopStrategy)]
+
+
+def replace_turn_analyzer(strategy: TurnAnalyzerUserTurnStopStrategy, analyzer: Any) -> Any:
+    """Replace ``strategy._turn_analyzer`` with ``analyzer`` and return the previous one."""
+    previous = _setting(strategy, "_turn_analyzer")
+    strategy._turn_analyzer = analyzer
+    return previous
+
+
+def is_realtime_llm(processor: object) -> bool:
+    """Whether ``processor`` is a Pipecat speech-to-speech realtime LLM service."""
+    return isinstance(processor, LLMService) and any(
+        cls.__module__.startswith("pipecat.services.")
+        and cls.__name__.endswith(("RealtimeLLMService", "LiveLLMService"))
+        for cls in type(processor).__mro__
+    )
+
+
+def service_model(service: object) -> str | None:
+    """Best-effort model identifier for a Pipecat service or analyzer."""
+    settings = getattr(service, "settings", None)
+    model = getattr(settings, "model", None)
+    if isinstance(model, str) and model:
+        return model
+    model = getattr(service, "model_name", None) or getattr(service, "_model_name", None)
+    return model if isinstance(model, str) and model else None
 
 
 def _setting(of: object, name: str) -> Any:
