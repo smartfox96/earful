@@ -468,11 +468,12 @@ class Shouts(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
-def test_words_a_processor_changed_belong_to_no_reply_and_are_not_judged_as_one():
+def test_words_a_processor_changed_keep_call_lineage_and_fail_prefix_check():
     result = pc.run(menu(pipeline=around(after_llm=[Shouts], empty_user_turn=None)))
-    assert [said["attribution"] for said in events(result, "tts.synthesized")] == ["none", "none"]
+    assert [said["call"] for said in events(result, "tts.synthesized")] == [1, 2]
     outcomes = result.report.outcomes()
-    assert outcomes["M1"] == outcomes["L1"] == "unobservable"
+    assert outcomes["L1"] == "pass"
+    assert "M2/rule c" in result.report.broken()
 
 
 def menu_with_a_listener():

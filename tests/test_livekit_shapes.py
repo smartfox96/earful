@@ -113,7 +113,7 @@ def test_a_fresh_handoff_still_checks_later_turns():
     assert "earlier conversation cannot be attributed" in messages
 
 
-def test_an_identical_new_turn_after_a_handoff_is_attributed_by_message_id():
+def test_an_identical_new_turn_after_a_handoff_is_attributed_by_speech_lineage():
     from shapes.livekit.hands_off_to_a_fresh_agent import case
 
     from earful.core.checker import check
@@ -128,12 +128,6 @@ def test_an_identical_new_turn_after_a_handoff_is_attributed_by_message_id():
     )
     scenario.policy = lambda items: next(replies)
     events = run_case(scenario).events
-    assert check(events).outcome("L1") == "pass"
-    for event in events:
-        if event["kind"] in ("llm.request", "history.final"):
-            for item in event["data"]["items"]:
-                if item.get("role") == "user":
-                    item["id"] = None
     report = check(events)
-    assert report.valid and "L1/handoff-context" in report.lost()
+    assert report.valid and report.outcome("L1") == "pass"
     assert not any(v.contract == "L1" for v in report.failures)

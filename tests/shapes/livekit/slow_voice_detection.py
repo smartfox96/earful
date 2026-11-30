@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import dataclasses
 
-from invariants import TWO_PARTS
-
 from earful.livekit import Case
 from earful.livekit.cases import barge_in_mid_word
 from shapes.corpus import judged
@@ -20,6 +18,3 @@ def case() -> Case:
 
 SHOULD = judged(L2="pass")
 DEFECT = judged(L2="rule a")  # the interruption point falls before the detector reports speech
-DEFECT_VARIED = {
-    TWO_PARTS: judged(M1="rule 2, rule 3, rule 5", L2="rule a"),
-}

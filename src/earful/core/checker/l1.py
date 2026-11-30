@@ -6,7 +6,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import policy as policies
-from .memory import context_turns
 from .report import CODES, ContractResult, Finding, result, verdict
 from .view import Event, ModelCall, Speech, View
 
@@ -17,9 +16,6 @@ _WHY = {
     "run-ended": "the run ended before a deadline passed",
     "tool-unwitnessed": "a tool Earful does not witness was asked for, so whether it was called "
     "cannot be known",
-    "audio-unattributed": "a reply's audio cannot be attributed, and it may have come first",
-    "readings-over-cap": "a reply's audio cannot be attributed, since the ledger has more "
-    "readings than the checker tries, and it may have come first",
 }
 AUDIO = "the first word of a reply starts playing"
 
@@ -96,14 +92,10 @@ class _Turn:
         return status == MET
 
     def ttfb_of(self, call: ModelCall | None) -> int:
-        """Time to first audio: of the reply's own utterance if it has one, else as declared."""
+        """Time to first audio: of the reply's first utterance if it has one, else as declared."""
         view = self.view
-        said = next(
-            (u for u in view.utterances.values() if call is not None and u.call == call.call), None
-        )
-        return (
-            said.event["data"]["ttfb_us"] if said is not None else view.providers["tts"]["ttfb_us"]
-        )
+        parts = view.parts_of.get(call.call) if call is not None else None
+        return parts[0].event["data"]["ttfb_us"] if parts else view.providers["tts"]["ttfb_us"]
 
 
 def _first_call(turn: _Turn) -> ModelCall | None:
@@ -217,25 +209,18 @@ def _first_audio(turn: _Turn) -> None:
     def budget_of(call: ModelCall, before: int) -> int:
         return before + call.answer["data"]["duration_us"] + turn.ttfb_of(call)
 
-    unknown: str | None = None  # the code, if a reply's audio cannot be attributed
     heard: list[tuple[int, ModelCall, int]] = []
     for call, before in turn.spoke:
         playout = view.playout(call.call)
-        if playout.unattributable:
-            unknown = unknown or playout.unattributable[0]
-        elif playout.first_audible_us is not None:
+        if playout.first_audible_us is not None:
             heard.append((playout.first_audible_us, call, before))
     if heard:
         at, call, before = min(heard, key=lambda h: (h[0], h[1].call))
         playout = view.playout(call.call)
-        turn.used += [playout.utterance.event if playout.utterance else None]
+        turn.used += playout.events
         turn.used += [s.started for s in playout.segments]
         status, deadline = turn.budget.settle(at, budget_of(call, before))
-        if status == MISSED and unknown:
-            status = unknown  # a reply whose audio cannot be attributed may have come first
         turn.steps.append((AUDIO, status, at, deadline))
-    elif unknown:
-        turn.steps.append((AUDIO, unknown, None, 0))
     elif turn.spoke:
         turn.record(AUDIO, None, max(budget_of(call, before) for call, before in turn.spoke))
     elif not turn.stalled and not turn.silenced:
@@ -257,39 +242,19 @@ def _milestones(
 def check(view: View, policy: policies.L1) -> ContractResult:
     verdicts, notes = [], []
     calls = list(view.calls.values())
+    by_index = {s.index: s for s in view.speeches}
     # A model call belongs to the latest turn in its context that is owed a reply.
     latest_turn: dict[int, int | None] = {}
-    uncertain: dict[int, list[Event]] = {}
-    for call in calls:
-        seen, _, _ = context_turns(view, call.request, call.items)
-        owed = [s.index for s in seen.present if s.expects_reply]
-        latest_turn[call.call] = owed[-1] if owed and owed[-1] not in seen.ambiguous else None
-        for index in seen.ambiguous:
-            uncertain.setdefault(index, []).append(call.request)
+    for shown in view.contexts:
+        if shown.call is None:
+            continue
+        owed = [s for _item, s in shown.holds.speeches if by_index[s].expects_reply]
+        latest_turn[shown.call] = owed[-1] if owed else None
 
     for speech in view.delivered:
         if not speech.expects_reply:
             continue
-        chain = [c for c in calls if latest_turn[c.call] == speech.index]
-        if not chain and speech.index in uncertain:
-            verdicts.append(
-                verdict(
-                    "L1",
-                    {"speech": speech.index},
-                    "cannot attribute an identical transcript across a handoff",
-                    events=[speech.delivery, *uncertain[speech.index]],
-                    missing=[
-                        (
-                            "handoff-context",
-                            (
-                                "the context contains the words but lacks "
-                                "a message ID that distinguishes the two turns"
-                            ),
-                        )
-                    ],
-                )
-            )
-            continue
+        chain = [c for c in calls if latest_turn.get(c.call) == speech.index]
         turn = _milestones(view, policy, speech, chain, calls)
         budget, steps, used = turn.budget, turn.steps, turn.used
         instance = {"speech": speech.index}
@@ -313,8 +278,6 @@ def check(view: View, policy: policies.L1) -> ContractResult:
         }
         silenced = turn.silenced and audio is None  # a turn that was spoken to is not silenced
         flags = ["silenced_by_a_tool"] if silenced else []
-        if any(c.call in view.read_calls for c in chain):
-            flags.append("most_favourable_reading")
 
         missed = [s for s in steps if s[1] == MISSED]
         if missed:

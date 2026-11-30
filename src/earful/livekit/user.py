@@ -53,6 +53,7 @@ class Microphone(io.AudioInput):
         return await self._ch.__anext__()
 
     def open(self) -> None:
+        self._origin.mark("microphone", now_us())  # the call begins
         self._sending = asyncio.ensure_future(self._send())
 
     def close(self) -> None:
@@ -176,7 +177,7 @@ class _ScriptedVADStream(lk_vad.VADStream):
     async def _detect(self, vad: ScriptedVAD, ears: _Ears, opened: int) -> None:
         """Report what the stream hears of each segment, from its first frame on, while its
         audio keeps arriving."""
-        vad._origin.mark("vad", opened)
+        vad._origin.mark("microphone", opened)
         assert vad._origin.t0_us is not None
         t0 = vad._origin.t0_us
         events = detections(
@@ -244,6 +245,7 @@ class ScriptedSTT(lk_stt.STT[NoReturn]):
         self._listening: list[tuple[_ScriptedRecognizeStream, _Ears]] = []
         self._delivering: asyncio.Task[None] | None = None
         self._recorded: set[int] = set()  # speeches whose final transcript is in the ledger
+        self.delivered: list[tuple[int, str]] = []  # each final transcript, in order delivered
 
     def begin(self) -> None:
         """Start the run's timetable of transcripts. It counts from the origin."""
@@ -273,6 +275,7 @@ class ScriptedSTT(lk_stt.STT[NoReturn]):
         stream._send(event.text, final=event.final)
         if event.final and event.speech not in self._recorded:
             self._recorded.add(event.speech)
+            self.delivered.append((event.speech, event.text))
             self._ledger.append(
                 "world", "user.transcript_final", speech=event.speech, text=event.text
             )
@@ -300,7 +303,7 @@ class _ScriptedRecognizeStream(lk_stt.RecognizeStream):
         try:
             opened = await ears.first_frame(listening)
             if opened is not None and not stt.script.quiet():
-                stt._origin.mark("stt", opened)
+                stt._origin.mark("microphone", opened)
             await listening
         finally:
             stt._listening.remove((self, ears))

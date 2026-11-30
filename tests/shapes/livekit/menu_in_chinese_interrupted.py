@@ -25,4 +25,3 @@ def case() -> Case:
 
 
 SHOULD = judged(M1="pass", M2="pass")
-DEFECT = judged(M1="unobservable", M2="rule c")  # the cut is by character, and words are compared

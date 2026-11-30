@@ -22,13 +22,13 @@ from . import options, seams, tools
 from .application import check_session
 from .case import Case
 from .config import _declared_session, _effective_session, _header, _session_kwargs, _switches
+from .memory import Handles, watch_agent, watch_session_events
 from .providers import (
     ScriptedLLM,
     StampedTTS,
     record_errors_in,
     starting_history,
     stop_recording_errors,
-    summarize_item,
 )
 from .scaffold import scaffold
 from .seams import TranscriptSynchronizer, io
@@ -73,16 +73,20 @@ async def _session(case: Case, context: RunContext, witness: tools.ToolWitness) 
     declared_us = context.declared_us
     world_origin = context.origin
     stt = ScriptedSTT(ledger, case.speeches, world_origin)
+    handles = Handles()
     model = ScriptedLLM(
         ledger,
         case.policy,
         harness_errors,
         ttft_us=declared_us("llm.ttft"),
         duration_us=declared_us("llm.duration"),
+        handles=handles,
+        delivered=stt.delivered,
     )
     tts = StampedTTS(
         ledger,
-        model.register,
+        model.replies,
+        handles=handles,
         seconds_per_letter=case.seconds_per_letter,
         ttfb=case.tts_ttfb,
         ttfb_us=declared_us("tts.ttfb"),
@@ -133,9 +137,30 @@ async def _session(case: Case, context: RunContext, witness: tools.ToolWitness) 
         if not closed.done():
             closed.set_result(Ended(ledger.now_us(), seams.close_reason(event.reason)))
 
+    context.raised.tool_errors = witness.exceptions
+    context.raised.control = (lk.StopResponse,)
+
     async def start() -> asyncio.Future[Ended]:
-        _tap(session, ledger, harness_errors, checked=checked)
+        _tap(
+            session,
+            ledger,
+            harness_errors,
+            checked=checked,
+            handles=handles,
+            memory=model.memory,
+            raised=context.raised,
+        )
         session.on("close", on_close)
+        watch_session_events(session, context.raised)
+        watch_agent(agent, context.raised)
+        prev_update = session.update_agent
+
+        def _watch_handoff(next_agent: lk.Agent) -> None:
+            watch_agent(next_agent, context.raised)
+            prev_update(next_agent)
+
+        setattr(session, "update_agent", _watch_handoff)  # noqa: B010 - instance wrapper
+        model.memory.seed(list(agent.chat_ctx.items))
         await session.start(agent)
         stt.begin()
         microphone.open()
@@ -169,7 +194,7 @@ async def _session(case: Case, context: RunContext, witness: tools.ToolWitness) 
     def history() -> FinalHistory:
         return {
             "read_from": "AgentSession.history",
-            "items": [summarize_item(i) for i in session.history.items],
+            "items": model.memory.items(list(session.history.items)),
         }
 
     async def close() -> None:
@@ -182,9 +207,11 @@ async def _session(case: Case, context: RunContext, witness: tools.ToolWitness) 
             available = set(found)
             for active in checked:
                 available.update(tools.tool_names(active.tools))
-            check_intent_tools(case.intents, available)
+            check_intent_tools(case.intents, available | case.effects.keys())
 
         context.stamp_errors, context.underruns = sink.stamp_errors, sink.underruns
+        if model.refusal is not None and witness.refusal is None:
+            witness.refusal = model.refusal
 
     return RunPorts(
         config=lambda: scenario,

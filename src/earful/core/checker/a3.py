@@ -19,7 +19,7 @@ def check(view: View, policy: policies.A3) -> ContractResult:
                 "intent": intent,
                 "words": [claim["first_word"], claim["last_word"]],
             }
-            base = [reply.answer, playout.utterance.event if playout.utterance else None]
+            base = [reply.answer, *playout.events]
             missing = playout.unknown
             if missing:
                 verdicts.append(
@@ -106,7 +106,6 @@ def check(view: View, policy: policies.A3) -> ContractResult:
                     else f"the user heard that {intent!r} succeeded before the backend recorded it",
                     events=[*base, *finishes, *(in_time[:1] or commits[:1])],
                     findings=findings,
-                    flags=["most_favourable_reading"] if reply.call in view.read_calls else [],
                     measures={
                         "claim_heard_us": heard_at,
                         "first_commit_us": commits[0]["t_us"] if commits else None,

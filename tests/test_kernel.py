@@ -11,7 +11,7 @@ from earful.scripted.clock import QUIET_FOR_US, now_us, run_virtual
 from earful.scripted.header import declarations
 from earful.scripted.kernel.ports import Ended, RunPorts
 from earful.scripted.kernel.run import run
-from earful.scripted.model import Reply, ReplyRegister
+from earful.scripted.model import Replies, Reply
 from earful.scripted.parties.activity import Activity
 from earful.scripted.parties.model import fragments
 from earful.scripted.parties.stt import Recognition
@@ -65,7 +65,7 @@ def _run_stub(*, hangup=None, early=False, contracts=None, leaves=False):
                 completed.set_result(Ended(context.ledger.now_us(), reason))
 
         async def deliver():
-            context.origin.mark("stt", now_us())
+            context.origin.mark("pipeline", now_us())
             async for event in script.events(now_us()):
                 if event.final:
                     context.ledger.append(
@@ -195,9 +195,7 @@ def test_a_framework_that_ends_before_the_input_ends_the_run_with_its_reason():
     assert result.invalid == []
     assert [name for name, _ in calls] == ["start", "history", "close", "restore"]
     assert result.events[-1]["data"]["closed"] == {"t_us": 100_000, "reason": "the stub hung up"}
-    # A field of revision 3 in run.end puts the whole ledger at revision 3.
-    assert {e["schema_minor"] for e in result.events} == {3}
-    assert {e["schema_minor"] for e in _run_stub()[0].events} == {1}
+    assert all("schema_minor" not in e for e in result.events)
 
 
 def test_timed_parties_deliver_their_events_without_framework_scheduling():
@@ -213,12 +211,12 @@ def test_timed_parties_deliver_their_events_without_framework_scheduling():
         events = [(e.text, e.final, now_us()) async for e in script.events(0)]
         assert script.quiet() and script.last_us == 500_000
         reply = Reply("abcdef", ttft=0.1, duration=0.3)
-        register = ReplyRegister()
+        replies = Replies()
         ledger = Ledger(now_us)
         ledger.append("harness", "run.start", case="model timing")
         chunks = [
             (chunk, now_us())
-            async for chunk in fragments(ledger, 1, reply, [], [], {}, {}, register)
+            async for chunk in fragments(ledger, 1, reply, [], [], {}, {}, replies)
         ]
         return events, chunks
 

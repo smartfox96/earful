@@ -33,5 +33,3 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# The filler is read as an unscripted reply.
-DEFECT = judged(M1="unobservable", M2="rule c")

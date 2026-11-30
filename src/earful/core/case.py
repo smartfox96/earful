@@ -199,12 +199,29 @@ _COUNTED_BY = {
 }
 
 
+def unused_effects(events: list[dict[str, Any]]) -> dict[str, str]:
+    """Each declared effect whose tool was neither on the starting agent nor called."""
+    scenario = events[0]["data"]["scenario"]
+    tools = set(scenario["witnessed_tools"])
+    for event in events:
+        if event["kind"] == "tool.called":
+            tools.add(event["data"]["name"])
+    return {
+        effect["tool"]: (
+            f"effect for {effect['tool']!r} was declared and unused. "
+            f"The starting tools were {scenario['witnessed_tools']}."
+        )
+        for effect in scenario.get("effects", ())
+        if effect["tool"] not in tools
+    }
+
+
 def unapplied(events: list[dict[str, Any]]) -> list[str]:
-    """Each delay or fault a run's header declares for an occurrence the run never reached."""
+    """Each effect, delay or fault a run's header declares that the run never reached."""
     if not events or events[0].get("kind") != "run.start":
         return []
     scenario = events[0]["data"]["scenario"]
-    out = []
+    out = list(unused_effects(events).values())
     for declared in [*scenario.get("delays", []), *scenario.get("faults", [])]:
         counted, noun = _COUNTED_BY.get(declared["of"], ("effect.requested", "write"))
         made = sum(e["kind"] == counted for e in events)
@@ -225,6 +242,7 @@ __all__ = [
     "canonical",
     "load_schema",
     "unapplied",
+    "unused_effects",
     "validate",
     "value",
     "with_fault",

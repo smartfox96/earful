@@ -121,13 +121,16 @@ def test_by_default_the_tool_returns_the_receipt_and_one_key_serves_every_call()
     assert _of(events, "tool.returned")[0]["output"] == "R1"
 
 
-def test_an_effect_for_a_tool_the_agent_does_not_have_is_refused_before_anything_runs():
-    """A misspelt tool name would leave the real body to run."""
+def test_an_effect_for_a_tool_no_agent_of_the_run_has_is_reported():
     case = as_written_reads_the_error()
     case.effects = {"create_reservaton": BOOKING}
-    with pytest.raises(ValueError, match=r"\['create_reservaton'\].*has \['create_reservation'\]"):
-        run_case(case)
-    assert run_case(as_written_reads_the_error()).invalid == []  # the next run is unaffected
+    result = run_case(case)
+    (line,) = result.report.unapplied
+    assert "'create_reservaton' was declared and unused" in line
+    assert "['create_reservation']" in line
+    assert result.report.valid
+    assert f"unapplied  {line}" in result.report.lines()
+    assert result.ledger.events[-1]["data"]["unapplied"] == [line]
 
 
 def test_a_declared_latency_is_the_writes_and_a_scenario_delay_takes_its_place():

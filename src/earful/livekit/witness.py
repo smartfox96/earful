@@ -10,7 +10,9 @@ import livekit.agents as lk
 
 from ..core.backend import BackendError, BackendTimeout
 from ..core.ledger import Ledger
+from ..scripted.kernel.raised import Raised
 from . import options, seams
+from .memory import Handles, Memory, watch_agent
 from .providers import (
     summarize_item,
 )
@@ -20,7 +22,10 @@ if TYPE_CHECKING:
 
 
 def _check_handover(
-    session: lk.AgentSession[Any], checked: list[lk.Agent], errors: list[str]
+    session: lk.AgentSession[Any],
+    checked: list[lk.Agent],
+    errors: list[str],
+    raised: Raised | None = None,
 ) -> None:
     """An agent that becomes active later, by a handover or a task, is held to the same."""
     try:
@@ -30,29 +35,53 @@ def _check_handover(
     if any(agent is seen for seen in checked):
         return
     checked.append(agent)
+    if raised is not None:
+        watch_agent(agent, raised)
     refusal = options.agent_refusal(agent, session)
     if refusal is not None:
         errors.append(f"an agent that became active during the run: {refusal}")
 
 
 def _tap(
-    session: lk.AgentSession[Any], ledger: Ledger, errors: list[str], *, checked: list[lk.Agent]
+    session: lk.AgentSession[Any],
+    ledger: Ledger,
+    errors: list[str],
+    *,
+    checked: list[lk.Agent],
+    handles: Handles,
+    memory: Memory,
+    raised: Raised,
 ) -> None:
     # A handler must never raise into the framework: failures are collected and fail the run.
     def on(name: EventTypes, fields: Callable[[Any], dict[str, Any]]) -> None:
         def handler(ev: Any) -> None:
             try:
-                _check_handover(session, checked, errors)
+                _check_handover(session, checked, errors, raised)
                 ledger.append("framework", f"fw.{name}", **fields(ev))
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"tap {name}: {type(exc).__name__}: {exc}")
 
         session.on(name, handler)
 
+    def item_added(e: Any) -> dict[str, Any]:
+        if e.item.type == "message" and e.item.role == "user":
+            memory.on_user_item_added(e.item)
+        return {"item": summarize_item(e.item)}
+
+    def speech_created(e: Any) -> dict[str, Any]:
+        number = handles.number(e.speech_handle)
+        handles.sources[number] = str(e.source)
+        return {
+            "speech_id": e.speech_handle.id,
+            "handle": number,
+            "source": e.source,
+            "user_initiated": e.user_initiated,
+        }
+
     on("agent_state_changed", lambda e: {"old": e.old_state, "new": e.new_state})
     on("user_state_changed", lambda e: {"old": e.old_state, "new": e.new_state})
     on("user_input_transcribed", lambda e: {"text": e.transcript, "final": e.is_final})
-    on("conversation_item_added", lambda e: {"item": summarize_item(e.item)})
+    on("conversation_item_added", item_added)
     on(
         "function_tools_executed",
         lambda e: {
@@ -60,14 +89,7 @@ def _tap(
             "outputs": [summarize_item(o) for o in e.function_call_outputs if o is not None],
         },
     )
-    on(
-        "speech_created",
-        lambda e: {
-            "speech_id": e.speech_handle.id,
-            "source": e.source,
-            "user_initiated": e.user_initiated,
-        },
-    )
+    on("speech_created", speech_created)
     on("agent_false_interruption", lambda e: {})
     on("close", lambda e: {"reason": seams.close_reason(e.reason)})
     on("error", lambda e: {"error": type(e.error).__name__})

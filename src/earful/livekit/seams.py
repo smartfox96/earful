@@ -9,7 +9,7 @@ from typing import Any
 import livekit.agents as lk
 from livekit.agents import stt as lk_stt
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions
-from livekit.agents.voice import io
+from livekit.agents.voice import agent_activity, io
 from livekit.agents.voice.transcription.synchronizer import TranscriptSynchronizer
 
 __all__ = ["DEFAULT_API_CONNECT_OPTIONS", "APIConnectOptions", "TranscriptSynchronizer", "io"]
@@ -42,6 +42,46 @@ def summarize_item(item: Any) -> dict[str, Any]:
         out["call_id"] = item.call_id
         out["is_error"] = bool(getattr(item, "is_error", False))
     return out
+
+
+def speech_handle() -> Any:
+    """The speech handle the framework is generating or speaking for in this task, if any."""
+    return agent_activity._SpeechHandleContextVar.get(None)
+
+
+def steps(handle: Any) -> int:
+    return int(handle.num_steps)
+
+
+def watch_speech_items(handle: Any, added: Any) -> None:
+    handle._add_item_added_callback(added)
+
+
+def chat_items(handle: Any) -> list[Any]:
+    return list(handle.chat_items)
+
+
+def item_id(item: Any) -> Any:
+    return getattr(item, "id", None)
+
+
+def item_extra(item: Any) -> Any:
+    return getattr(item, "extra", None)
+
+
+def agent_hook(agent: Any, name: str) -> Any:
+    return getattr(agent, name, None)
+
+
+_AGENT_WATCHED = "__earful_agent_watched__"
+
+
+def is_agent_watched(agent: Any) -> bool:
+    return bool(getattr(agent, _AGENT_WATCHED, False))
+
+
+def mark_agent_watched(agent: Any) -> None:
+    setattr(agent, _AGENT_WATCHED, True)
 
 
 def vad_of(stream: Any) -> Any:

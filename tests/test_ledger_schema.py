@@ -52,7 +52,7 @@ def _edit_header(edit):
         (lambda ev: ev.pop(5), "seq"),
         (lambda ev: ev[3].update(t_us=-1), "t_us: -1 is less than the minimum"),
         (lambda ev: ev[-1].update(t_us=0), "earlier than the previous event"),
-        (lambda ev: ev[0].update(schema="earful.ledger/0"), "'earful.ledger/1' was expected"),
+        (lambda ev: ev[0].update(schema="earful.ledger/0"), "'earful.ledger/2' was expected"),
         (lambda ev: ev[4].update(run="run-0000000000000000"), "not the digest of run.start"),
         (lambda ev: ev[0]["data"].update(seed=7), "not the digest of run.start"),
         (lambda ev: ev[4].pop("run"), "'run' is a required property"),
@@ -108,7 +108,25 @@ def _edit_header(edit):
         (lambda ev: _data(ev, "user.vad_start").update(speech=9), "not declared"),
         (lambda ev: _data(ev, "tool.returned").update(tool=7), "no open call"),
         (lambda ev: _data(ev, "effect.committed").update(request=7), "no open request"),
-        (lambda ev: _data(ev, "tts.synthesized").update(attribution="none"), "call must be set"),
+        (lambda ev: _data(ev, "tts.synthesized").update(call=99), "call 99 has no response"),
+        (lambda ev: _data(ev, "llm.request").update(step=None), "a handle and its step"),
+        (
+            lambda ev: _assistant(ev)["parts"][0].update(call=99),
+            "names call 99, which never answered",
+        ),
+        (
+            lambda ev: _assistant(ev)["parts"][0].update(to=999),
+            "has a part outside its text or out of order",
+        ),
+        (
+            lambda ev: _assistant(ev)["parts"][0].update(utterance=1),
+            "has a part with no call or utterance",
+        ),
+        (lambda ev: _user_item(ev)["speeches"].append(9), "holds speech 9, never delivered"),
+        (
+            lambda ev: ev[0]["data"]["witnesses"].remove("backend"),
+            "the backend witness records it, and run.start does not name it",
+        ),
         (
             lambda ev: _data(ev, "playout.finished")["words_completed_us"].pop(),
             "one completion time",
@@ -137,10 +155,6 @@ def _edit_header(edit):
         (
             lambda ev: _data(ev, "tool.returned").pop("expects_reply"),
             "'expects_reply' is a required property",
-        ),
-        (
-            lambda ev: _data(ev, "tts.synthesized").update(text="", stamps=[], word_samples=[]),
-            "cannot be attributed to a reply",
         ),
         (
             lambda ev: _data(ev, "playout.finished").update(utterances=[99]),
@@ -222,13 +236,13 @@ def test_a_context_item_is_checked_in_every_request_that_repeats_it(booking):
 
 
 def test_schema_version():
-    assert SCHEMA == "earful.ledger/1"
+    assert SCHEMA == "earful.ledger/2"
     assert load_schema()["properties"]["schema"]["const"] == SCHEMA
 
 
 def test_every_kind_has_one_source():
     assert kinds()["run.start"] == "harness"
-    assert set(kinds().values()) <= {"world", "llm", "sink", "backend", "harness"}
+    assert set(kinds().values()) <= {"world", "llm", "sink", "backend", "harness", "application"}
 
 
 @pytest.mark.parametrize(
@@ -310,12 +324,37 @@ def test_a_normalized_ledger_file_is_its_own_normal_form():
 
 
 def test_a_ledger_of_another_format_is_said_to_be_so_once(booking):
-    events = [{**e, "schema": "earful.ledger/2"} for e in booking]
+    events = [{**e, "schema": "earful.ledger/3"} for e in booking]
     assert validate(events) == [
-        "the ledger is earful.ledger/2, and this version of Earful reads earful.ledger/1"
+        "the ledger is earful.ledger/3, and this version of Earful reads earful.ledger/2"
+    ]
+    older = [{**e, "schema": "earful.ledger/1"} for e in booking]
+    assert validate(older) == [
+        "the ledger is earful.ledger/1, which Earful 0.3.3 is the last release to read"
     ]
     mixed = [events[0], *booking[1:]]  # one event of another format is said of it alone
     assert len(validate(mixed)) == 1 and validate(mixed)[0].startswith("event 0 (run.start)")
+
+
+def _assistant(events):
+    """The first assistant message of the first context that holds one."""
+    return next(
+        item
+        for e in events
+        if e["kind"] == "llm.request"
+        for item in e["data"]["items"]
+        if item.get("role") == "assistant" and item.get("parts")
+    )
+
+
+def _user_item(events):
+    return next(
+        item
+        for e in events
+        if e["kind"] == "llm.request"
+        for item in e["data"]["items"]
+        if item.get("role") == "user"
+    )
 
 
 def _one(events, kind, n=0):

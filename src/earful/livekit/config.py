@@ -76,13 +76,6 @@ def _effective_session(session: lk.AgentSession[Any]) -> dict[str, int | bool | 
 
 
 def _effects(case: Case, tools_found: dict[str, Effect | None]) -> dict[str, Effect]:
-    # A misspelt tool name would leave the tool's own body to run.
-    unknown = sorted(set(case.effects) - set(tools_found))
-    if unknown:
-        raise ValueError(
-            f"effects are declared for {unknown}, which are not function tools of the agent "
-            f"the run starts with; it has {sorted(tools_found)}"
-        )
     at_the_tool = {name: found for name, found in tools_found.items() if found is not None}
     return {**at_the_tool, **case.effects}
 

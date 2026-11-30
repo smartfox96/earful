@@ -12,7 +12,6 @@ pytest.importorskip("livekit.agents")
 import conformance
 import livekit.agents as lk
 from conformance import Scenario
-from shapes.corpus import judged
 from shapes.livekit import booking
 
 from earful.livekit import (
@@ -170,8 +169,7 @@ def changes_agent() -> Case:
 
 SCENARIOS = {
     conformance.WRITE_SETTLES: Scenario(write_in_flight),
-    # livekit-agents logs the exception, and the run counts it as a framework warning only.
-    conformance.RAISE_RECORDED: Scenario(application_raises, defect=judged()),
+    conformance.RAISE_RECORDED: Scenario(application_raises),
     conformance.CLOSED_ENDS: Scenario(closes_early),
     conformance.STUCK_CEILING: Scenario(stuck),
     conformance.TOOL_CHOICE: Scenario(tool_choice_none),

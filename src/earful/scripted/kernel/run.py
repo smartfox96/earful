@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import random
 from collections.abc import Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import TypeVar
 
 from ...core import case as cases
 from ...core.backend import EffectBackend
-from ...core.ledger import Ledger, ledger_hash
+from ...core.ledger import WITNESSES, Ledger, ledger_hash
 from ...core.schema import validity
 from ...core.timebase import to_us
 from ..case import Case, DrainOptions, InvalidRun
@@ -27,6 +28,7 @@ from ..timing import WorldOrigin
 from .lifecycle import drive, within
 from .pending import left_running
 from .ports import AdapterPorts
+from .raised import Raised
 
 REAL_CLOCK_TIMEOUT = 120.0
 
@@ -43,10 +45,14 @@ class RunContext:
     declared_us: Callable[[str], dict[int, int]]
     origin: WorldOrigin
     disconnected: asyncio.Event
+    raised: Raised = field(init=False)
     warnings: list[str] = field(default_factory=list)
     stamp_errors: int = 0
     underruns: int = 0
     executor_calls: int | None = None
+
+    def __post_init__(self) -> None:
+        self.raised = Raised(self.ledger, self.errors)
 
 
 def run(
@@ -66,11 +72,8 @@ def run(
         random.seed(seed)
         loop = asyncio.get_running_loop()
         on_virtual_clock = isinstance(loop, VirtualTimeLoop)
-        if on_virtual_clock:
-            ledger = Ledger(now_us)
-        else:
-            began_us = now_us()
-            ledger = Ledger(lambda: now_us() - began_us)
+        began_us = 0 if on_virtual_clock else now_us()
+        ledger = Ledger(now_us if on_virtual_clock else lambda: now_us() - began_us)
         errors = [
             f"{name} reads the wall clock and could not be given the virtual one"
             for name in (patch_report().unpatched if on_virtual_clock else ())
@@ -91,13 +94,16 @@ def run(
         context = RunContext(
             ledger, on_virtual_clock, errors, backend, declared_us, origin, asyncio.Event()
         )
-        async with build(case, context) as ports:
+        async with AsyncExitStack() as stack:
+            stack.enter_context(context.raised.on_loop(loop))
+            ports = await stack.enter_async_context(build(case, context))
             ledger.append(
                 "harness",
                 "run.start",
                 case=case.name,
                 seed=seed,
                 framework=framework,
+                witnesses=list(WITNESSES),
                 clock="virtual" if on_virtual_clock else "real",
                 scenario=ports.config(),
                 contracts=case.contracts,

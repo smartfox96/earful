@@ -11,13 +11,7 @@ from .case import Case
 
 
 def _header(case: Case, tools: set[str], options: dict[str, Any]) -> dict[str, Any]:
-    unknown = sorted(case.effects.keys() - tools)
-    if unknown:
-        raise ValueError(
-            f"effects are declared for {unknown}, which are not functions the bot registers; "
-            f"it registers {sorted(tools)}"
-        )
-    check_intent_tools(case.intents, tools)
+    check_intent_tools(case.intents, tools | case.effects.keys())
     return {
         **declarations(case, tools, case.effects),
         "session": {

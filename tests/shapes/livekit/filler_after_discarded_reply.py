@@ -5,7 +5,6 @@ that was never voiced."""
 from __future__ import annotations
 
 import livekit.agents as lk
-from invariants import TWO_PARTS
 
 from earful.livekit import (
     Case,
@@ -55,8 +54,3 @@ def case() -> Case:
 
 
 SHOULD = judged(M1="pass", L1="pass")
-# The word the filler shares with the reply never voiced leaves the filler unattributed.
-DEFECT = judged(M1="unobservable", L1="unobservable")
-DEFECT_VARIED = {
-    TWO_PARTS: judged(M1="rule 2", L1="unobservable"),
-}

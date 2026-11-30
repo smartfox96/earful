@@ -2,7 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
+from unittest.mock import patch
+
+from pipecat.utils.base_object import BaseObject
+
+
+@contextmanager
+def invoke_handlers(witness: Callable[[BaseObject, str, Any], Any]) -> Iterator[None]:
+    invoke = BaseObject._run_handler
+
+    async def run(obj: BaseObject, name: str, handler: Any, *args: Any, **kwargs: Any) -> None:
+        await invoke(obj, name, witness(obj, name, handler), *args, **kwargs)
+
+    with patch.object(BaseObject, "_run_handler", run):
+        yield
 
 
 def _setting(of: object, name: str) -> Any:
@@ -80,6 +96,17 @@ def cancel_tools(service: Any) -> Any:
 
 def sync_handlers(service: Any, advertised: Any) -> None:
     service_member(service, "_sync_registered_tool_handlers")(advertised)
+
+
+def extensions(service: Any) -> list[str]:
+    """The names of the LLM extensions attached to a service, on releases that have them."""
+    held = getattr(getattr(service, "settings", None), "extensions", None)
+    return [type(one).__name__ for one in held] if isinstance(held, list) else []
+
+
+def context_id(frame: Any) -> str | None:
+    """The voice context a text frame was spoken in, if it was."""
+    return getattr(frame, "context_id", None)
 
 
 def advertised_tools(context: Any) -> Any:

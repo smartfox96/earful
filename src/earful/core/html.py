@@ -881,19 +881,12 @@ class _Timeline:
         x0 = self.x(started) if started is not None else x_end
         x_audio = self.x(started + ttfb) if started is not None else x_end
         words = len(_list(d, "stamps")) or len(_str(d, "text").split())
-        attribution = _str(d, "attribution", "?")
         call = d.get("call")
-        if attribution in ("unique", "prefix") and call is not None:
-            whose = f"reply of call {_clip(call, 8)} ({attribution})"
-        elif attribution == "ambiguous":
-            options = " or ".join(_clip(c, 6) for c in _list(d, "candidates"))
-            taken = self.report.reading.get(number) if self.report is not None else None
-            whose = f"could be call {options}"
-            whose += f", read as call {taken}" if taken is not None else ""
-        elif attribution == "none":
-            whose = "no model reply has this text"
+        part = _int(d, "part") or 0
+        if call is not None:
+            whose = f"reply of call {_clip(call, 8)}" + (f", part {part}" if part > 0 else "")
         else:
-            whose = f"attribution {_clip(attribution, 16)}"
+            whose = "text the application spoke"
         label = f"utterance {number}: {whose}, {_plural(words, 'word')}"
         right = max(x_end, x_audio)
 
@@ -1511,18 +1504,10 @@ def _header(run: _Run, report: Report | None, error: str, title: str, digest: st
             for name, result in report.results.items()
         )
         chips += "</p>"
-    reading = ""
-    if report is not None and report.readings > 1:
-        taken = ", ".join(f"utterance {u} as call {c}" for u, c in sorted(report.reading.items()))
-        reading = (
-            f'<p class="reading">The ledger allows {report.readings} readings of which reply '
-            f"a text was. The verdicts are those of the reading most favourable to the system"
-            f"{': ' + _e(taken) if taken else ''}.</p>"
-        )
     return (
         f'<header class="top"><p class="kind">Earful run report</p><h1>{_e(title)}</h1>'
         f'<div class="result r-{outcome}">{_badge(outcome, word)}<p>{_e(sentence)}</p></div>'
-        f'{chips}{reading}<dl class="facts">{rows}</dl>'
+        f'{chips}<dl class="facts">{rows}</dl>'
         '<p class="scope"><b>What this is evidence of.</b> One run of the framework on a '
         "virtual clock, against scripted providers for the user, the model and the voice, "
         "a simulated audio sink and a fake backend. Playout means audio the sink consumed. "
@@ -1898,6 +1883,13 @@ def _page(
         "</head><body><main>",
         _header(run, report, error, name, digest),
         _invalid(report, error),
+        (
+            "<section><h2>Unheard speech</h2><ul>"
+            + "".join(f"<li>{_e(line)}</li>" for line in report.unheard)
+            + "</ul></section>"
+        )
+        if report and report.unheard
+        else "",
         _bundle(manifest, digest) if manifest is not None else "",
         _selection_bars(run, selections, timeline),
         (

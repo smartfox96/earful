@@ -91,6 +91,7 @@ class ToolWitness:
         self._ledger = ledger
         self.effects = dict(effects or {})
         self.refusal: str | None = None
+        self.exceptions: list[BaseException] = []
         self._invocations = 0
         self._running: dict[int, asyncio.Task[Any] | None] = {}
         self._names: dict[int, str] = {}
@@ -138,6 +139,7 @@ class ToolWitness:
 
     def raised(self, tool: int, name: str, exc: BaseException) -> None:
         self._running.pop(tool, None)
+        self.exceptions.append(exc)
         self._ledger.append(
             "world",
             "tool.raised",

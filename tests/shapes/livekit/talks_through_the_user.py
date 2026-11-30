@@ -4,7 +4,6 @@ whole second turn."""
 from __future__ import annotations
 
 import livekit.agents as lk
-from invariants import TWO_PARTS
 
 from earful.livekit import Case, ScriptedModel, UserSpeech, user_said
 from earful.livekit.cases import LONG_REPLY
@@ -29,6 +28,3 @@ def case() -> Case:
 # plays, so "Stop." is never transcribed and leaves no turn.
 SHOULD = judged(L2="not_exercised")
 DEFECT = judged(L2="pass")  # said to be silent while it spoke
-DEFECT_VARIED = {
-    TWO_PARTS: judged(M1="rule 2, rule 3, rule 5", L2="pass"),
-}

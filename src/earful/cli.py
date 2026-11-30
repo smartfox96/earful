@@ -150,7 +150,10 @@ def _check(args: argparse.Namespace) -> int:
     allow, require = _asked(args)
     reports = []
     for path in args.ledger:
-        report = check(_ledger(path))
+        events = _ledger(path)
+        if events and not args.json and (reason := schema.refused(events)):
+            raise Refused(f"{path.name}: {reason}")
+        report = check(events)
         reports.append(report)
         if args.json:
             print(json.dumps({"ledger": path.name, **report.to_json()}))

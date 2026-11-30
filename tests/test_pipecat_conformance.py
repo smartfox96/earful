@@ -208,8 +208,7 @@ def changes_agent() -> Case:
 
 SCENARIOS = {
     conformance.WRITE_SETTLES: Scenario(write_in_flight),
-    # Pipecat logs the exception, and nothing reaches the run.
-    conformance.RAISE_RECORDED: Scenario(application_raises, defect=judged()),
+    conformance.RAISE_RECORDED: Scenario(application_raises),
     conformance.CLOSED_ENDS: Scenario(closes_early),
     conformance.STUCK_CEILING: Scenario(stuck),
     # The scripted model's call is carried out, and the run passes.

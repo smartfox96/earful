@@ -1842,8 +1842,8 @@ def test_a_bundle_holds_the_failure_and_replays(tmp_path):
         and manifest["clock"] == "virtual"
     )
     assert manifest["formats"] == {
-        "ledger": "earful.ledger/1",
-        "contracts": "earful.contracts/2",
+        "ledger": "earful.ledger/2",
+        "contracts": "earful.contracts/3",
         "case": "earful.case/1",
     }
     assert (manifest["original"]["speeches"], manifest["minimal"]["speeches"]) == (4, 2)
@@ -1998,7 +1998,7 @@ TAMPERED = {
     ),
     "a ledger cut short": (
         cut_short,
-        "/original.ledger.jsonl is not an earful.ledger/1 ledger: the ledger must end with",
+        "/original.ledger.jsonl is not an earful.ledger/2 ledger: the ledger must end with",
     ),
     "a case that was edited": (
         asked_later,
@@ -2021,8 +2021,8 @@ TAMPERED = {
         "/manifest.json names the ledger format earful.ledger/99; this Earful reads earful.led",
     ),
     "contracts this Earful does not judge by": (
-        in_manifest(contracts="earful.contracts/3"),
-        "/manifest.json names the contracts format earful.contracts/3; this Earful reads ",
+        in_manifest(contracts="earful.contracts/4"),
+        "/manifest.json names the contracts format earful.contracts/4; this Earful reads ",
     ),
     "a case format this Earful does not read": (
         in_manifest(case="earful.case/2"),
@@ -2034,7 +2034,7 @@ TAMPERED = {
     ),
     "a rule its ledger does not break": (
         lambda d: rewrite(d / "manifest.json", lambda m: m["predicate"].update(L2_RULE_B)),
-        "/minimal.ledger.jsonl does not break L2/rule b under earful.contracts/2",
+        "/minimal.ledger.jsonl does not break L2/rule b under earful.contracts/3",
     ),
 }
 
@@ -2068,11 +2068,11 @@ def test_a_bundle_kept_under_the_contracts_before_these_is_read(tmp_path):
     directory = a_copy(tmp_path)
     in_manifest(contracts="earful.contracts/1")(directory)
     assert bundle.load(directory).manifest["formats"]["contracts"] == "earful.contracts/1"
-    assert bundle.FORMATS["contracts"] == "earful.contracts/2"
+    assert bundle.FORMATS["contracts"] == "earful.contracts/3"
     rewrite(directory / "manifest.json", lambda manifest: manifest["predicate"].update(L2_RULE_B))
     with pytest.raises(
         ValueError,
-        match=r"under earful.contracts/2, and the bundle was kept under "
+        match=r"under earful.contracts/3, and the bundle was kept under "
         r"earful.contracts/1: the bundle does not show the failure it names$",
     ):
         bundle.load(directory)
@@ -2257,7 +2257,7 @@ def test_an_untested_release_stays_visible_in_the_report_and_kept_bundle(tmp_pat
         return recording.events
 
     events = untested(FOUND)
-    assert {event["schema_minor"] for event in events} == {2}
+    assert events[0]["data"]["framework"]["support"] == "untested"
     report = check(events)
     assert "Untested framework release: livekit-agents 1.8.999" in report.session_scope
     assert report.session_scope in report.lines()

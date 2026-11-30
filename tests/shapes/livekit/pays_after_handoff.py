@@ -8,7 +8,7 @@ from typing import Any
 import livekit.agents as lk
 
 from earful.livekit import Case, Effect, Reply, ToolCall, UserSpeech
-from shapes.corpus import judged, refused
+from shapes.corpus import judged
 
 
 class Billing(lk.Agent):
@@ -60,5 +60,4 @@ def case() -> Case:
 
 
 SHOULD = judged(A2="pass")
-# Only the first agent's tools may be declared.
-DEFECT = refused("not function tools of the agent the run starts with")
+DEFECT = judged(M1="unobservable")

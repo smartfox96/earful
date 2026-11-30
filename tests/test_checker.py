@@ -2,9 +2,7 @@
 
 import copy
 import dataclasses
-import itertools
 import json
-import random
 import re
 from pathlib import Path
 
@@ -19,7 +17,6 @@ from earful.core.checker import (
     PolicyError,
     check,
 )
-from earful.core.checker.memory import align, favourable, user_turns
 from earful.core.checker.policy import POLICIES, parse, parse_all
 from earful.core.checker.report import (
     CODES,
@@ -27,22 +24,15 @@ from earful.core.checker.report import (
     MISSING,
     NOTHING,
     RULES,
-    ContractResult,
     Finding,
     allowed,
     required,
     result,
     rule_names,
-    split,
     verdict,
 )
 from earful.core.checker.view import (
-    MAX_READINGS,
-    Speech,
-    Spoken,
     View,
-    could_be,
-    readings,
     unseeded,
 )
 from earful.core.ledger import read_jsonl, run_id
@@ -949,347 +939,6 @@ def test_m1_the_same_memory_of_a_reply_that_never_became_audible_fails(barge):
         if not (e["kind"] in ("playout.started", "playout.paused") and e["data"]["segment"] == 1)
     ]
     assert rules(check(seal(events)), "M1") == ["rule 4"]
-
-
-def _thing(n, text, *, reply=True):
-    key = f"reply {n}" if reply else f"utterance {n}"
-    return Spoken(
-        key,
-        {"reply": n} if reply else {"utterance": n},
-        text.split(),
-        {"seq": n},
-        n if reply else None,
-    )
-
-
-def _said(*texts):
-    return [{"type": "message", "role": "assistant", "text": t} for t in texts]
-
-
-def test_alignment_follows_order_and_never_guesses():
-    one, two = _thing(1, "one moment please"), _thing(2, "one moment please")
-    three = _thing(3, "all done")
-    # both kept: order decides which is which, even though the texts are identical
-    both = align(_said("one moment", "one moment please"), [one, two])
-    assert both.matched == {"reply 1": 0, "reply 2": 1}
-    # only one kept: it could be either reply, so neither is decided
-    either = align(_said("one moment please"), [one, two])
-    assert either.possible and either.ambiguous == {"reply 1", "reply 2"} and not either.matched
-    mixed = align(_said("one moment please", "all done"), [one, two, three])
-    assert mixed.matched == {"reply 3": 1} and mixed.ambiguous == {"reply 1", "reply 2"}
-    one_gone = align(_said("all done"), [one, three])
-    assert one_gone.matched == {"reply 3": 0} and not one_gone.ambiguous
-    assert not align(_said("all done", "one moment"), [one, three]).possible
-    assert align(_said("something else"), [one]).unmatched_items == [0]
-    greeting = _thing(1, "welcome to the restaurant", reply=False)
-    spoke = align(_said("welcome to the restaurant", "all done"), [greeting, three])
-    assert spoke.matched == {"utterance 1": 0, "reply 3": 1}
-
-
-def test_of_several_readings_of_identical_texts_the_kindest_is_taken():
-    said = [_thing(1, "one moment please"), _thing(2, "one moment please")]
-    items = _said("one moment")
-    prefer = {"reply 1": (1, 0), "reply 2": (0, 0)}  # what a message costs each reply
-    assert favourable(items, said, lambda s, m: prefer[s.key] if m else (0, 0)) == {
-        "reply 1": None,
-        "reply 2": 0,
-    }
-    assert favourable(items, said, lambda s, m: (0, 0)) == {
-        "reply 1": 0,
-        "reply 2": None,
-    }
-    forgotten = {"reply 1": (2, 0), "reply 2": (0, 0)}
-    assert (
-        favourable(items, said, lambda s, m: prefer[s.key] if m else forgotten[s.key])["reply 1"]
-        == 0
-    )
-    assert favourable(_said("something else"), said, lambda s, m: (0, 0)) is None
-
-
-def _answered(*calls, t_us=0, ttft_us=0):
-    return [
-        {"kind": "llm.response", "t_us": t_us, "data": {"call": call, "ttft_us": ttft_us}}
-        for call in calls
-    ]
-
-
-def _synthesized(utterance, attribution, candidates, call=None, t_us=0):
-    return {
-        "kind": "tts.synthesized",
-        "t_us": t_us,
-        "data": {
-            "started_us": t_us,
-            "utterance": utterance,
-            "attribution": attribution,
-            "candidates": candidates,
-            "call": call,
-        },
-    }
-
-
-def test_a_reading_gives_each_ambiguous_text_one_of_its_candidates_and_no_reply_twice():
-    said = _answered(1, 2, 4)
-    assert readings([*said, _synthesized(1, "unique", [1], 1)]) == [{}]
-    assert readings([*said, _synthesized(1, "ambiguous", [2, 4])]) == [{1: 2}, {1: 4}]
-    both = [_synthesized(1, "ambiguous", [2, 4]), _synthesized(2, "ambiguous", [2, 4])]
-    assert readings([*said, *both]) == [{1: 2, 2: 4}, {1: 4, 2: 2}]
-    one_taken = [_synthesized(1, "ambiguous", [2, 4]), _synthesized(2, "unique", [2], 2)]
-    assert readings([*said, *one_taken]) == [{1: 4}]
-
-
-def _texts(*could_be):
-    """Ambiguous texts numbered from 1, each with the replies it could be, all answered."""
-    calls = sorted({call for candidates in could_be for call in candidates})
-    return [
-        *_answered(*calls),
-        *(_synthesized(n, "ambiguous", list(c)) for n, c in enumerate(could_be, 1)),
-    ]
-
-
-def test_texts_that_cannot_each_have_a_reply_of_their_own_are_not_read_and_cost_no_search():
-    """Thirty texts for twenty-nine replies: trying every order would never finish."""
-    assert readings(_texts(*[range(1, 30)] * 30)) == [{}]
-    assert readings(_texts([1, 2], [])) == [{}]
-    # one text has to take the reply the others cannot do without
-    assert readings(_texts([1, 2], *[range(2, 12)] * 10)) == [{}]  # 10! readings: too many
-    forced = readings(_texts([3, 1], [3, 2], [3]))
-    assert forced == [{1: 1, 2: 2, 3: 3}]
-
-
-def test_a_ledger_is_read_every_way_up_to_512_readings_and_no_further():
-    def chain(texts):
-        """Text n could be reply n or n + 1: one more reading than there are texts."""
-        return _texts(*([n, n + 1] for n in range(1, texts + 1)))
-
-    assert MAX_READINGS == 512
-    assert len(readings(chain(510))) == 511
-    assert len(readings(chain(511))) == 512
-    assert readings(chain(512)) == [{}]
-    assert len(readings(_texts(*([2 * n, 2 * n + 1] for n in range(9))))) == 512
-    assert readings(_texts(*([2 * n, 2 * n + 1] for n in range(10)))) == [{}]
-
-
-def test_readings_are_every_assignment_in_the_order_of_the_candidates():
-    rng = random.Random(7)
-    for _ in range(300):
-        replies = range(1, rng.randint(1, 6) + 1)
-        could_be = [
-            rng.sample(replies, rng.randint(0, len(replies))) for _ in range(rng.randint(0, 5))
-        ]
-        every = [
-            dict(enumerate(choice, 1))
-            for choice in itertools.product(*could_be)
-            if len(set(choice)) == len(choice)
-        ]
-        assert readings(_texts(*could_be)) == (every if 0 < len(every) <= 512 else [{}])
-
-
-def test_a_text_is_no_reply_whose_first_token_came_after_it_was_synthesized():
-    text = _synthesized(1, "ambiguous", [2, 4], t_us=500)
-    # Final metadata can be recorded much later; attribution uses synthesis start.
-    text["t_us"] = 900
-    text["t_us"] = 900
-    early, late = _answered(2, ttft_us=500), _answered(4, t_us=100, ttft_us=401)
-    assert readings([*early, *_answered(4, t_us=100, ttft_us=400), text]) == [{1: 2}, {1: 4}]
-    assert readings([*early, *late, text]) == [{1: 2}]
-    assert readings([*_answered(2, ttft_us=501), *late, text]) == [{}]
-
-
-def _generated_twice(events):
-    """A second model call with the text of call 2, and one voiced text that could be either."""
-    request = next(e for e in events if e["kind"] == "llm.request" and e["data"]["call"] == 2)
-    response = of(events, "llm.response", 1)
-    again = [copy.deepcopy(request), copy.deepcopy(response)]
-    for e in again:
-        e["data"]["call"] = 3
-    events[events.index(response) + 1 : events.index(response) + 1] = again
-    of(events, "tts.synthesized", 1)["data"].update(
-        call=None, attribution="ambiguous", candidates=[2, 3]
-    )
-    return seal(events)
-
-
-def test_a_reply_generated_twice_with_the_same_words_is_read_the_kindest_way(barge):
-    report = check(_generated_twice(barge))
-    assert report.readings == 2 and report.reading == {2: 2}
-    assert report.failures == ()
-    assert UNOBSERVABLE not in report.outcomes().values()
-    voiced, unvoiced = report.results["M1"].verdicts[1:]
-    assert "most_favourable_reading" in voiced.flags and "most_favourable_reading" in unvoiced.flags
-    assert voiced.measures["played"] == 2 and unvoiced.measures["played"] == 0
-    json.dumps(report.to_json())
-
-
-def test_the_reading_that_fails_least_is_the_one_reported(barge):
-    """If the voice spoke the first copy the turn went unanswered; the ledger allows either."""
-    events = _generated_twice(barge)
-    _forget(context(events, 2), "Stop.")
-    report = check(events)
-    assert report.readings == 2 and report.reading == {2: 3}
-    assert report.failures == ()
-    assert "most_favourable_reading" in report.results["L1"].verdicts[-1].flags
-
-
-def test_a_failure_stands_when_every_reading_fails(barge):
-    events = _generated_twice(barge)
-    history = of(events, "history.final")["data"]["items"]
-    history.append(copy.deepcopy(history[-1]))
-    assert rules(check(events), "M1") == ["rule 4"]
-
-
-def test_a_reading_that_is_not_causally_possible_excuses_nothing(barge):
-    """The second copy's first token came after the synthesis, so the text was the first copy."""
-    events = _generated_twice(barge)
-    _forget(context(events, 2), "Stop.")
-    text, second = of(events, "tts.synthesized", 1), of(events, "llm.response", 2)
-    second["data"]["ttft_us"] = text["data"]["started_us"] - second["t_us"] + 1
-    report = check(events)
-    assert report.readings == 1 and report.reading == {2: 2}
-    (failed,) = report.failures
-    assert (failed.contract, failed.instance) == ("L1", {"speech": 1})
-    assert failed.flags == ()
-    # a token out one microsecond sooner, as the text is synthesized, makes it a candidate
-    second["data"]["ttft_us"] -= 1
-    report = check(events)
-    assert report.readings == 2 and report.reading == {2: 3} and report.failures == ()
-
-
-def test_a_text_no_reply_could_be_stays_unattributed(barge):
-    events = _generated_twice(barge)
-    text = of(events, "tts.synthesized", 1)
-    for response in (of(events, "llm.response", 1), of(events, "llm.response", 2)):
-        response["data"]["ttft_us"] = text["data"]["started_us"] - response["t_us"] + 1
-    report = check(events)
-    assert report.readings == 1 and report.reading == {}
-    assert [v.outcome for v in report.results["M1"].verdicts[1:]] == [UNOBSERVABLE, UNOBSERVABLE]
-    assert report.failures == ()
-
-
-def _splits(report):
-    return [
-        (v.contract, v.instance)
-        for result in report.results.values()
-        for v in result.verdicts
-        if "reading_split" in v.flags
-    ]
-
-
-def test_a_verdict_another_reading_makes_worse_is_marked(barge):
-    events = _generated_twice(barge)
-    agreed = check(events)
-    assert agreed.readings == 2 and _splits(agreed) == []
-    # The second turn is now answered only if the voice spoke the second copy.
-    _forget(context(events, 2), "Stop.")
-    report = check(events)
-    assert report.failures == () and _splits(report) == [("L1", {"speech": 1})]
-    json.dumps(report.to_json())
-
-
-def _turns(*outcomes):
-    """L1's results under one reading: a verdict per speech, none where ``None``."""
-    made = {
-        PASS: {},
-        UNOBSERVABLE: {"missing": [("tool-unwitnessed", "a tool was not witnessed")]},
-        FAIL: {"findings": [Finding("milestone 1", "never happened")]},
-    }
-    verdicts = [
-        verdict("L1", {"speech": speech}, "", flags=["silenced_by_a_tool"], **made[outcome])
-        for speech, outcome in enumerate(outcomes)
-        if outcome is not None
-    ]
-    return {"L1": ContractResult("L1", PASS, {}, tuple(verdicts))}
-
-
-def test_a_split_is_a_worse_outcome_for_the_same_instance_under_another_reading():
-    reported = _turns(PASS, PASS, UNOBSERVABLE, UNOBSERVABLE, FAIL, PASS)
-    other = _turns(UNOBSERVABLE, FAIL, FAIL, PASS, PASS, None)
-    marked = split(reported, [reported, other])["L1"].verdicts
-    kept = ("silenced_by_a_tool",)  # a flag the verdict had stays, and comes first
-    assert [v.flags for v in marked] == [(*kept, "reading_split")] * 3 + [kept] * 3
-    assert [v.outcome for v in marked] == [v.outcome for v in reported["L1"].verdicts]
-
-
-def test_an_instance_only_another_reading_judges_is_said_in_a_note():
-    reported = _turns(PASS, None, None, None)
-    other = _turns(PASS, FAIL, UNOBSERVABLE, PASS)
-    result = split(reported, [reported, other, other])["L1"]
-    assert [v.flags for v in result.verdicts] == [("silenced_by_a_tool",)]
-    assert result.notes == (
-        "another reading judges speech 1, which this one does not: fail",
-        "another reading judges speech 2, which this one does not: unobservable",
-    )
-    assert split(reported, [reported])["L1"].notes == ()
-
-
-def _speech(index, text, backchannel=False):
-    return Speech(index, 0, 0, text, not backchannel, backchannel, ())
-
-
-def _user(*texts):
-    return [{"type": "message", "role": "user", "text": t} for t in texts]
-
-
-def test_user_text_is_read_as_one_stream():
-    first, ack, second = (
-        _speech(0, "book a table"),
-        _speech(1, "uh huh", True),
-        _speech(2, "for six"),
-    )
-    merged = user_turns(_user("book a table for six"), [first, ack, second])
-    assert [s.index for s in merged.present] == [0, 2] and not merged.stray
-    assert user_turns(_user("book a table", "book a table"), [first]).stray == [
-        "book",
-        "a",
-        "table",
-    ]
-    assert [s.index for s in user_turns(_user("for six"), [first, second]).present] == []
-
-
-def _best_reading(texts, delivered, i=0, at=0):
-    """What ``user_turns`` must find, tried every way: (stray, -turns, -found, taken)."""
-    if i == len(delivered):
-        return (len(texts) - at, 0, 0, ())
-    speech, options = delivered[i], []
-    if speech.words and texts[at : at + len(speech.words)] == speech.words:
-        stray, turns, found, taken = _best_reading(texts, delivered, i + 1, at + len(speech.words))
-        options.append((stray, turns - (not speech.backchannel), found - 1, (i, *taken)))
-    if speech.backchannel or not speech.words:
-        options.append(_best_reading(texts, delivered, i + 1, at))
-    return min(options, default=(len(texts) - at, 0, 0, ()))
-
-
-def test_user_turns_finds_the_best_reading_of_any_stream():
-    rng = random.Random(3)
-    phrases = ["ok", "ok ok", "stop", "ok stop", ""]
-    for _ in range(500):
-        delivered = [
-            _speech(n, rng.choice(phrases), backchannel=rng.random() < 0.4)
-            for n in range(rng.randint(0, 6))
-        ]
-        said = " ".join(rng.choice(phrases) for _ in range(rng.randint(0, 5))).split()
-        found = user_turns(_user(" ".join(said)), delivered)
-        stray, _turns, _found, taken = _best_reading(said, delivered)
-        assert [s.index for s in found.present] == list(taken)
-        assert len(found.stray) == stray
-
-
-def test_user_turns_reads_a_long_conversation():
-    """A reading by recursion ran out of stack near 1 200 delivered speeches."""
-    delivered = [_speech(n, f"turn {n}") for n in range(5000)]
-    found = user_turns(_user(*(s.transcript for s in delivered)), delivered)
-    assert len(found.present) == 5000 and not found.stray
-    assert found.ended_at[4999] == 4999
-
-
-def test_a_backchannel_may_be_present_or_absent_even_when_the_next_turn_starts_with_its_words():
-    ack, turn = _speech(0, "Stop.", True), _speech(1, "Stop. Now please.")
-    dropped = user_turns(_user("Stop. Now please."), [ack, turn])
-    assert [s.index for s in dropped.present] == [1] and not dropped.stray
-    kept = user_turns(_user("Stop.", "Stop. Now please."), [ack, turn])
-    assert [s.index for s in kept.present] == [0, 1] and not kept.stray
-    # identical texts and only one kept: the turn that is owed a place is taken to be it
-    same = user_turns(_user("Stop."), [ack, _speech(1, "Stop.")])
-    assert [s.index for s in same.present] == [1] and not same.stray
 
 
 def test_m2_fails_on_user_text_nobody_said(fixed):
@@ -2649,57 +2298,6 @@ def test_l2_has_nothing_to_judge_where_no_reply_was_under_way_or_waiting_to_play
     greeting[0]["data"]["scenario"]["session"]["min_interruption_duration_us"] = 10_000_000
     (short,) = check(seal(greeting)).results["L2"].verdicts
     assert (short.outcome, short.findings[0].code) == (NOT_EXERCISED, "no-interruption-point")
-
-
-def test_audio_the_readings_cap_leaves_unattributed_is_lost_for_that_reason(barge, monkeypatch):
-    import earful.core.checker.view as view_module
-
-    events = _generated_twice(barge)
-    assert check(events).lost() == []
-    monkeypatch.setattr(view_module, "MAX_READINGS", 1)  # two readings are now too many
-    report = check(events)
-    assert report.readings == 1 and report.reading == {}
-    assert "M1/readings-over-cap" in report.lost() and "M1/audio-unattributed" not in report.lost()
-
-
-def _spoken_later(events, text):
-    """A text the application speaks after the rest, attributed to no reply, that never plays."""
-    first = of(events, "tts.synthesized", 0)["data"]
-    said = copy.deepcopy(of(events, "tts.synthesized", 0))
-    said["t_us"] = events[-2]["t_us"]
-    said["data"].update(
-        utterance=9,
-        call=None,
-        attribution="none",
-        candidates=[],
-        text=text,
-        stamps=[32000],
-        word_samples=[first["word_samples"][0]],
-        started_us=said["t_us"],
-    )
-    events.insert(len(events) - 2, said)
-    return seal(events)
-
-
-@pytest.mark.parametrize(
-    "text, outcome, why",
-    [("Goodbye.", FAIL, "rule 4"), ("Okay.", UNOBSERVABLE, "audio-unattributed")],
-)
-def test_m1_only_a_later_text_that_could_be_the_reply_hides_whether_it_was_voiced(
-    barge, text, outcome, why
-):
-    """Reply 2, "Okay, stopping.", is never voiced and is remembered. "Goodbye." cannot be it
-    altered; "Okay." can."""
-    events = _spoken_later(_never_voiced(barge, call=2, segment=2), text)
-    (reply,) = [v for v in check(events).results["M1"].verdicts if v.instance == {"reply": 2}]
-    assert reply.outcome == outcome and why in (reply.findings[0].rule, reply.findings[0].code)
-
-
-def test_a_text_could_be_a_reply_only_if_they_share_a_word():
-    assert could_be(["Okay."], ["Okay,", "stopping."])
-    assert could_be(["TABLE"], ["your", "table"]) and could_be(["6"], ["for", "6"])
-    assert not could_be(["Goodbye."], ["Okay,", "stopping."])
-    assert not could_be(["..."], ["...", "Okay."])  # punctuation alone is no word
 
 
 def _unlinked_and_dropped(events, *, asked):

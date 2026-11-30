@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from pipecat.frames.frames import (
     EndFrame,
@@ -14,14 +15,14 @@ from pipecat.workers.runner import WorkerRunner
 
 from ..core import backend as backends
 from ..scripted.ceilings import cancel
+from ..scripted.kernel.pending import is_application_callback
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
 from ..scripted.parties.activity import Observed
 from . import pipeline as pipelines
+from . import seams
 from .case import Case
-from .providers import (
-    summarize,
-)
+from .memory import summarize
 from .scaffold import scaffold
 from .worker import _built, _Scripted, _scripted, _worker
 
@@ -48,7 +49,7 @@ def _history(
         errors.append(f"the pipeline changed its turn strategies during the run: {changed}")
     return {
         "read_from": "LLMContext.get_messages",
-        "items": summarize(context.get_messages(), s.model.error_results, s.model.interrupted),
+        "items": summarize(context.get_messages(), s.model.error_results, s.model.memory),
     }
 
 
@@ -56,9 +57,10 @@ def _history(
 async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
     ledger, errors = run.ledger, run.errors
     s = _scripted(case, run)
+    run.raised.tool_errors = s.witness.exceptions
     token = backends.install(s.backend)
     try:
-        context, plan, header = _built(case, s)
+        context, plan, header = _built(case, s, errors)
         worker, tap = _worker(plan, s, ledger, errors, run.warnings, run.virtual)
         runner = WorkerRunner(handle_sigint=False)
         loop = asyncio.get_running_loop()
@@ -94,24 +96,40 @@ async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
                         errors.append(f"the pipeline did not stop within {case.drain_timeout:g} s")
             run.stamp_errors = s.output.stamp_errors
 
-        yield RunPorts(
-            config=lambda: header,
-            start=start,
-            input=s.stt.script,
-            parties={
-                "the scripted user is still to speak": s.stt.script,
-                "the scripted user is speaking": s.user.activity,
-                "the model is answering": s.model.activity,
-                "the voice is synthesizing": s.voice.activity,
-                "the pipeline holds the user's turn open": Observed(lambda: tap.user_speaking),
-                "the output is playing": Observed(lambda: s.output.playing),
-            },
-            running=s.witness.running,
-            drain=drain,
-            disconnect=worker.cancel,
-            history=lambda: _history(case, plan, context, s, errors),
-            close=close,
-        )
+        wrapped_handlers: dict[tuple[type[object], str, int], Any] = {}
+
+        def _wrap_handler(obj: object, name: str, handler: Any) -> Any:
+            key = (type(obj), name, id(handler))
+            cached = wrapped_handlers.get(key)
+            if cached is not None:
+                return cached
+            wrapped = (
+                run.raised.wrap(handler, where=f"{type(obj).__name__}.{name}")
+                if is_application_callback(handler)
+                else handler
+            )
+            wrapped_handlers[key] = wrapped
+            return wrapped
+
+        with seams.invoke_handlers(_wrap_handler):
+            yield RunPorts(
+                config=lambda: header,
+                start=start,
+                input=s.stt.script,
+                parties={
+                    "the scripted user is still to speak": s.stt.script,
+                    "the scripted user is speaking": s.user.activity,
+                    "the model is answering": s.model.activity,
+                    "the voice is synthesizing": s.voice.activity,
+                    "the pipeline holds the user's turn open": Observed(lambda: tap.user_speaking),
+                    "the output is playing": Observed(lambda: s.output.playing),
+                },
+                running=s.witness.running,
+                drain=drain,
+                disconnect=worker.cancel,
+                history=lambda: _history(case, plan, context, s, errors),
+                close=close,
+            )
     finally:
         backends.uninstall(token)
 

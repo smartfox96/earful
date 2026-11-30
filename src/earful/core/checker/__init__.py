@@ -22,9 +22,8 @@ from .report import (
     Finding,
     Report,
     Verdict,
-    split,
 )
-from .view import Reading, View, readings
+from .view import View
 
 _CHECKS: dict[str, Callable[[View, Any], ContractResult]] = {
     name: import_module(f"{__name__}.{name.lower()}").check for name in DECLARED
@@ -49,6 +48,15 @@ def check(events: list[dict[str, Any]]) -> Report:
         if isinstance(info, dict)
         and all(isinstance(info.get(key), str) for key in ("name", "error", "message"))
     )
+    app_errors = tuple(
+        f"{info['where']} raised {info['error']}: {info['message']}"
+        for event in events
+        if isinstance(event, dict) and event.get("kind") == "app.raised"
+        for info in [event.get("data")]
+        if isinstance(info, dict)
+        and isinstance(info.get("where"), str)
+        and isinstance(info.get("message"), str)
+    )
     if reasons:
         return Report(
             run=run,
@@ -57,22 +65,32 @@ def check(events: list[dict[str, Any]]) -> Report:
             results={},
             session_scope=scope,
             tool_errors=errors,
+            app_errors=app_errors,
             pending=pending,
             unapplied=unapplied,
         )
-    reading, possible, results = _judge(events)
+    view = View(events)
     return Report(
         run=run,
         valid=True,
         invalid=(),
-        results=results,
-        reading=reading,
-        readings=possible,
+        results=judge(events, view),
         tool_errors=errors,
+        app_errors=app_errors,
+        unheard=tuple(
+            f"speech {s.index} ({s.transcript!r}) reached no recognizer" for s in view.unheard
+        ),
         session_scope=scope,
         pending=pending,
         unapplied=unapplied,
     )
+
+
+def judge(events: list[dict[str, Any]], view: View | None = None) -> dict[str, ContractResult]:
+    """Every contract's result on ``events``, whether or not the run is valid."""
+    policies = parse_all(events[0]["data"]["contracts"])
+    view = view if view is not None else View(events)
+    return {name: check(view, policies[name]) for name, check in _CHECKS.items()}
 
 
 def _left(events: list[dict[str, Any]]) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -86,28 +104,6 @@ def _left(events: list[dict[str, Any]]) -> tuple[tuple[str, ...], tuple[str, ...
         tuple(p for p in pending if isinstance(p, str)) if isinstance(pending, list) else (),
         tuple(u for u in unapplied if isinstance(u, str)) if isinstance(unapplied, list) else (),
     )
-
-
-def _judge(events: list[dict[str, Any]]) -> tuple[Reading, int, dict[str, ContractResult]]:
-    policies = parse_all(events[0]["data"]["contracts"])
-    # Every reading is checked; the one with fewest failed, then fewest unobservable, is reported.
-    possible = readings(events)
-    checked: list[dict[str, ContractResult]] = []
-    best: tuple[tuple[int, int], Reading, dict[str, ContractResult]] | None = None
-    for reading in possible:
-        view = View(events, reading)
-        results = {name: check(view, policies[name]) for name, check in _CHECKS.items()}
-        checked.append(results)
-        verdicts = [v for result in results.values() for v in result.verdicts]
-        score = (
-            sum(v.outcome == FAIL for v in verdicts),
-            sum(v.outcome == UNOBSERVABLE for v in verdicts),
-        )
-        if best is None or score < best[0]:
-            best = (score, reading, results)
-    assert best is not None
-    _score, reading, results = best
-    return reading, len(possible), split(results, checked)
 
 
 __all__ = [
@@ -124,5 +120,6 @@ __all__ = [
     "Verdict",
     "View",
     "check",
+    "judge",
     "open_deadline",
 ]

@@ -3,11 +3,11 @@
 from .parties.model import (
     Claim,
     Policy,
+    Replies,
     Reply,
-    ReplyRegister,
     ToolCall,
     _words,
     misfit,
 )
 
-__all__ = ["Claim", "Policy", "Reply", "ReplyRegister", "ToolCall", "_words", "misfit"]
+__all__ = ["Claim", "Policy", "Replies", "Reply", "ToolCall", "_words", "misfit"]

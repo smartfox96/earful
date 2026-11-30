@@ -9,7 +9,6 @@ from typing import Any
 
 from ...core.ledger import Ledger
 from ..clock import now_us
-from .model import ReplyRegister
 
 MAX_STAMP = 32767  # 0 is reserved for "no word"
 
@@ -245,16 +244,19 @@ def letters(word: str) -> int:
 
 @dataclass
 class Synthesis:
+    """One utterance: the words synthesized so far and the reply it is spoken for."""
+
     number: int
     ledger: Ledger
     table: StampTable
-    register: ReplyRegister
     sample_rate: int
     letter_us: int
     ttfb_us: int
+    call: int | None  # the model call whose reply it is; None for direct spoken text
+    part: int  # 0-indexed part within the reply
+    handle: int | None = None  # the framework's speech handle ordinal, where it has them
     started_us: int = field(init=False)
     t0_us: int = field(init=False)
-    eligible: set[int] = field(init=False)
     words: list[str] = field(default_factory=list)
     stamps: list[int] = field(default_factory=list)
     word_samples: list[int] = field(default_factory=list)
@@ -262,7 +264,6 @@ class Synthesis:
     def __post_init__(self) -> None:
         self.started_us = self.ledger.now_us()
         self.t0_us = now_us()
-        self.eligible = set(self.register.replies)
 
     def render(self, word: str) -> bytes:
         samples = (self.sample_rate * letters(word) * self.letter_us + 500_000) // 1_000_000
@@ -273,16 +274,14 @@ class Synthesis:
         return self.table.audio(stamp).tobytes()
 
     def finish(self) -> None:
-        text = " ".join(self.words)
-        call, attribution, candidates = self.register.attribute(text, eligible=self.eligible)
         self.ledger.append(
             "world",
             "tts.synthesized",
             utterance=self.number,
-            call=call,
-            attribution=attribution,
-            candidates=candidates,
-            text=text,
+            call=self.call,
+            part=self.part,
+            handle=self.handle,
+            text=" ".join(self.words),
             stamps=self.stamps,
             word_samples=self.word_samples,
             sample_rate=self.sample_rate,

@@ -3,21 +3,56 @@
 from __future__ import annotations
 
 import dataclasses
+import enum
 import hashlib
 import json
+import math
 import os
 import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "earful.ledger/1"
-SCHEMA_MINOR = 3  # the newest revision (docs/ledger.md, Versioning)
-UNTESTED_MINOR = 2  # revision 2 records an untested release in run.start.framework
-END_FIELDS = ("closed", "pending", "unapplied")  # revision 3, in run.end
+SCHEMA = "earful.ledger/2"
+SCHEMA_MINOR = 0  # the newest revision (docs/ledger.md, Versioning)
+LAST_READER = {"earful.ledger/1": "0.3.3"}  # the last Earful release that reads each older format
 
 # Who observed the event. The checker treats these as independent witnesses.
-SOURCES = ("world", "llm", "sink", "backend", "framework", "harness")
+SOURCES = ("world", "llm", "sink", "backend", "application", "framework", "harness")
+
+# Each part of Earful that records a run, and the event kinds it records.
+WITNESSES: dict[str, tuple[str, ...]] = {
+    "user": (
+        "user.origin",
+        "user.vad_start",
+        "user.vad_end",
+        "user.transcript_final",
+        "user.hangup",
+    ),
+    "voice": ("tts.synthesized",),
+    "model": ("llm.request", "llm.response"),
+    "tools": ("tool.called", "tool.returned", "tool.raised", "tool.cancelled"),
+    "sink": (
+        "sink.pause",
+        "sink.resume",
+        "sink.clear",
+        "sink.flush",
+        "playout.started",
+        "playout.paused",
+        "playout.resumed",
+        "playout.finished",
+    ),
+    "backend": (
+        "effect.requested",
+        "effect.committed",
+        "effect.deduplicated",
+        "effect.failed",
+        "effect.timed_out",
+    ),
+    "application": ("app.raised",),
+    "framework": (),  # fw.* kinds, whatever the framework emits
+}
+HARNESS_KINDS = ("run.start", "history.final", "run.end")
 
 # Random identifiers such as livekit's shortuuid: a prefix ending in "_", then 12 hex digits.
 DEFAULT_ID_PATTERN = re.compile(r"\b([A-Za-z][A-Za-z_]*_)[0-9a-f]{12}\b")
@@ -30,21 +65,45 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def json_value(value: Any) -> Any:
-    """``value`` as JSON can hold it. Anything else becomes ``{"unrepresentable": <type>}``,
-    since a default ``repr`` would put a memory address in the ledger."""
+def json_value(value: Any, _within: frozenset[int] = frozenset()) -> Any:
+    """``value`` as JSON can hold it: an enum by its value. Anything else, a float that is
+    not a number and a value that holds itself included, becomes
+    ``{"unrepresentable": <type>}``, since a default ``repr`` would put a memory address in
+    the ledger."""
+    unrepresentable = {"unrepresentable": type(value).__name__}
+    if isinstance(value, enum.Enum):
+        return json_value(value.value, _within)
+    if isinstance(value, float) and not math.isfinite(value):
+        return unrepresentable
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
+    if id(value) in _within:
+        return unrepresentable
+    within = _within | {id(value)}
     if isinstance(value, dict):
-        return {str(k): json_value(v) for k, v in value.items()}
+        return {str(k): json_value(v, within) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [json_value(v) for v in value]
+        return [json_value(v, within) for v in value]
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return json_value(dataclasses.asdict(value))
+        try:
+            return json_value(dataclasses.asdict(value), within)
+        except RecursionError:
+            return unrepresentable
     dump = getattr(value, "model_dump", None)  # pydantic models
     if callable(dump):
-        return json_value(dump(mode="json"))
-    return {"unrepresentable": type(value).__name__}
+        try:
+            return json_value(dump(mode="json"), within)
+        except Exception:  # noqa: BLE001 - a model that cannot write itself out
+            return unrepresentable
+    return unrepresentable
+
+
+_ADDRESS = re.compile(r"\b0x[0-9a-fA-F]{4,}\b")
+
+
+def without_addresses(text: str) -> str:
+    """``text`` with each memory address, as a default ``repr`` writes one, as ``0x#``."""
+    return _ADDRESS.sub("0x#", text)
 
 
 def run_id(header: dict[str, Any]) -> str:
@@ -91,7 +150,6 @@ class Ledger:
 
     def __init__(self, clock_us: Callable[[], int], *, run: str | None = None) -> None:
         self._clock_us = clock_us
-        self._minor = 1  # preserve the bytes of runs that need only the previous revision
         self.run = run  # set by run.start unless given
         self.events: list[dict[str, Any]] = []
 
@@ -108,24 +166,12 @@ class Ledger:
             raise TypeError(f"{kind}: event data must be plain JSON ({exc})") from exc
         if self.events and self.events[-1]["kind"] == "run.end":
             raise ValueError(f"{kind}: the ledger has ended; nothing follows run.end")
-        framework = snapshot.get("framework")
-        if (
-            kind == "run.start"
-            and isinstance(framework, dict)
-            and framework.get("support") == "untested"
-        ):
-            self._minor = UNTESTED_MINOR
         if kind == "run.start" and self.run is None:
             self.run = run_id(snapshot)
         if self.run is None:
             raise ValueError("the first event of a ledger must be run.start")
-        if kind == "run.end" and any(name in snapshot for name in END_FIELDS):
-            self._minor = SCHEMA_MINOR
-            for earlier in self.events:
-                earlier["schema_minor"] = SCHEMA_MINOR  # one revision for the whole ledger
         event = {
             "schema": SCHEMA,
-            "schema_minor": self._minor,
             "run": self.run,
             "seq": len(self.events),
             "t_us": self._clock_us(),
@@ -165,13 +211,15 @@ def normalize(
             # In the order the line is written, so that ordinals follow first appearance.
             return {k: _replaced(value[k], k in FRAMEWORK_ID_FIELDS) for k in sorted(value)}
         if isinstance(value, list):
-            return [_replaced(v) for v in value]
+            return [_replaced(v, is_id) for v in value]
         return id_pattern.sub(_ordinal, value) if is_id and isinstance(value, str) else value
 
     def _holds_ids(event: Any) -> bool:
         if not isinstance(event, dict):
             return False  # a line that is no event is written as it is
-        return event.get("source") == "framework" or event.get("kind") in _LISTS_CONTEXT_ITEMS
+        return event.get("source") in ("framework", "application") or event.get("kind") in (
+            _LISTS_CONTEXT_ITEMS
+        )
 
     return [_canonical(_replaced(e) if _holds_ids(e) else e) for e in events]
 

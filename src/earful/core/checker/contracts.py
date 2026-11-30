@@ -92,8 +92,6 @@ DECLARED: dict[str, Contract] = {
             codes=(
                 "run-ended",
                 "outside-backend",
-                "audio-unattributed",
-                "readings-over-cap",
                 "word-start-unknown",
             ),
             exercised_by="claim whose last word was played",
@@ -107,8 +105,6 @@ DECLARED: dict[str, Contract] = {
             codes=(
                 "run-ended",
                 "no-memory-after",
-                "audio-unattributed",
-                "readings-over-cap",
                 "memory-unaligned",
                 "handoff-context",
                 "history-before-playout",
@@ -133,8 +129,6 @@ DECLARED: dict[str, Contract] = {
             rules=("milestone 1", "milestone 2", "milestone 3"),
             codes=(
                 "run-ended",
-                "audio-unattributed",
-                "readings-over-cap",
                 "handoff-context",
                 "tool-unwitnessed",
             ),

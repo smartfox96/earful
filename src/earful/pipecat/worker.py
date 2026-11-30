@@ -31,6 +31,7 @@ from . import seams
 from .case import Case, bot_context
 from .clock import VirtualClock
 from .config import _header
+from .memory import Memory, summarize
 from .pipeline import Ends
 from .providers import (
     SAMPLE_RATE,
@@ -38,7 +39,6 @@ from .providers import (
     ScriptedSTT,
     ScriptedUser,
     StampedTTS,
-    summarize,
 )
 from .sink import ClockedOutput
 from .tools import ToolWitness
@@ -118,7 +118,7 @@ def _scripted(case: Case, context: RunContext) -> _Scripted:
     )
     voice = StampedTTS(
         ledger,
-        model.register,
+        model.replies,
         seconds_per_letter=case.seconds_per_letter,
         ttfb=case.tts_ttfb,
         ttfb_us=declared_us("tts.ttfb"),
@@ -128,7 +128,9 @@ def _scripted(case: Case, context: RunContext) -> _Scripted:
     return _Scripted(backend, origin, witness, left, user, stt, model, voice, output)
 
 
-def _built(case: Case, s: _Scripted) -> tuple[LLMContext, pipelines.Plan, dict[str, Any]]:
+def _built(
+    case: Case, s: _Scripted, errors: list[str]
+) -> tuple[LLMContext, pipelines.Plan, dict[str, Any]]:
     """The bot's context, the pipeline as inspected, and the header of the run."""
     model, witness = s.model, s.witness
     context = bot_context(case.bot, model)
@@ -154,23 +156,14 @@ def _built(case: Case, s: _Scripted) -> tuple[LLMContext, pipelines.Plan, dict[s
     seams.check_service(model)
     model.witness_tools(context.tools)
     header = _header(case, witness.names, plan.options)
-    history = summarize(context.get_messages(), {}, {})
+    history = summarize(context.get_messages(), {}, None)
     if history:
         header["history"] = history
     model.listed = frozenset(witness.names)
-
-    def committed(_aggregator: Any, message: Any) -> None:
-        if message.interrupted and message.content:
-            for item in reversed(context.get_messages()):
-                if (
-                    isinstance(item, dict)
-                    and item.get("role") == "assistant"
-                    and item.get("content") == message.content
-                ):
-                    model.interrupted[id(item)] = item
-                    break
-
-    plan.assistant.add_event_handler("on_assistant_turn_stopped", committed)
+    memory = Memory(context, errors, s.voice.spoken_for)
+    memory.seed()
+    memory.watch(plan.user, plan.assistant)
+    model.memory = memory
     return context, plan, header
 
 

@@ -687,7 +687,6 @@ def test_a_reply_the_framework_generates_twice_is_not_unobservable():
             drain_delay=12.0,
         )
     )
-    assert report.readings > 1 and report.reading
     for contract in ("M1", "L1", "A3"):
         assert all(v.outcome != UNOBSERVABLE for v in report.results[contract].verdicts)
     if VERSION >= FIX_3702:
@@ -710,8 +709,8 @@ def test_the_voice_names_no_reply_whose_first_token_is_not_out():
     late = 0
     for text in (e for e in events if e["kind"] == "tts.synthesized"):
         d = text["data"]
-        named = d["candidates"] if d["call"] is None else [d["call"]]
-        assert all(first_token[call] <= d["started_us"] for call in named), d
+        assert d["call"] is not None
+        assert first_token[d["call"]] <= d["started_us"], d
         late += sum(
             e["data"]["text"] == d["text"] and e["t_us"] <= d["started_us"] < first_token[call]
             for call, e in replies.items()
