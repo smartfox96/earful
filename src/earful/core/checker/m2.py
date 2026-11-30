@@ -114,38 +114,29 @@ def _user_text(view: View, context: _Context) -> None:
                 ),
             )
         )
+    delivered_ids = {s.index for s in context.delivered}
     seen: list[int] = []
+    seq = (context.event["seq"],)
     for index, item in enumerate(context.items):
-        if item["type"] != "message" or item.get("role") != "user":
+        if item["type"] != "message" or item.get("role") != "user" or not item.get("speeches"):
             continue
-        speeches = item.get("speeches", [])
-        if not speeches:
+        speeches = item["speeches"]
+        early = [s for s in speeches if s not in delivered_ids]
+        if early:
+            msg = f"item {index} names speech(es) {early} before delivery"
+            context.findings.append(Finding("rule a", msg, seq))
             continue
         if not item.get("context_op"):
-            raw_expected = " ".join(by_index[s].transcript for s in speeches)
-            expected = plain(raw_expected)
-            got = plain(item.get("text"))
-            ok = got == expected
-            if not ok and cp.redact_patterns:
-                ok = got == plain(cp.redact(raw_expected))
+            raw = " ".join(by_index[s].transcript for s in speeches)
+            expected, got = plain(raw), plain(item.get("text"))
+            ok = got == expected or (bool(cp.redact_patterns) and got == plain(cp.redact(raw)))
             if not ok:
-                context.findings.append(
-                    Finding(
-                        "rule a",
-                        f"item {index} holds {got!r}, but its speeches {speeches} said "
-                        f"{expected!r}",
-                        (context.event["seq"],),
-                    )
-                )
+                msg = f"item {index} holds {got!r}, but its speeches {speeches} said {expected!r}"
+                context.findings.append(Finding("rule a", msg, seq))
         seen.extend(speeches)
     if seen != sorted(seen) or len(seen) != len(set(seen)):
-        context.findings.append(
-            Finding(
-                "rule a",
-                f"user speeches appear duplicated or out of order: {seen}",
-                (context.event["seq"],),
-            )
-        )
+        msg = f"user speeches appear duplicated or out of order: {seen}"
+        context.findings.append(Finding("rule a", msg, seq))
 
 
 def _stray_covers_speech(view: View, context: _Context, speech: Speech) -> bool:

@@ -159,6 +159,11 @@ class Memory:
         self._speeches: dict[str, list[int]] = {}  # message id -> speeches
         self._committed_speeches: set[int] = set()
         self._seeded_ids: set[str] = set()
+        self._rt_parts: dict[str, tuple[int, int | None]] = {}  # item_id -> (call, utterance)
+
+    def bind_realtime_message(self, item_id: str, call: int, utterance: int | None) -> None:
+        """Record the ``(call, utterance)`` lineage for a realtime assistant message id."""
+        self._rt_parts[item_id] = (call, utterance)
 
     def seed(self, items: list[Any]) -> None:
         """Record starting context item IDs so they are never bound to speeches of the run."""
@@ -205,10 +210,13 @@ class Memory:
         def part(call: int | None, utterance: int | None) -> list[dict[str, Any]]:
             return [{"call": call, "utterance": utterance, "from": 0, "to": len(text)}]
 
+        item_id = seams.item_id(item)
+        if isinstance(item_id, str) and item_id in self._rt_parts:
+            rt_call, rt_utt = self._rt_parts[item_id]
+            return part(rt_call, None) if rt_call is not None else part(None, rt_utt)
         call = (seams.item_extra(item) or {}).get(EXTRA)
         if isinstance(call, int):
             return part(call, None)
-        item_id = seams.item_id(item)
         served = self._handles.items.get(item_id) if isinstance(item_id, str) else None
         if served is not None and served in self._replies.serving:
             return part(self._replies.serving[served], None)

@@ -10,8 +10,8 @@
   },
   "formats": {
     "case": "earful.case/1",
-    "contracts": "earful.contracts/2",
-    "ledger": "earful.ledger/1"
+    "contracts": "earful.contracts/3",
+    "ledger": "earful.ledger/2"
   },
   "framework": {
     "name": "livekit-agents",
@@ -24,7 +24,7 @@
     "findings": [
       "2 durable effects for 'book-table-1'; the scenario authorized 1"
     ],
-    "hash": "68d12965e3c3402e31cd6e69ea843678620f08ad43033ded499766645e0a88ee",
+    "hash": "20b1e9198bff335d501b3193fd94893afb7d0aeedcfcc6b470e0507aba93ef1a",
     "speeches": 2
   },
   "original": {
@@ -34,7 +34,7 @@
     "findings": [
       "2 durable effects for 'book-table-1'; the scenario authorized 1"
     ],
-    "hash": "b2846456c576fed191253072581d1f27676a5304a2060b20640ffd5aecc1fde7",
+    "hash": "6e0afc9bf1b0b7d103c0152bdaf231aa68ce3f2e444d283e09c2d92e115cb8ee",
     "speeches": 2
   },
   "predicate": {

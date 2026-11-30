@@ -233,6 +233,58 @@ def is_realtime_llm(processor: object) -> bool:
     )
 
 
+def is_openai_realtime_llm(processor: object) -> bool:
+    """Whether ``processor`` is ``OpenAIRealtimeLLMService`` (or a subclass)."""
+    return isinstance(processor, LLMService) and any(
+        cls.__module__.startswith("pipecat.services.openai.realtime")
+        and cls.__name__ == "OpenAIRealtimeLLMService"
+        for cls in type(processor).__mro__
+    )
+
+
+def realtime_turn_detection_disabled(service: Any) -> bool:
+    """Whether ``OpenAIRealtimeLLMService`` has server-side turn detection disabled."""
+    fn = getattr(service, "_is_turn_detection_disabled", None)
+    return bool(fn()) if callable(fn) else False
+
+
+def attach_realtime_transport(
+    service: Any,
+    connect_fn: Callable[[], Awaitable[None]],
+    disconnect_fn: Callable[[], Awaitable[None]],
+) -> None:
+    """Replace WebSocket ``_connect`` and ``_disconnect`` on ``OpenAIRealtimeLLMService``."""
+    service._connect = connect_fn
+    service._disconnect = disconnect_fn
+
+
+def install_realtime_websocket(service: Any, ws: Any) -> None:
+    """Bind an in-memory WebSocket onto ``OpenAIRealtimeLLMService`` and start its receive task."""
+    service._websocket = ws
+    service._receive_task = service.create_task(service._receive_task_handler())
+
+
+async def teardown_realtime_websocket(service: Any) -> None:
+    """Cleanly stop an in-memory WebSocket and receive task on ``OpenAIRealtimeLLMService``."""
+    service._disconnecting = True
+    service._api_session_ready = False
+    ws = getattr(service, "_websocket", None)
+    service._websocket = None
+    if ws is not None:
+        await ws.close()
+    task = getattr(service, "_receive_task", None)
+    service._receive_task = None
+    if task is not None:
+        await service.cancel_task(task, timeout=1.0)
+    service._disconnecting = False
+
+
+def zero_realtime_handoff_delay(user_agg: Any) -> None:
+    """Eliminate the default 1.0 s STT p99 wait on realtime handoff flushes."""
+    if hasattr(user_agg, "_ttfs_p99_latency"):
+        user_agg._ttfs_p99_latency = 0.0
+
+
 def service_model(service: object) -> str | None:
     """Best-effort model identifier for a Pipecat service or analyzer."""
     settings = getattr(service, "settings", None)

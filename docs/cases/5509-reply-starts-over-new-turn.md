@@ -118,7 +118,7 @@ on its own.
   run: the scripted user, the framework's own events, the sink and the backend.
   `manifest.json` holds the frozen rule, the windows and the environment it was made in.
 - Recorded ledger hash on 1.5.6:
-  `5e0e140d97ad5e36271fc652470a677099b5ece35a5ea508c7ecd224a11b6875`. A replay on 1.5.6
+  `235cc8a597f43919d4a7eba0a0ed4bdec1397ab05702d21dbc1f3db249a1f947`. A replay on 1.5.6
   gives this hash. CI checks that on Linux and macOS.
 - Tests: `tests/test_historical_cases.py`, `tests/test_search_live.py`. CI runs both and
   replays the bundle on all seven releases.

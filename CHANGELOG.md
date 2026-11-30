@@ -8,8 +8,68 @@ formats have versions of their own
 
 ## [Unreleased]
 
+### Entrypoints and realtime
+
+- **Unmodified application entrypoints (`Case(entrypoint=...)`).** Both adapters now run
+  production entrypoints directly inside an in-memory container without refactoring into
+  an agent or bot factory:
+  - LiveKit: `Case(entrypoint=my_entrypoint, ...)` runs `entrypoint(ctx)` inside an
+    in-memory `JobContext` and `Room` (`room_name`, `job_metadata`, `participant_identity`,
+    `participant_attributes`), substituting STT, LLM, TTS, VAD and turn detectors in place
+    and recording substituted roles in `run.start`'s `scenario.substituted`.
+  - Pipecat: `Case(entrypoint=run_bot, ...)` runs `run_bot(transport, runner_args)` (or
+    1-arg `run_bot(transport)`) inside an in-memory `VirtualTransport` and
+    `FakeRunnerArguments` (`runner_args_body`, `session_id`), firing connect/RTVI handlers
+    and virtualizing STT, LLM, TTS, `VADProcessor` and `TurnAnalyzerUserTurnStopStrategy`
+    in place.
+- **Realtime speech-to-speech support.** Unmodified entrypoints using LiveKit
+  `RealtimeModel` or Pipecat `OpenAIRealtimeLLMService` run against Earful's in-process
+  realtime server (`ScriptedRealtimeServer`), emitting stamped audio, server-VAD events
+  and `realtime.truncated` events checked for truncation accuracy under M1.
+
+### Contracts and oracles
+
+- **Contracts `earful.contracts/3` and reports `earful.report/3`.**
+  - Explicit lineage (`call`, `part`, `handle` on `tts.synthesized`; `parts` and `speeches`
+    on context items) replaces word-matching candidate readings, removing
+    `audio-unattributed`, `readings-over-cap`, and `Report.reading` / `Report.readings`.
+  - `ContextPolicy`, `mark_context` and `context_op` declare intentional context edits
+    (sliding windows, PII redaction, synthetic turns/tools, compacted tool outputs, fresh
+    handoffs); unmarked uncorrelated transforms report `undeclared-context-transform`.
+  - M1 checks `memory.committed` commit points and `realtime.truncated` (`audio_end_ms`
+    vs sink playout) alongside model contexts and final history, and adds `M1/rule 1`.
+  - L1 checks the single end-to-end turn obligation (`L1/milestone 3`) and adds
+    `L1/stalled` when a non-livelocked run fails to settle within `drain_timeout` (recording
+    intermediate steps as diagnostic notes).
+  - Uncaught exceptions outside witnessed tools are recorded as `app.raised` and reported
+    on `Report.app_errors` on both LiveKit and Pipecat.
+- **Temporal expectations (`earful.expect`).** Composable trace algebra over ledger events
+  (`event`, `user_speech`, `model_call`, `tool_call`, `effect_committed`, `word_played`,
+  `sink_audible`, `agent_state`; `always`, `never`, `eventually`, `within`, `before`,
+  `previously`, `henceforth`, `holds_until`; `&`, `|`, `~`, `>>`), evaluated by
+  `check(events, expect=[...])` and searched/minimized as `expect/<name>` by
+  `explore(..., expect=[...])`.
+- **Zero-config metamorphic checks (`metamorphic`, `--metamorphic`).** Built-in
+  `noise-invariance` and `retry-idempotency` sweeps that shrink violations to a minimal
+  reproducing case (`METAMORPHIC/<relation>`).
+- **Differential search (`diff`, `compare_ledgers`, `diff_runs`, `diff_environments`,
+  `earful diff`).** Compares two scenarios, two ledgers, or one scenario across two Python
+  environments (`--env-a` / `--env-b`) on `effects`, `spoken`, `liveness`, `verdicts`, and
+  `memory`, shrinking the first divergence.
+
+### Search and provider faults
+
+- **Provider faults and `--fault-profile`.** Six provider fault kinds —
+  `stt.trailing_interim`, `stt.revise`, `tts.drop_word_events`, `tts.reconnect_delay`,
+  `turn.early_eou`, `turn.late_eou` — selectable individually via `Fault` / `faults=` or
+  by profile (`fault_profile="backend"`, `"providers"`, or `"all"`), recording
+  `provider.fault_injected` in the ledger.
+
 ### Runs
 
+- Deterministic virtual wall clock and entropy: virtual runs now virtualize
+  `datetime.datetime.now()`, `datetime.datetime.utcnow()`, `uuid.uuid4()`, and `secrets`
+  (`choice`, `token_bytes`, `token_hex`) from the virtual clock and case seed.
 - A run without a hangup ends the same way on LiveKit and Pipecat. Within `drain_timeout`
   it waits until the agent is quiet, every backend write under way has its outcome and
   every L1 deadline has passed. It then asks the framework to end and reads the final
@@ -17,11 +77,9 @@ formats have versions of their own
 - A framework that ends the conversation on its own, such as a tool that shuts the
   session down, ends the run. `run.end` records when and the reason it gave, and L1 and
   M2 owe nothing after it.
-- Work still running when the run stops waiting makes the run invalid, and the error
-  names it. A tool that ignores cancellation, a pipeline that holds its `EndFrame` and a
-  task that never lets the event loop wait end the run within seconds. A task never lets
-  the loop wait when it keeps the loop busy for a second of the clock, however many
-  timers fall due meanwhile.
+- A non-livelocked run that fails to settle within `drain_timeout` records `stalled` and
+  `stalled_reason` on `run.end` and fails `L1/stalled`; a livelocked task that never lets
+  the event loop wait still invalidates the run within seconds.
 - On LiveKit the scripted user's microphone sends a frame every 50 ms for the whole call,
   as LiveKit's room input does, voiced while the user speaks. Every VAD and recognizer
   stream counts from one origin. An agent or task that takes over the call hears the
@@ -41,17 +99,21 @@ formats have versions of their own
 ### Results
 
 - `run.end` lists the application's tasks and timers still running at the end, and each
-  declared delay or fault the run never reached. The result prints both. A2 cannot pass
-  while the application has left work running (`A2/work-pending`).
+  declared effect, delay or fault the run never reached. The result prints both. A2 cannot
+  pass while the application has left work running (`A2/work-pending`).
 - A replay names a kept delay or fault that never applied, and is not clean.
 - A search window names the fault it was measured under. An end passes only where a run
   beyond it was judged, and the reach stops at 30 s.
 
 ### Formats
 
-- Ledger revision 3 adds `closed`, `pending` and `unapplied` to `run.end`. Only a run that
-  records one of them uses it. The LiveKit reference ledgers and bundles change at their
-  end: the session closes before the final history is read.
+- **Ledger `earful.ledger/2`** replaces `earful.ledger/1` (last read by Earful 0.3.3).
+  Adds explicit lineage (`call`, `part`, `handle` on `tts.synthesized`; `handle`, `step`,
+  `agent` on `llm.request`; `parts` and `speeches` on context messages; `witnesses` on
+  `run.start`), adds `memory.committed`, `app.raised`, `provider.fault_injected`,
+  `realtime.truncated`, and `closed`/`pending`/`unapplied`/`stalled`/`stalled_reason` on
+  `run.end`, updates `user.origin.by` to `microphone`/`pipeline`, and removes
+  `attribution`/`candidates` from `tts.synthesized`.
 
 ### Frameworks
 

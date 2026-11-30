@@ -6,7 +6,7 @@ from typing import Any
 
 from . import policy as policies
 from .records import held_words, plain
-from .report import ContractResult, Finding, result, verdict
+from .report import ContractResult, Finding, Verdict, result, verdict
 from .view import Playout, Shown, Spoken, View
 
 
@@ -177,6 +177,70 @@ def _handoff_explains(view: View, item: Spoken, context: Shown) -> bool:
     return bool(delivered_before) and not (delivered_before & context.holds.present)
 
 
+def _check_realtime_truncations(view: View, policy: policies.M1) -> list[Verdict]:
+    """Compare ``realtime.truncated.audio_end_ms`` against sink-played microseconds."""
+    truncs = [e for e in view.events if e["kind"] == "realtime.truncated"]
+    if not truncs:
+        return []
+    by_call: dict[int, list[int]] = {}
+    for u in view.utterances.values():
+        if u.call is not None:
+            by_call.setdefault(u.call, []).append(u.utterance)
+    playouts = [e for e in view.events if e["kind"] == "playout.finished"]
+
+    out: list[Verdict] = []
+    for e in truncs:
+        d = e["data"]
+        utt_nums: set[int] = set()
+        if d["utterance"] is not None:
+            utt_nums.add(d["utterance"])
+        elif d["call"] is not None:
+            utt_nums.update(by_call.get(d["call"], ()))
+        matched = [
+            p for p in playouts if any(u in utt_nums for u in p["data"].get("utterances", ()))
+        ]
+        if not matched:
+            continue
+        played_us = sum(int(p["data"]["position_us"]) for p in matched)
+        truncated_us = int(d["audio_end_ms"]) * 1000
+        findings: list[Finding] = []
+        if truncated_us > played_us + policy.ahead_us:
+            over = truncated_us - played_us
+            findings.append(
+                Finding(
+                    "rule 3",
+                    f"realtime truncate {d['audio_end_ms']} ms is {over} us ahead of "
+                    f"sink playout ({played_us} us; ahead_us={policy.ahead_us})",
+                    (e["seq"], *(p["seq"] for p in matched)),
+                )
+            )
+        elif truncated_us + policy.behind_us < played_us:
+            short = played_us - truncated_us
+            findings.append(
+                Finding(
+                    "rule 2",
+                    f"realtime truncate {d['audio_end_ms']} ms is {short} us behind "
+                    f"sink playout ({played_us} us; behind_us={policy.behind_us})",
+                    (e["seq"], *(p["seq"] for p in matched)),
+                )
+            )
+        out.append(
+            verdict(
+                "M1",
+                {"realtime_item": d["item_id"], "utterance": d["utterance"]},
+                f"truncated at {d['audio_end_ms']} ms vs sink played {played_us / 1000:.1f} ms",
+                events=[e, *matched],
+                findings=findings,
+                measures={
+                    "audio_end_us": truncated_us,
+                    "sink_played_us": played_us,
+                    "delta_us": truncated_us - played_us,
+                },
+            )
+        )
+    return out
+
+
 def check(view: View, policy: policies.M1) -> ContractResult:
     verdicts = []
     cp = view.context_policy
@@ -315,4 +379,5 @@ def check(view: View, policy: policies.M1) -> ContractResult:
                 flags=flags,
             )
         )
+    verdicts.extend(_check_realtime_truncations(view, policy))
     return result("M1", policy, verdicts)

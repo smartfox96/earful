@@ -31,7 +31,7 @@ WITNESSES: dict[str, tuple[str, ...]] = {
         "provider.fault_injected",
     ),
     "voice": ("tts.synthesized",),
-    "model": ("llm.request", "llm.response"),
+    "model": ("llm.request", "llm.response", "realtime.truncated"),
     "memory": ("memory.committed",),
     "tools": ("tool.called", "tool.returned", "tool.raised", "tool.cancelled"),
     "sink": (

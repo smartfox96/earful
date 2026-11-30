@@ -57,21 +57,27 @@ def test_a_booking_is_made_once_and_confirmed_truthfully():
 A `Case` holds everything that defines a run. The same case and seed give the same
 ledger.
 
-Earful builds the LiveKit session with separate scripted providers and lets silence
-end a turn. Each result states which services and turn detection Earful used. If your application uses a turn-taking model, its decisions are outside
-this test. Speech-to-speech sessions are unsupported.
+Give `Case` either `agent` (a class or factory returning an `Agent`) or `entrypoint` (your
+unmodified async `entrypoint(ctx)` function or `"module:entrypoint"`). With `agent`,
+Earful builds the LiveKit session with separate scripted providers and silence-based turn
+detection. With `entrypoint`, Earful runs your application's own entry function inside an
+in-memory `JobContext` and `Room`, substituting STT, LLM, TTS, VAD, turn detectors and
+`RealtimeModel` speech-to-speech sessions in place. Each result states what was run and
+substituted.
 
 | Field | What it is |
 | --- | --- |
 | `name` | Names the case in the ledger and in messages |
-| `agent` | Builds the agent under test. Takes no arguments: an agent class, or a function that constructs one. Called once for each run |
+| `agent` | Builds the agent under test. Takes no arguments: an agent class, or a function that constructs one. Called once for each run. Mutually exclusive with `entrypoint` |
+| `entrypoint` | Unmodified async `entrypoint(ctx)` function or `module:function` reference. Runs your real room/session wiring in memory, including realtime speech-to-speech (`RealtimeModel`). Mutually exclusive with `agent` |
 | `speeches` | The scripted user: each `UserSpeech` has a `start` and an `end` in seconds from the first audio frame, and the `transcript` the scripted STT delivers. `backchannel`, `expects_reply` and `retires` say what the turn is (`docs/contracts.md`, section 4) |
 | `policy` | The scripted model: a function from the context the framework presents to a `Reply` |
 | `effects` | Tools that stand for one durable write, by tool name (section 3) |
 | `intents` | Logical actions and how many durable effects each may have. Needed for an intent no declared effect names, or to authorize more than one effect |
 | `hangup` | When the user hangs up, in seconds. The session is then closed |
-| `delays`, `faults` | Provider delays and backend faults declared as data. A search adds and moves these itself |
+| `delays`, `faults` | Provider delays, backend faults and provider faults declared as data. A search adds and moves these itself |
 | `contracts` | Policy values for the contracts, where the defaults do not fit |
+| `context_policy` | Declared intentional context transformations (`ContextPolicy`) for M1 and M2 |
 
 The remaining fields set the scripted voice, the VAD and the session's turn handling.
 The `Case` class lists them with their defaults.
@@ -254,9 +260,9 @@ release under test. A rule is named by its contract and by what the report calls
 | A1 | `A1/rule`, `A1/in-flight` |
 | A2 | `A2/rule` |
 | A3 | `A3/rule` |
-| M1 | `M1/rule 2`, `M1/rule 3`, `M1/rule 4`, `M1/rule 5` |
+| M1 | `M1/rule 1`, `M1/rule 2`, `M1/rule 3`, `M1/rule 4`, `M1/rule 5` |
 | M2 | `M2/rule a`, `M2/rule b`, `M2/rule c`, `M2/rule d`, `M2/rule e`, `M2/rule f` |
-| L1 | `L1/milestone 1`, `L1/milestone 2`, `L1/milestone 3` |
+| L1 | `L1/milestone 3`, `L1/stalled` |
 | L2 | `L2/rule a`, `L2/rule b` |
 
 A failed contract fails the assertion, and so does evidence lost: a verdict that is
@@ -328,9 +334,11 @@ for A3 to check.
 `found.breaks()` gives each broken rule with an example case, as data. `run(case,
 data=example)` runs that example again.
 
-The options narrow a search: `variables` (which times to move), `faults` (which faults to
-add), `speeches`, `moments`, `words`, `pairs` and `profiles`. `docs/search.md`, section
-3, says what each does, and how a search reports the number of cases it is about to run.
+The options narrow or widen a search: `variables` (which times to move), `faults` or
+`fault_profile` (`"backend"`, `"providers"`, or `"all"`), `speeches`, `moments`, `words`,
+`pairs`, `profiles`, `expect` (custom temporal expectations), and `metamorphic=True`
+(zero-config metamorphic checks). `docs/search.md`, section 3, says what each does, and
+how a search reports the number of cases it is about to run.
 The default search above is 857 cases.
 
 ## 6. Where a scenario lives
@@ -494,9 +502,10 @@ earful report failures/lk-1.9.0.booking.A3-rule -o report.html
 | `earful init AGENT` | Writes a first conversation test requiring L1. Use an importable `module:Class` for LiveKit, or `module:function` for Pipecat. Setup lists the tools it can see. Declare durable writes by name with `--write TOOL` (repeatable) to generate a write and retry test requiring A2, A3 and L1. Required constructor or bot arguments receive `None`; setup refuses a factory that cannot run this way. Use `-o FILE` to choose the destination. |
 | `earful check LEDGER...` | Prints the verdicts for recorded ledgers. `--measures` adds what each verdict measured, `--json` prints one report per line |
 | `earful run SCENARIO` | Runs a scenario once and prints its verdicts. `--case FILE` runs a saved case, `--ledger FILE` writes the ledger |
-| `earful search SCENARIO` | Searches a scenario, in one worker process per processor unless `--workers` says otherwise. Where worker processes cannot be started, as in some sandboxes and containers, it says so and searches in its own process; with `--workers N` given it refuses. `--keep CONTRACT/RULE --out DIR` writes a bundle for a rule that broke, in a directory of `DIR` named after the framework release, the scenario's function and the rule: `lk-1.8.12.booking.A3-rule` on livekit-agents, `pc-1.16.0.booking.A3-rule` on pipecat-ai. `--variables`, `--faults`, `--pairs`, `--profiles`, `--no-words` and `--no-windows` narrow or widen the search. It prints how many cases it is about to run on standard error, and `--max-runs N` stops it after N runs: a search cut short is incomplete and exits 3 unless a rule broke. With `--no-windows` a rule that breaks only at single instants counts as broken, and the output names the rules that were not measured |
+| `earful search SCENARIO` | Searches a scenario, in one worker process per processor unless `--workers` says otherwise. Where worker processes cannot be started, as in some sandboxes and containers, it says so and searches in its own process; with `--workers N` given it refuses. `--keep CONTRACT/RULE --out DIR` writes a bundle for a rule that broke, in a directory of `DIR` named after the framework release, the scenario's function and the rule: `lk-1.8.12.booking.A3-rule` on livekit-agents, `pc-1.16.0.booking.A3-rule` on pipecat-ai. `--variables`, `--faults`, `--fault-profile` (`backend`, `providers`, `all`), `--metamorphic`, `--pairs`, `--profiles`, `--no-words` and `--no-windows` narrow or widen the search. It prints how many cases it is about to run on standard error, and `--max-runs N` stops it after N runs: a search cut short is incomplete and exits 3 unless a rule broke. With `--no-windows` a rule that breaks only at single instants counts as broken, and the output names the rules that were not measured |
 | `earful replay BUNDLE_DIR` | Checks every file of a bundle against its manifest, then runs its reduced case again. `--expect reproduced` exits 0 if every run broke the rule, `--expect clean` if its contract passed in every run, and 1 otherwise. A replay with a run that was not valid evidence or gave the contract no pass or fail, or with runs that differ, exits 3 whatever is expected. `--repeats N` sets the number of runs |
 | `earful crosscheck SCENARIO` or `BUNDLE_DIR` | Runs a case once on the virtual clock and `--runs` times on the real clock, and says whether the real-clock runs agree with the virtual one (section 10). `--tolerance-ms` and `--words` set how far they may differ, `--out DIR` writes every run's ledger |
+| `earful diff SCENARIO SCENARIO_B` | Compares two scenarios, two recorded ledgers (`LEDGER_A LEDGER_B`), or one scenario across two Python environments (`--env-a PYTHON --env-b PYTHON`), searching for behavioral divergence on `--aspects` (`effects`, `spoken`, `liveness`, `verdicts`, `memory`) and shrinking the first difference |
 | `earful report LEDGER` or `BUNDLE_DIR` | With `-o FILE.html`, draws the run as one HTML page: a timeline, the verdicts and every event (`docs/report.md`). Without it, writes the same out as text. `--format` names one or the other |
 
 A scenario is named `module:function` on the command line, so it has to be importable
@@ -583,3 +592,56 @@ the result says so.
 
 Run cross-checks on a machine that is doing nothing else. Other work delays the event
 loop, and the delay shows as drift.
+
+## 11. Entrypoints, realtime, custom expectations and diffs
+
+- **Unmodified entrypoints and realtime speech-to-speech.** Pass `entrypoint=my_entrypoint`
+  (or `"myapp.worker:entrypoint"`) to `Case` instead of `agent` to test your real
+  `entrypoint(ctx)` function with an in-memory `JobContext` and `Room` (`room_name`,
+  `job_metadata`, `participant_identity`, `participant_attributes`). Earful substitutes
+  STT, LLM, TTS, VAD, turn detectors and LiveKit `RealtimeModel` sessions in place,
+  records truncations as `realtime.truncated`, and checks truncation accuracy under M1.
+- **Intentional context transformations.** If your agent keeps a sliding window, redacts
+  PII, compacts tool outputs, injects synthetic turns, or starts fresh on handoff, declare
+  a `ContextPolicy` on `Case` (or wrap edits with `mark_context` / `context_op`) so M1 and
+  M2 accept those transforms instead of flagging `undeclared-context-transform`:
+
+```python
+from earful.livekit import ContextPolicy
+
+windowed = Case(
+    name="booking-windowed",
+    agent=BookingAgent,
+    effects={"create_reservation": Effect("book-table")},
+    speeches=speeches,
+    policy=model,
+    context_policy=ContextPolicy(window="sliding", min_kept_turns=2),
+)
+windowed.check()
+```
+
+- **Custom temporal expectations (`expect`).** Add domain rules over ledger traces and
+  pass them to `check(events, expect=[...])` or `explore(case, expect=[...])`. Failed
+  expectations appear as `expect/<name>` and are searched and minimized alongside built-in
+  contracts:
+
+```python
+from earful import check, expect
+
+confirmed = expect(
+    "booking-committed",
+    expect.eventually(expect.effect_committed("book-table")),
+)
+check(result.events, expect=[confirmed]).assert_contracts()
+```
+
+- **Provider faults and metamorphic checks.** Pass `fault_profile="providers"` or `"all"`
+  to `explore` (or `--fault-profile providers` / `--fault-profile all` to `earful search`)
+  to inject STT interim/revision, TTS alignment/reconnect, and early/late end-of-turn
+  faults. Call `metamorphic(case)` (or pass `metamorphic=True` / `--metamorphic`) to check
+  sub-threshold `noise-invariance` and keyed `retry-idempotency` without writing custom
+  oracles.
+- **Differential search (`diff`, `earful diff`).** Compare two implementations with
+  `diff(old_scenario, new_scenario, aspects=("effects", "verdicts"))`, compare two ledgers
+  with `earful diff a.ledger.jsonl b.ledger.jsonl`, or test a framework upgrade across two
+  virtual environments with `earful diff myapp.scenarios:booking --env-a old/bin/python --env-b new/bin/python`.

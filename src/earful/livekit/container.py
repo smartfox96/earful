@@ -302,6 +302,7 @@ class _VirtualJob:
     metadata: str = ""
     room: Any = None
     enable_recording: bool = False
+    enable_redaction: bool = False
     agent_name: str = ""
     dispatch_id: str = ""
     state: _VirtualJobState = field(default_factory=_VirtualJobState)
@@ -439,9 +440,13 @@ def substitute_agent_providers(
     agent: lk.Agent,
     substituted: dict[str, str],
     turn_detector: ScriptedTurnDetector,
-) -> None:
-    """Inspect and substitute any provider or turn-detector overrides set directly on ``agent``."""
+    *,
+    allow_realtime: bool = True,
+) -> bool:
+    """Inspect and substitute any provider or turn-detector overrides set directly on ``agent``.
+    Returns True if the agent declared a realtime speech-to-speech model."""
     label = type(agent).__name__
+    saw_realtime = False
     for option in ("stt", "vad", "llm", "tts"):
         try:
             value = seams.agent_option(agent, option)
@@ -449,15 +454,20 @@ def substitute_agent_providers(
             continue
         if not is_given(value) or value is None:
             continue
-        if option == "llm":
-            check_not_realtime(value, f"{label}.llm")
-        substituted[f"{label}.{option}"] = describe_provider(value)
+        if option == "llm" and seams.is_realtime_model(value):
+            if not allow_realtime:
+                check_not_realtime(value, f"{label}.llm")
+            saw_realtime = True
+            substituted[f"{label}.realtime_model"] = describe_provider(value)
+        else:
+            substituted[f"{label}.{option}"] = describe_provider(value)
         seams.clear_agent_provider(agent, option)
     handling = seams.turn_handling(agent)
     td = handling.get("turn_detection") if isinstance(handling, dict) else None
     if is_given(td) and td not in (None, "vad") and not isinstance(td, ScriptedTurnDetector):
         substituted[f"{label}.turn_detection"] = describe_provider(td)
         seams.set_agent_turn_detector(agent, turn_detector)
+    return saw_realtime
 
 
 @contextlib.contextmanager

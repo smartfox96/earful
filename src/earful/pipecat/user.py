@@ -53,6 +53,11 @@ class ScriptedUser(FrameProcessor):
         self._start_secs, self._stop_secs = start_secs, stop_secs
         self._early_eou = dict(early_eou or {})
         self._late_eou = dict(late_eou or {})
+        self._disabled = False
+
+    def disable_local_vad(self) -> None:
+        self._disabled = True
+        self.activity.finish()
 
     def set_vad_params(self, *, start_secs: float, stop_secs: float) -> None:
         """Update the VAD start/stop timings before the pipeline starts."""
@@ -66,7 +71,7 @@ class ScriptedUser(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         await self.push_frame(frame, direction)
-        if isinstance(frame, StartFrame):
+        if isinstance(frame, StartFrame) and not self._disabled:
             self.create_task(self._script(), "earful-scripted-vad")
 
     async def _script(self) -> None:

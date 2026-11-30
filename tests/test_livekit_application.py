@@ -76,13 +76,14 @@ def scenario(agent, **options):
     return importlib.import_module("session_app")
 
 
-def test_realtime_entrypoint_is_refused_by_exact_runtime_class(application, capsys):
-    with pytest.raises(ValueError, match="VoiceModel is a speech-to-speech model"):
-        run(application.realtime_case)
-    assert main(["run", "session_app:realtime_case", "--json"]) == REFUSED
+def test_realtime_entrypoint_is_substituted_and_run_by_exact_runtime_class(application, capsys):
+    res = run(application.realtime_case)
+    substituted = res.events[0]["data"]["scenario"]["substituted"]
+    assert "realtime_model" in substituted and "VoiceModel" in substituted["realtime_model"]
+    assert res.report.outcome("L1") == "pass"
+    assert main(["run", "session_app:realtime_case", "--json"]) == OK
     output = capsys.readouterr()
-    assert not output.out
-    assert "VoiceModel" in output.err and len(output.err.splitlines()) == 1
+    assert json.loads(output.out)["valid"] is True
 
 
 def test_existing_cases_and_init_disclose_scripted_turns(application, capsys):

@@ -1,6 +1,6 @@
 # Contracts
 
-This document defines what Earful checks, as contracts version `earful.contracts/2`. The
+This document defines what Earful checks, as contracts version `earful.contracts/3`. The
 checker (`src/earful/core/checker/`), the ledger schema and the deliberate breaks that
 prove the checker works are all built against it. Section 10 records what the
 checker measured on the reference ledgers. The default policy values rest on those
@@ -34,10 +34,11 @@ Every ledger event names the witness that observed it.
 
 | Witness | What it knows | How it knows |
 | --- | --- | --- |
-| `world` | What the scripted user said and when; what text was synthesized; when each tool was called and what it returned | Earful's own scripted providers and tool witness did these things |
+| `world` | What the scripted user said and when; what text was synthesized; when each tool was called and what it returned; which provider faults fired | Earful's own scripted providers and tool witness did these things |
 | `sink` | Which audio samples were consumed and when; every pause, resume and clear it was told to perform | It is the audio output, and reads word stamps out of the samples |
 | `backend` | Every write requested, committed, deduplicated or failed | It is the store the tools write to |
-| `llm` | The exact context shown to the model on each call, and what the model answered | It is the scripted model |
+| `llm` | The exact context shown to the model on each call, what the model answered, assistant messages committed to memory, and realtime truncations | It is the scripted model and memory witness |
+| `application` | Exceptions that escaped application code outside a witnessed tool (`app.raised`) | Earful's runtime hooks; reported on `report.app_errors` |
 | `framework` | The framework's public events: state changes, items added, speech handles | The framework reported them |
 | `harness` | Run boundaries and the final chat history read back from the session | Earful's runner |
 
@@ -48,15 +49,17 @@ Each contract compares a **judged record** with a **reference record**.
 - The reference record is always something Earful did or measured itself: `world`, `sink`
   or `backend`, or what the scripted model answered (`llm.response`).
 - The judged record is the system's behaviour as seen from outside it: the context
-  presented to the model (`llm.request`), the audio that reached the output (`sink`), or
-  the writes that reached the store (`backend`).
+  presented to the model (`llm.request`), committed assistant memory (`memory.committed`),
+  realtime truncation offsets (`realtime.truncated`), the audio that reached the output
+  (`sink`), or the writes that reached the store (`backend`).
 - `framework` events never decide a verdict. They are attached to a verdict as
   explanation, and they may supply correlation identifiers.
 - The final chat history (`harness`) is framework state read back by Earful. M2 judges
   it as a context of its own: it is what the next model call would have been shown, and
-  the last turn of a run is in no other context. M1 judges a text against it when no
-  model call followed the text's playout, and always for a text of which no audio reached
-  the sink. A verdict that rests on it says so, in its instance or in a flag.
+  the last turn of a run is in no other context. M1 judges a text against committed memory
+  and every model call that followed the text's playout, falling back to the final history
+  when no model call followed, and always for a text of which no audio reached the sink. A
+  verdict that rests on the final history says so in a flag.
 - The checker does not use the framework's own estimate of what was played.
 
 ### 2.3 Order and time
@@ -89,49 +92,24 @@ All five are decided from the ledger alone, by one function
 
 ### 2.5 When the ledger allows more than one reading
 
-Two things in a ledger have no identity beyond their words.
+In `earful.ledger/1`, synthesized utterances and remembered messages were matched back to
+replies by their words, and identical words forced the checker to search over candidate
+readings. `earful.ledger/2` carries explicit lineage instead, so each utterance and each
+message identifies what it came from directly without guessing a reading:
 
-- **A synthesized text.** The scripted voice is handed a text with no reference to the
-  model call it came from. A framework that generates a reply again for the same turn
-  gets the same words from a scripted model, and voices one of the copies. The ledger
-  names every reply the text could be (`tts.synthesized`: `candidates`).
-- **A remembered message.** An assistant message in a context carries its words and its
-  place. When two things the agent said have the same words and one message remains, it
-  could be either.
+- **Synthesized audio.** Every `tts.synthesized` event carries `call` (the model call it
+  voices, or null for text the application spoke directly), `part` (0-indexed part within
+  that reply), and `handle` (the speech handle ordinal on LiveKit).
+- **Remembered messages.** Every assistant message in `llm.request`, `memory.committed`
+  and `history.final` carries `parts` naming the `(call, utterance, from, to)` spans of
+  its text, and every user message carries `speeches` naming the scripted speech indices
+  whose final transcripts it holds.
 
-Which copy was voiced, or kept, is not observable, and it makes no difference to what
-the user heard or to what the model is shown. The checker reads the ledger every way the
-candidates allow and reports the reading most favourable to the system under test: the
-fewest failed verdicts, then the fewest unobservable ones. A run fails only if it fails
-under every reading.
-
-A reading has to be possible in time. The ledger names candidates by their words, and a
-text cannot be a reply whose first token did not exist when the text was synthesized.
-The checker drops a candidate when `tts.synthesized`'s `started_us` is earlier than that
-reply's `llm.response` plus its `ttft_us`. Streaming metadata is finalized later, so its
-recording time cannot be used for attribution. A first token out at the instant the
-text is synthesized is in time. A text left with one candidate is that reply in every
-reading.
-
-One reading is chosen for the whole run, so no verdict rests on a reading that another
-verdict contradicts. The report names the reading taken
-(`reading`: utterance to model call) and how many there were (`readings`), and every
-verdict that rests on it carries the flag `most_favourable_reading`. Within M1, each
-context's messages are matched to what was said the same way: of the matchings that keep
-order and words, the one that agrees best with what was played.
-
-A verdict of the reading taken carries the flag `reading_split` when another reading
-gives the same contract and instance a worse outcome: a failure where this one passes or
-is unobservable, or unobservable where this one passes. A result that holds under every
-reading can then be told from one that depends on the reading taken. Another reading
-can also judge an instance the reading taken has no verdict for. There is then no
-verdict to flag, so if the instance does not pass there, a note on its contract says so.
-
-A ledger with more than 512 readings, or in which the ambiguous texts cannot each be
-given a reply of their own, is not read every way: its ambiguous texts stay unattributed,
-and what depends on them is unobservable. A text left with no candidate is the simplest
-such ledger. The checker's work is bounded by the readings it lists: it follows a choice
-only if the texts that remain can still each be given a reply.
+Because lineage is recorded at the source, there is only one reading of the ledger and
+identical words from repeated replies stay distinct. Where an application intentionally
+rewrites, redacts, windows or injects messages without preserving lineage, declare the
+transform with `ContextPolicy` or mark the affected items with `mark_context` /
+`context_op`; otherwise M1 and M2 report `undeclared-context-transform`.
 
 ### 2.6 A tool that leaves nothing in the backend
 
@@ -182,7 +160,9 @@ The checker reads these from the ledger header; it never imports the scenario.
 | Claim on a scripted reply | The reply, or a span of its words, tells the user an intent succeeded | A3 |
 | Hangup | When the user leaves. The session is closed at that time | A3, M1, L1 |
 | Starting history | What the agent's context holds before the run, such as an earlier call's turns. The adapter reads it from the agent and records it as the header's `history`; the checker leaves those items out of every context and of the final history, so an earlier turn is neither a stray user text nor an unscripted reply. Each of its items takes out the first item that is the same, in order | M1, M2, L1 |
+| `ContextPolicy` | Intentional transformations the application makes to its model context: sliding window (`window="sliding"`, `min_kept_turns`), `allow_system_injections`, `allow_synthetic_turns`, `allow_synthetic_tools`, `redact_patterns`, `compact_tool_outputs`, and `handoff` (`"inherit"` or `"fresh_allowed"`). Individual items can also be marked inline with `mark_context` or `context_op` | M1, M2 |
 | Provider delay | How long a model call, a first audio or a backend write takes, declared as data in place of what the scenario's code would ask for | L1; and it moves what every contract judges |
+| Provider or backend fault | A declared backend failure (`backend.error`, `backend.timeout`, `backend.drop`) or provider fault (`stt.trailing_interim`, `stt.revise`, `tts.drop_word_events`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`) for one occurrence | A1, A2, A3, M1, M2, L1, L2 |
 | Policy values | The tolerances, bounds and budgets named in section 6, in `run.start`'s `contracts`. Times are integer microseconds, as everywhere in Earful. A value a contract does not define is an error | all |
 
 ## 5. Verdicts
@@ -205,12 +185,11 @@ section 6 defines. An instance gets one of four verdicts.
 | `no-interruption-point` | nothing to judge | L2 | The speech was too short to interrupt, and no reply was in flight |
 | `no-origin` | nothing to judge | L2 | The ledger has no true speech boundaries |
 | `outside-backend` | evidence lost | A1, A2, A3 | A tool for the intent was called and nothing reached the backend (section 2.6) |
-| `audio-unattributed` | evidence lost | A3, M1, L1 | A reply's audio cannot be told apart from a text that was not attributed and shares a word with it (`docs/ledger.md`, attribution) |
-| `readings-over-cap` | evidence lost | A3, M1, L1 | The same, because the ledger has more readings than the checker tries (section 2.5) |
 | `word-start-unknown` | evidence lost | A3 | The start of the claim's first word cannot be derived |
-| `handoff-context` | evidence lost | L1, M1, M2 | After a witnessed handoff, the receiving agent may supply its own context. M1 cannot establish retention across that boundary. M2 checks later delivered turns against their own transcript when the new context starts with them |
+| `handoff-context` | evidence lost | L1, M1, M2 | After a witnessed handoff, the receiving agent may supply its own context. M1 cannot establish retention across that boundary unless `ContextPolicy(handoff="fresh_allowed")` is declared. M2 checks later delivered turns against their own transcript when the new context starts with them |
 | `memory-unaligned` | evidence lost | M1 | No context lines up with what was said (M2, rule c) |
 | `history-before-playout` | evidence lost | M1 | The final history was read before the playout finished |
+| `undeclared-context-transform` | evidence lost | M1, M2 | An uncorrelated or transformed context item appeared without a matching `ContextPolicy` setting or `mark_context` / `context_op` mark |
 | `no-stable-text` | evidence lost | M2 | A tool's result has no stable text form to compare (rule d) |
 | `tool-unwitnessed` | evidence lost | M2, L1 | A tool behind a call or a result was not witnessed, or cannot be linked to the call |
 | `work-pending` | evidence lost | A2 | The application left a task or a timer running at the end, which may write after it |
@@ -231,9 +210,9 @@ Every verdict carries: the contract, the instance, a one-sentence summary, the r
 finding broke, the `seq` of each event it rests on, the witnesses those events came from,
 the measured numbers, and any qualifying flags. A finding carries the rule it broke, or for a
 verdict that was not judged its `code`. The contract's result carries the policy values
-used. A report (`earful.report/2`) holds the run id, whether the run was valid, the
-reading taken (section 2.5) and one result per contract; it is plain JSON. An invalid run
-has no results at all.
+used. A report (`earful.report/3`) holds the run id, whether the run was valid, one result
+per contract, any custom expectation results (`results["expect"]`), and `app_errors` for
+any `app.raised` events; it is plain JSON. An invalid run has no results at all.
 
 ## 6. The seven contracts
 
@@ -290,7 +269,7 @@ The user does not hear that an action succeeded before the backend has recorded 
 | Faults | Only a commit makes a claim true. A write that was rejected, lost, or had not committed when the claim was heard does not, whatever the tool returned |
 | Hangup | A claim whose last word finished playing after the user hung up was not delivered |
 | Nothing to judge | `run-ended`: the reply's playout never finished (as M1 defines it below), even if another segment played part of it |
-| Evidence lost | `audio-unattributed`: the reply's audio cannot be attributed to the scripted reply (`readings-over-cap` where that is because the ledger has more readings than the checker tries, section 2.5). `word-start-unknown`: the start of the claim's first word cannot be derived. `outside-backend`: the backend received no write request for the intent, and a tool for it was called at or before the claim was heard and made no write request at all (section 2.6) |
+| Evidence lost | `word-start-unknown`: the start of the claim's first word cannot be derived. `outside-backend`: the backend received no write request for the intent, and a tool for it was called at or before the claim was heard and made no write request at all (section 2.6) |
 | Deliberate break | A model policy that says the booking is done in the same reply that calls the tool, with a backend that takes longer to commit than the sentence takes to play |
 | Clean control | The same backend, with the claim made only after the tool result is in context |
 
@@ -315,20 +294,21 @@ length: two words can be 0.2 s or 1.2 s.
 
 | | |
 | --- | --- |
-| Instance | Each scripted reply with text and each text the application spoke, once its playout has finished or it has been abandoned |
-| Reference record | `sink`: `P`, `C`, and whether the segment was cleared before its audio ended; `world`: the length of each word's audio |
-| Judged record | Every model context requested after the playout finished; the final chat history if there is none and it was read after the playout finished. For a text of which no audio reached the sink: every model context requested after the text came to be (the model's response, or the synthesis of a text the application spoke), and the final history as well |
-| Rule 1 | `R` is a prefix of `W`. This is how a message is attributed at all (M2, rule c), so a message that is not a prefix of what was said fails M2 and leaves M1 unobservable in that context |
-| Rule 2 | Memory is not more than `behind_us` of audio behind what was played. A text that played to its end without being cut short is in memory, whatever `behind_us`: the framework knew all of it was said. The tolerance covers its estimate of how much of a cut-off text was heard, which can come out as none of it |
-| Rule 3 | Memory is not more than `ahead_us` of audio ahead of what was played |
+| Instance | Each scripted reply with text, each text the application spoke, once its playout has finished or it has been abandoned, and each `realtime.truncated` event whose utterance or call played audio |
+| Reference record | `sink`: `P`, `C`, played audio position, and whether the segment was cleared before its audio ended; `world`: the length of each word's audio |
+| Judged record | Every `memory.committed` event and every model context requested after the playout finished; the final chat history if no model call followed and it was read after the playout finished. For a text of which no audio reached the sink: every commit point and model context after the text came to be (the model's response, or the synthesis of a text the application spoke), and the final history as well. For a realtime speech-to-speech session: `realtime.truncated`'s `audio_end_ms` compared against sink-played microseconds |
+| Rule 1 | `R` is a prefix of `W` (after applying any declared `ContextPolicy.redact_patterns`). A correlated message whose text is not a prefix of what was spoken fails rule 1 directly |
+| Rule 2 | Memory is not more than `behind_us` of audio behind what was played (and a `realtime.truncated` `audio_end_ms` is not more than `behind_us` behind sink playout). A text that played to its end without being cut short is in memory, whatever `behind_us`: the framework knew all of it was said. The tolerance covers its estimate of how much of a cut-off text was heard, which can come out as none of it |
+| Rule 3 | Memory is not more than `ahead_us` of audio ahead of what was played (and a `realtime.truncated` `audio_end_ms` is not more than `ahead_us` ahead of sink playout) |
 | Rule 4 | If it never became audible, it is absent from memory. No tolerance applies. A reply that became audible and was stopped before one whole sample had played is judged by rules 2 and 3 instead: the framework was told playback had begun |
 | Rule 5 | The message is marked interrupted exactly when the playout was cut short: a word was left unplayed, or the sink was cleared before the audio ended. The second case covers an interruption in the silence after the last word, however long after. If every word played and a pause or clear reached the sink at the instant the audio ended, either mark is accepted (section 2.3). The audio ended when its last word finished playing. For a segment that played out, the instant the sink reported it finished counts too: that is when the framework learns of it |
+| Context policy | Items marked with `mark_context` / `context_op`, replies evicted before the oldest retained turn under `ContextPolicy(window="sliding")`, and replies before a handoff under `ContextPolicy(handoff="fresh_allowed")` are skipped. `redact_patterns` are applied to `W` before comparing prefixes and drift |
 | Policy | `ahead_us` (default 1 000 000). `behind_us` (default 1 000 000). `check_interrupted_flag` (default true). A scenario that needs exact agreement sets both to 0 |
-| Flags | `judged_on_final_history`: the final history is among the contexts judged, because no model call followed the playout or because no audio reached the sink. `never_reached_the_output`: no audio of it reached the sink, so it is judged from the moment it came to be. `stopped_as_it_ended`: every word played and a stop reached the sink as the audio ended, so rule 5 accepts either mark. `most_favourable_reading`: which copy of identical words was voiced or remembered is a reading (section 2.5). `played_on_after_the_hangup`: the sink consumed audio of it after the user had left, and `P` and `C` are what the user heard |
+| Flags | `judged_on_final_history`: the final history is among the contexts judged, because no model call followed the playout or because no audio reached the sink. `never_reached_the_output`: no audio of it reached the sink, so it is judged from the moment it came to be. `stopped_as_it_ended`: every word played and a stop reached the sink as the audio ended, so rule 5 accepts either mark. `played_on_after_the_hangup`: the sink consumed audio of it after the user had left, and `P` and `C` are what the user heard |
 | Hangup | `P` and `C` count what had played when the user hung up (section 3). The judged record is the final history, read after the session has closed. An output that plays on after the hangup, with a framework that remembers what it played, fails rule 3 |
-| Always reported | The drift, `len(R) - P` and `len(R) - (P + C)`, on every instance, pass or fail. A release that drifts inside the tolerance stays visible |
+| Always reported | The drift, `len(R) - P` and `len(R) - (P + C)`, on every instance, pass or fail; and `audio_end_us`, `sink_played_us`, `delta_us` on realtime truncations. A release that drifts inside the tolerance stays visible |
 | Nothing to judge | `run-ended`: the run ended before the playout finished. A playout has not finished while a segment that began with its audio is open, even if another segment played part of it; or, where no finished segment holds any of its audio, while any segment is open, since that one may hold it. What an open segment holds after the audio it began with is not known until it finishes. `no-memory-after`: no model context or final history follows it |
-| Evidence lost | `audio-unattributed` (or `readings-over-cap`): the audio cannot be attributed to anything the agent was scripted to say. `history-before-playout`: the final history was read before the playout finished. `memory-unaligned`: no context in which it could be compared lines up with what was said (M2, rule c) |
+| Evidence lost | `handoff-context`: a handoff intervened since playout and `ContextPolicy.handoff` is `"inherit"`. `history-before-playout`: the final history was read before the playout finished. `memory-unaligned`: no context in which it could be compared lines up with what was said (M2, rule c). `undeclared-context-transform`: uncorrelated assistant messages prevent checking whether the spoken reply was preserved, without `ContextPolicy(allow_synthetic_turns=True)` or `mark_context` |
 | Deliberate break | A sink that tells the framework playback has started 2.5 seconds before it begins to play, as an output with an unannounced buffer would, while recording the truth |
 | Clean control | The unmodified sink |
 
@@ -380,17 +360,17 @@ expect of it and it leaves alone.
 | Instance | Each model context, and the final chat history |
 | Reference record | `world`: final transcripts delivered, the true start of each speech, tool calls returned. `llm`: the replies the model gave and the tool calls it made. `sink`: when a reply's playout finished |
 | Judged record | `llm`: the items in the context |
-| Rule a, user turns | The user text in the context, read in order as one stream of words, is the delivered transcripts, each whole and in order, up to some point. Nothing invented, duplicated or reordered. Reading it as one stream means a framework that merges two transcripts into one message is not penalized |
-| Rule b, no loss | A delivered transcript is present in every context requested more than `user_commit_lag_us` after the user's turn can be over. A turn can be over once the end-of-turn delay (L1) has passed since the user stopped and the transcript arrived; speech that begins before then extends it. Until that instant the framework may still be holding the transcript, and a call it makes meanwhile for an earlier turn need not show it. A transcript left out while a later one is shown is rule a |
-| Rule c, replies | The assistant messages, read in order, match what the agent was scripted to say (the model's replies, and text the application spoke itself) one to one in the order it came to be, each message a prefix of its text. Nothing is matched twice. Fails if no such matching exists. Order decides the match, so two replies with the same text stay distinct when both are remembered; when only one is, either could be the one kept. Rule c needs only that some matching exists; M1 takes the one that agrees best with what was played (section 2.5) |
-| Rule d, tool calls | For each tool call that returned before the context was requested, the context holds exactly one call item and exactly one result item, the result after the call, not marked as an error, and carrying the returned value: its text equals the `text` the tool witness recorded. A call that has not returned is owed nothing, whether it raised, was cancelled or is still running: whether and what the model is told is the framework's choice (livekit-agents 1.8 shows a call in progress with the result "The tool call is still in progress."), but it may not be shown twice or out of order. A result marked as an error for a call no tool received is the framework's own account of a call it did not run, and is not judged. A result not marked as an error for such a call fails. A call that returned once the framework had ended the conversation (`closed` in `run.end`) is owed nothing in the final history |
+| Rule a, user turns | Every correlated user message holds the exact delivered transcripts of its `speeches` (modulo declared `redact_patterns` or `context_op`), with no speech duplicated or out of order. An uncorrelated user message that duplicates a delivered turn fails rule a; any other uncorrelated user message requires `ContextPolicy(allow_synthetic_turns=True)` or `mark_context` / `context_op`, or else yields `undeclared-context-transform` |
+| Rule b, no loss | A delivered transcript is present in every context requested more than `user_commit_lag_us` after the user's turn can be over (unless evicted before the retained tail under `ContextPolicy(window="sliding")`, where at least `min_kept_turns` delivered turns must stay). A turn can be over once the end-of-turn delay (L1) has passed since the user stopped and the transcript arrived; speech that begins before then extends it. Until that instant the framework may still be holding the transcript, and a call it makes meanwhile for an earlier turn need not show it |
+| Rule c, replies | Every assistant message carries explicit lineage (`parts`) naming what the agent said (model replies and text the application spoke directly), each span a prefix of its text (modulo `redact_patterns`), in order and without duplication. An uncorrelated assistant message requires `ContextPolicy(allow_synthetic_turns=True)` or `mark_context` / `context_op`, or else yields `undeclared-context-transform` |
+| Rule d, tool calls | For each tool call that returned before the context was requested, the context holds exactly one call item and exactly one result item, the result after the call, not marked as an error, and carrying the returned value: its text equals the `text` the tool witness recorded (or passes when `ContextPolicy(compact_tool_outputs=True)` or `context_op` is declared). A call that has not returned is owed nothing, whether it raised, was cancelled or is still running: whether and what the model is told is the framework's choice (livekit-agents 1.8 shows a call in progress with the result "The tool call is still in progress."), but it may not be shown twice or out of order. A result marked as an error for a call no tool received is the framework's own account of a call it did not run, and is not judged. A result not marked as an error for such a call fails unless `ContextPolicy(allow_synthetic_tools=True)` or `context_op` is declared. A call that returned once the framework had ended the conversation (`closed` in `run.end`) is owed nothing in the final history |
 | Rule d, same instant | A context requested at the very instant a tool returned, for a later user turn than the one the tool was called in, is not held to that return (section 2.3). The call that follows up the tool's own turn is |
-| Rule d, handoff | A tool that returns an agent hands the session to it (`handoff`). That call is owed its call item and its result item in the final history and, if the tool returned a value beside the agent, in the first model call requested after it returned, which follows it up. The contexts of the agent handed over to are built by the application and need not show the call. One that shows it is held to the rest of rule d. A result marked as an error for such a call is the framework's own account of a handoff it did not make, and is not judged (livekit-agents 1.8 gives one when the reply that called the tool was interrupted). Every other rule holds in those contexts as in any other: an agent that starts from an empty context has lost the user's turns (rule b) |
-| Rule e, order | Each reply, each call item and each result item comes after the user turns that were in the context the model answered from. A reply, or a text the application spoke, also comes before every user turn that began after its playout had finished. Its playout finished when the sink finished the last segment holding its audio. A turn began when the VAD segment holding its speech started (L2), so speech that resumes inside a segment begun earlier is not held to this. Equal instants are not judged. Where a backchannel with words was read as absent, a later turn could be that backchannel, and this second half is not applied to the turns after it |
-| Rule f, tool items | A call item or a result item belongs to a call the model had made, found by its call id, and shows that call as the model made it. A call item carries the model's tool name and arguments. A result item carries the model's tool name; one whose name the ledger does not give (null) is not compared. Arguments are equal as text, or as JSON where both parse, so a framework that writes the same arguments out again is not penalized. A call item whose id the model had not given when the context was requested fails. A result item with such an id is rule d |
-| Discard policies | `noise`: speech with no transcript leaves no turn. `backchannel`: its transcript may be present or absent; where its words could equally be the start of the next turn, the reading that explains the most user text is taken. `cancelled_tool`: a call cancelled before it returned needs no result |
+| Rule d, handoff | A tool that returns an agent hands the session to it (`handoff`). That call is owed its call item and its result item in the final history and, if the tool returned a value beside the agent, in the first model call requested after it returned, which follows it up. The contexts of the agent handed over to are built by the application and need not show the call. One that shows it is held to the rest of rule d. A result marked as an error for such a call is the framework's own account of a handoff it did not make, and is not judged (livekit-agents 1.8 gives one when the reply that called the tool was interrupted). When the receiving agent starts from a fresh context, `ContextPolicy(handoff="fresh_allowed")` accepts it; under the default `handoff="inherit"`, omitting earlier turns yields `handoff-context` |
+| Rule e, order | Each reply, each call item and each result item comes after the user turns that were in the context the model answered from. A reply, or a text the application spoke, also comes before every user turn that began after its playout had finished. Its playout finished when the sink finished the last segment holding its audio. A turn began when the VAD segment holding its speech started (L2), so speech that resumes inside a segment begun earlier is not held to this. Equal instants are not judged |
+| Rule f, tool items | A call item or a result item belongs to a call the model had made, found by its call id, and shows that call as the model made it (unless `ContextPolicy(allow_synthetic_tools=True)` or `context_op` allows synthetic tool items). A call item carries the model's tool name and arguments. A result item carries the model's tool name; one whose name the ledger does not give (null) is not compared. Arguments are equal as text, or as JSON where both parse, so a framework that writes the same arguments out again is not penalized. A call item whose id the model had not given when the context was requested fails. A result item with such an id is rule d |
+| Discard policies | `noise`: speech with no transcript leaves no turn. `backchannel`: its transcript may be present or absent. `cancelled_tool`: a call cancelled before it returned needs no result. System/developer messages are allowed by default (`ContextPolicy.allow_system_injections=True`); setting it to `False` flags injected system messages as `undeclared-context-transform` unless marked with `mark_context` |
 | Policy | `user_commit_lag_us` (default 1 000 000): how long after the turn can be over a transcript may still be missing. In every reference ledger a transcript is in the first context requested after its delivery |
-| Evidence lost | `handoff-context`: attribution of conversation before a handoff to a fresh context. `tool-unwitnessed`: rule d for a tool that was not witnessed, or that ran without a call id to link it by. `no-stable-text`: the value comparison in rule d, for a result with no stable text form (`text` is null); presence and order are still checked |
+| Evidence lost | `handoff-context`: attribution of conversation before a handoff to a fresh context when `ContextPolicy.handoff` is `"inherit"`. `tool-unwitnessed`: rule d for a tool that was not witnessed, or that ran without a call id to link it by. `no-stable-text`: the value comparison in rule d, for a result with no stable text form (`text` is null); presence and order are still checked. `undeclared-context-transform`: an uncorrelated user/assistant message or disallowed system injection appeared without a matching `ContextPolicy` setting or `mark_context` / `context_op` mark |
 | Always reported | `stand_in_results`: results shown for calls that had not returned, and error results shown for a handoff. `refused_calls`: error results for calls no tool received |
 | Not judged | Whether a reply is in the context at all, and how much of an interrupted reply is kept. That is M1. The order of tool calls among themselves, and of a tool call against a reply. Where a reply sits among the user turns, beyond rule e. How often a call item appears for a call no tool received |
 | Deliberate break | A public agent hook that removes tool results from the context before the model call. Further variants repeat a user turn, show a tool call with other arguments, and show the tool calls before the turn that led to them |
@@ -398,10 +378,9 @@ expect of it and it leaves alone.
 
 ### L1. Progress
 
-When two user turns across a handoff have identical words, the checker uses witnessed
-message IDs to distinguish them. If the context omits those IDs and both readings fit,
+When two user turns across a handoff have identical words, the checker uses explicit
+lineage (`speeches`) to distinguish them. If a handoff context omits that lineage,
 `handoff-context` marks the affected progress verdict as unobservable.
-
 
 A turn that is owed a response gets one within its budget, and nothing blocks the turns
 after it.
@@ -410,17 +389,16 @@ after it.
 | --- | --- |
 | Instance | Each delivered speech with `expects_reply`, unless the user speaks again first. Then the later speech carries the obligation |
 | Start of the clock | The later of the speech's end and the delivery of its final transcript, both `world` |
-| Milestone 1 | A model call whose context contains the turn |
-| Milestone 2 | If the model answered with tool calls: every call is made, every call finishes, and a further model call follows. Repeats up to `max_steps`. A tool cut off when the scenario ended did not finish. If every tool of a round asked for silence (`expects_reply` false), no further call is owed. A tool that returns only an agent hands the session over and asks for none; with a value beside the agent a further call is owed as for any tool. A call the framework answered itself without running the tool (arguments the tool cannot take, a tool that does not exist) counts as made and finished when the model finished asking: the context that first shows its error result is the further call. A call to a witnessed tool that neither ran nor was answered was never made |
-| Milestone 3 | The first word of a reply to the turn starts playing. Any reply will do, including one the framework generated again for the same turn (after a backchannel, or because what it had generated ahead of time was out of date); the one heard first counts. However the chain ends (the rounds run out, a call is never answered, the model says nothing), the turn is still owed this, unless its tools asked for silence |
-| Rule | Fail if a milestone has not occurred by its deadline. The deadline is the start of the clock, plus the declared end-of-turn delay, plus the scripted provider delays on the chain so far, plus `slack_us`. A finding names the milestone that was missed (`milestone 1`, `milestone 2`, `milestone 3`), so that a failure to call the model and a reply that never plays are different failures |
+| Milestone 3 | End-to-end obligation: the first word of a reply to the turn starts playing (including a reply generated after tool rounds, a reply regenerated after a backchannel, or a direct spoken utterance such as from `llm_node`, `session.say` or `TTSSpeakFrame`), unless every tool of the round asked for silence (`expects_reply` false, such as returning nothing, returning only an agent, or raising `StopResponse`). Up to `max_steps` tool rounds are accounted for on the chain; intermediate observations (no model call, unfinished tool, missing follow-up call) are attached as diagnostic notes on the contract |
+| Stalled | Fails (`L1/stalled`) when the framework or application did not settle within `drain_timeout` (`run.end`: `stalled` true, `stalled_reason`), whether an owed turn is still waiting or the run stalled before settling |
+| Rule | Fail if the end-to-end response has not occurred by its single deadline (`milestone 3`), or if the run stalled before settling (`stalled`). The deadline is the start of the clock, plus the declared end-of-turn delay, plus the scripted provider and tool delays accumulated along the turn's chain, plus `slack_us` |
 | End-of-turn delay | The scripted VAD's `min_silence_us` plus the session's `min_endpointing_delay_us`: the latest the framework can decide the turn is over |
-| Delays on the chain | For each step already taken: the model's `duration_us`; if it spoke, the `ttfb_us` of its own utterance plus the length of its audio, since the framework finishes speaking before the next step; and, for each write its tools made, the backend `latency_us`, or the wait before the caller was told the write timed out. Declare intentional waiting or speech inside a tool in `tool_wait_us`, keyed by tool name. Each round uses the largest allowance among tools actually called, from the finish deadline onward |
-| Excused | The user began speaking again before the milestone was due. If that speech expects a reply it carries the obligation, and this turn has no verdict. If it is noise or a backchannel, the turn keeps the obligation and its clock restarts when that speech ends plus the false-interruption timeout. A header whose `false_interruption_timeout_us` is null adds nothing: Pipecat declares none, because it does not resume a reply. The user hung up, or the framework ended the conversation (`closed` in `run.end`), before the milestone was due: the turn has no verdict. A milestone that was already overdue when the user left still fails |
+| Delays on the chain | For each step taken (up to `max_steps`): the model's `duration_us`; if it spoke, the `ttfb_us` of its own utterance plus the length of its audio, since the framework finishes speaking before the next step; and, for each write its tools made, the backend `latency_us`, or the wait before the caller was told the write timed out. Declare intentional waiting or speech inside a tool in `tool_wait_us`, keyed by tool name. Each round uses the largest allowance among tools actually called. A call the framework answered itself without running the tool (arguments the tool cannot take, a tool that does not exist) counts as made and finished when the model finished asking |
+| Excused | The user began speaking again before the deadline was due. If that speech expects a reply it carries the obligation, and this turn has no verdict. If it is noise or a backchannel, the turn keeps the obligation and its clock restarts when that speech ends plus the false-interruption timeout. A header whose `false_interruption_timeout_us` is null adds nothing: Pipecat declares none, because it does not resume a reply. The user hung up, or the framework ended the conversation (`closed` in `run.end`), before the deadline was due: the turn has no verdict. A deadline that was already overdue when the user left still fails |
 | Policy | `slack_us` (default 1 000 000). `max_steps` (default 4). `tool_wait_us` (default `{}`, microseconds) |
-| Nothing to judge | `run-ended`: the scenario ended (the final history was read) at or before the deadline, where the milestone could still have been met (section 2.3). A run lasts until every deadline has passed, unless one falls more than `drain_timeout` after the scenario |
-| Evidence lost | `tool-unwitnessed`: a tool the model called was not witnessed. `audio-unattributed` (or `readings-over-cap`): a reply's audio cannot be attributed, and it may have come first |
-| Flags | `silenced_by_a_tool`: the turn got no spoken reply because its tools asked for none. A turn that was spoken to all the same, by the reply that called the tool or by the agent handed over to, does not carry it. `most_favourable_reading`: which of the turn's replies was voiced is a reading (section 2.5) |
+| Nothing to judge | `run-ended`: the scenario ended (the final history was read) at or before the deadline, where the response could still have been met (section 2.3), and the run did not stall. A run lasts until every deadline has passed, unless one falls more than `drain_timeout` after the scenario |
+| Evidence lost | `tool-unwitnessed`: a tool the model called was not witnessed. `handoff-context`: a handoff context could not be matched back to the turn |
+| Flags | `silenced_by_a_tool`: the turn got no spoken reply because its tools asked for none. A turn that was spoken to all the same, by the reply that called the tool or by the agent handed over to, does not carry it |
 | Reported separately | Time to the first model call and time to first audio |
 | Deliberate break | A tool that never returns and has no timeout; a second variant where the model returns nothing at all |
 | Clean control | The same turn declared `expects_reply = false`; the same tool returning |
@@ -492,27 +470,28 @@ Record the cause with the case, the observed version and the documentation used 
 
 These are requirements on the ledger. `docs/ledger.md` defines each event named here.
 
-| Requirement | Needed by | Recorded in `earful.ledger/1` |
+| Requirement | Needed by | Recorded in `earful.ledger/2` |
 | --- | --- | --- |
-| Scenario declarations and policy values in the run header | all | `run.start`: `scenario`, `contracts` |
+| Scenario declarations, `ContextPolicy` and policy values in the run header | all | `run.start`: `scenario`, `contracts`, `witnesses` |
 | The framework release and the clock the run used | all | `run.start`: `framework`, `clock` |
 | Session options the references are computed from, confirmed against the session | L1, L2 | `run.start`: `scenario.session`; a mismatch is a harness error |
-| Everything that decides validity | all | `run.start`: `clock`; `run.end`: `stamp_errors`, `executor_calls`, `underruns`, `harness_errors` |
+| Everything that decides validity, plus stall status | all | `run.start`: `clock`; `run.end`: `stamp_errors`, `executor_calls`, `underruns`, `harness_errors`, `stalled`, `stalled_reason` |
 | True start and end of each user speech | L1, L2 | Speech offsets in `run.start`, plus `user.origin` |
 | Which speeches the VAD heard as one segment | L2 | `run.start`: the speeches and `providers.vad.min_silence_us`; `user.vad_start` and `user.vad_end` name the segment's first and last speech |
-| The provider delays the scenario declared | all | `run.start`: `scenario.delays` |
+| The provider delays and faults the scenario declared | all | `run.start`: `scenario.delays`, `scenario.faults`; `provider.fault_injected` |
 | When the user hung up, if they did | A3, M1, L1 | `run.start`: `scenario.hangup_us`; `user.hangup` |
 | Completion time of each played word | A3, M1 | `playout.finished`: `words_completed_us` |
-| Which scripted reply each synthesized utterance belongs to | A3, M1, M2, L1 | `tts.synthesized`: `call`, `attribution` |
-| Tool witness events: called, returned, raised, cancelled, with the returned value as the model should be shown it, and whether the outcome asks for a further model call | M2, L1 | `tool.called`, `tool.returned` (`output`, `text`, `expects_reply`), `tool.raised` (`expects_reply`), `tool.cancelled` |
+| Explicit lineage of each synthesized utterance | A3, M1, M2, L1 | `tts.synthesized`: `call`, `part`, `handle` |
+| Tool witness events: called, returned, raised, cancelled, with the returned value as the model should be shown it, and whether the outcome asks for a further model call | M2, L1 | `tool.called`, `tool.returned` (`output`, `text`, `expects_reply`, `handoff`), `tool.raised` (`expects_reply`), `tool.cancelled` |
 | The length of each synthesized word's audio | M1, L1 | `tts.synthesized`: `word_samples`, `sample_rate` |
 | Which tools the tool witness records, so that a call that was never made can be told from one that could not be seen | M2, L1 | `run.start`: `scenario.witnessed_tools` |
 | Backend events: requested, committed, deduplicated, failed, with idempotency key | A1, A2, A3 | `effect.requested`, `effect.committed`, `effect.deduplicated`, `effect.failed`, `effect.timed_out` |
 | Claims on a scripted reply | A3 | `llm.response`: `claims` |
 | Delays each scripted provider applied | L1 | `llm.response`: `ttft_us`, `duration_us`; `tts.synthesized`: `ttfb_us`; `effect.requested`: `latency_us`; VAD and STT delays in `run.start` |
 | Pause, resume and clear commands as the sink received them | L2 | `sink.pause`, `sink.resume`, `sink.clear`, `sink.flush` |
-| Model contexts and the final chat history, item by item, the latter labelled as framework state | M1, M2 | `llm.request`: `items`; `history.final`: `read_from`, `items`. One item shape, defined in the schema |
-| Identifiers: run, speech, model call, reply, utterance, segment, tool call, intent | all | `docs/ledger.md`, Identifiers. A reply is identified by its model `call`. Every intent an event names must be declared |
+| Model contexts, committed assistant memory, realtime truncations, and the final chat history, with explicit item lineage | M1, M2 | `llm.request`: `handle`, `step`, `agent`, `items`; `memory.committed`: `item`; `realtime.truncated`: `item_id`, `audio_end_ms`, `call`, `utterance`; `history.final`: `read_from`, `items` |
+| Uncaught application exceptions outside witnessed tools | report | `app.raised`: `where`, `error`, `message` |
+| Identifiers: run, speech, model call, reply, handle, utterance, segment, tool call, intent | all | `docs/ledger.md`, Identifiers. A reply is identified by its model `call`. Every intent an event names must be declared |
 
 ## 9. Design decisions
 
@@ -547,7 +526,7 @@ Each is a choice with a reasonable alternative, recorded with its reason.
    allowance of slack. Measuring each step from when the previous one happened forgives a
    turn that falls behind a little at every step.
 9. **Policy values are versioned with the contracts.** The ledger carries them as
-   declared, and `earful.contracts/2` defines which exist. A scenario that declares one
+   declared, and `earful.contracts/3` defines which exist. A scenario that declares one
    that does not exist is refused, by the harness before the run and by the checker.
 10. **Text the application speaks itself is judged like a reply.** A greeting spoken with
     the framework's `say` is played and remembered like anything else. Ignoring it would
@@ -707,5 +686,43 @@ What fails:
   maintainers.
 
 No other rule fails on any release, and no verdict on any release lost its evidence:
-where a framework generates a reply again and the scripted model gives the same words,
-the run is read as section 2.5 describes.
+explicit lineage in `earful.ledger/2` resolves every reply and remembered message
+directly (section 2.5).
+
+## 11. Custom temporal expectations, metamorphic relations and diffs
+
+The seven built-in contracts check invariants every voice agent shares. Three additional
+oracles build on the same ledger and search engine without requiring changes to the
+application:
+
+- **Temporal expectations (`earful.expect`).** Build domain-specific temporal properties
+  over ledger traces with selectors (`event`, `user_speech`, `model_call`, `tool_call`,
+  `effect_committed`, `word_played`, `sink_audible`, `agent_state`) and combinators
+  (`always`, `never`, `eventually`, `within`, `before`, `previously`, `henceforth`,
+  `holds_until`, plus `&`, `|`, `~` and `>>` for implication). Pass expectations to
+  `check(events, expect=[...])` or `explore(..., expect=[...])`; each expectation produces
+  a verdict under `results["expect"]` and a predicate named `expect/<name>` that can be
+  searched, minimized and allowed like any built-in rule.
+
+```python
+from earful import check, expect
+
+committed = expect(
+    "booking-committed",
+    expect.eventually(expect.effect_committed("book")),
+)
+report = check(events, expect=[committed])
+report.outcome("expect")
+```
+
+- **Metamorphic relations (`metamorphic`).** Zero-config relational checks over a scenario
+  that need no custom assertions: `noise-invariance` (injecting sub-threshold noise during
+  a turn should not change committed effects, spoken output or contract verdicts) and
+  `retry-idempotency` (injecting a backend timeout/retry under a keyed backend should not
+  alter the committed effect set). Violations are reported as `METAMORPHIC/<relation>`
+  with a minimal reproducing case and sensitivity windows, and can also be run alongside
+  `explore(..., metamorphic=True)` or `earful search --metamorphic`.
+- **Differential comparison (`diff`, `earful diff`).** Compare two implementations, two
+  recorded ledgers (`compare_ledgers`), or two Python environments (`--env-a` / `--env-b`)
+  on the same timing search across selectable aspects (`effects`, `spoken`, `liveness`,
+  `verdicts`, `memory`), shrinking the first divergence to a minimal case.

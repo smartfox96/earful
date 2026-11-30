@@ -453,6 +453,12 @@ def test_diff_runs_discovers_and_shrinks_divergence_and_cli_ledger_diff(tmp_path
     assert diff_json["diverged"]
     assert any(d["aspect"] == "effects" for d in diff_json["differences"])
 
+    # Spoken aspect detects differing playout text between two ledgers.
+    spoken_a = _build_ledger(_base_case(), commits=1, spoken=["Your table is booked."])
+    spoken_b = _build_ledger(_base_case(), commits=1, spoken=["Different words."])
+    spoken_diffs = diff.compare_ledgers(spoken_a, spoken_b, aspects=("spoken",))
+    assert any(d.aspect == "spoken" for d in spoken_diffs)
+
     # Sanity check: expect still composes cleanly with Predicate.parse.
     assert Predicate.parse("METAMORPHIC/noise-invariance") == Predicate(
         "METAMORPHIC", "noise-invariance"

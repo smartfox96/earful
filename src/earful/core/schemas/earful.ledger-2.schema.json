@@ -80,7 +80,8 @@
             "effect.timed_out",
             "memory.committed",
             "app.raised",
-            "provider.fault_injected"
+            "provider.fault_injected",
+            "realtime.truncated"
           ]
         },
         {
@@ -799,6 +800,28 @@
           },
           "data": {
             "$ref": "#/$defs/provider.fault_injected"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "realtime.truncated"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "llm"
+          },
+          "data": {
+            "$ref": "#/$defs/realtime.truncated"
           }
         }
       }
@@ -2541,6 +2564,46 @@
           "type": [
             "string",
             "null"
+          ]
+        }
+      }
+    },
+    "realtime.truncated": {
+      "description": "A realtime speech-to-speech session truncated an interrupted assistant item.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "item_id",
+        "audio_end_ms",
+        "call",
+        "utterance"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "audio_end_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "call": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ordinal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "utterance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ordinal"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       }

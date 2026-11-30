@@ -58,11 +58,21 @@ returns the result. The LiveKit harness adds its clock and warning diagnostics.
 ## Connecting the framework
 
 - `earful.scripted.parties` supplies the scripted user, timed voice-activity events,
-  transcripts, model fragments and stamped synthesis. Translate these into framework
-  frames or stream items in `providers.py`. Keep the order in which the framework
-  receives an event and the independent witness records it.
+  transcripts, model fragments, stamped synthesis and provider fault injection. Translate
+  these into framework frames or stream items in `providers.py`. Keep the order in which
+  the framework receives an event and the independent witness records it. Emit explicit
+  lineage (`call`, `part`, `handle` on `tts.synthesized`; `handle`, `step`, `agent` on
+  `llm.request`; `parts` and `speeches` on context messages) and commit hooks
+  (`memory.committed`), provider faults (`provider.fault_injected`), realtime truncations
+  (`realtime.truncated`) and escaped application exceptions (`app.raised`).
 - `sink.py` reads the stamps out of the audio and records playout. `tools.py` wraps the
   functions the application registers and records invocations and outcomes.
+- `entrypoint.py` and `container.py` (when supported) run unmodified application entrypoints
+  inside an in-memory environment (`VirtualJobContext` / `VirtualRoom` on LiveKit,
+  `VirtualTransport` / `FakeRunnerArguments` on Pipecat), substituting STT, LLM, TTS, VAD,
+  turn detectors and realtime speech-to-speech services (`realtime.py`, backed by
+  `earful.scripted.realtime.ScriptedRealtimeServer`) in place and listing substituted roles
+  in `run.start`'s `scenario.substituted`.
 - Put each read of private framework state, release-specific import and attribute
   fallback behind a named operation in `seams.py`. Exercise it on every supported
   release. `tests/test_core_boundary.py` checks the source boundaries.
@@ -75,7 +85,7 @@ In `api.py`, pass four arguments to `earful.scripted.api.AdapterAPI` in order. S
 scenario module, `run_case`, a module-level worker function that accepts case data and
 returns ledger events, and a context manager that silences the framework during search.
 The fourth argument defaults to `nullcontext`. Export the resulting `run`, `explore`,
-`keep`, `replay` and `cross_check` functions through the package.
+`keep`, `replay`, `cross_check`, `diff` and `metamorphic` functions through the package.
 
 The scenario module supplies these operations to the API and its callers.
 

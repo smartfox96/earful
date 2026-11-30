@@ -4,6 +4,7 @@ single-seam ``AgentSession`` and ``Agent`` provider/turn-detector interception."
 from __future__ import annotations
 
 import asyncio
+import importlib
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from typing import Any
@@ -13,11 +14,12 @@ from livekit.agents.utils import is_given
 
 from ..core.backend import Effect
 from ..core.search import CaseRefused
+from ..core.timebase import to_us
 from ..scripted.ceilings import cancel
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
 from ..scripted.parties.activity import Observed
-from ..scripted.scenario import resolve
+from ..scripted.parties.realtime import ScriptedRealtimeServer
 from . import seams, tools
 from .case import Case
 from .config import _header
@@ -25,12 +27,12 @@ from .container import (
     ScriptedTurnDetector,
     VirtualEnv,
     VirtualJobContext,
-    check_not_realtime,
     describe_provider,
     substitute_agent_providers,
 )
-from .memory import Handles, watch_agent, watch_session_events
+from .memory import Handles, Memory, watch_agent, watch_session_events
 from .providers import ScriptedLLM, StampedTTS, starting_history
+from .realtime import ScriptedRealtimeModel
 from .seams import TranscriptSynchronizer, io
 from .user import Microphone, ScriptedSTT, ScriptedVAD
 from .witness import _tap
@@ -50,8 +52,18 @@ class _NullTextOutput(io.TextOutput):
 
 
 def _resolve_entrypoint(entrypoint: Callable[[Any], Any] | str) -> Callable[[Any], Any]:
-    resolved: Any = resolve(entrypoint) if isinstance(entrypoint, str) else entrypoint
-    return resolved
+    if not isinstance(entrypoint, str):
+        return entrypoint
+    module_name, sep, attr = entrypoint.partition(":")
+    if not sep or not module_name or not attr:
+        raise CaseRefused(f"entrypoint must be named as module:function, got {entrypoint!r}")
+    try:
+        target = getattr(importlib.import_module(module_name), attr)
+    except (ImportError, AttributeError) as exc:
+        raise CaseRefused(f"cannot import entrypoint {entrypoint!r}: {exc}") from exc
+    if not callable(target):
+        raise CaseRefused(f"entrypoint {entrypoint!r} is not callable")
+    return target
 
 
 async def start_entrypoint(
@@ -145,8 +157,70 @@ async def start_entrypoint(
         watch_agent(agent, context.raised)
 
     def _on_init(session: Any, orig_init: Any, *args: Any, **kwargs: Any) -> None:
+        raw_llm = kwargs.get("llm", seams.NOT_GIVEN)
+        is_realtime = is_given(raw_llm) and raw_llm is not None and seams.is_realtime_model(raw_llm)
+        if is_realtime:
+            substituted["realtime_model"] = describe_provider(raw_llm)
+            for opt in ("stt", "tts", "vad"):
+                if opt in kwargs and is_given(kwargs[opt]) and kwargs[opt] is not None:
+                    substituted[opt] = describe_provider(kwargs[opt])
+            rt_server = ScriptedRealtimeServer(
+                ledger,
+                case.policy,
+                harness_errors,
+                case.speeches,
+                world_origin,
+                seconds_per_letter=case.seconds_per_letter,
+                tts_ttfb=case.tts_ttfb,
+                ttft_us=declared_us("llm.ttft"),
+                duration_us=declared_us("llm.duration"),
+                ttfb_us=declared_us("tts.ttfb"),
+                trailing_interim=_int_faults("stt.trailing_interim"),
+                revise=_int_faults("stt.revise"),
+                reconnect_delay=_int_faults("tts.reconnect_delay"),
+                early_eou=early_eou,
+                late_eou=late_eou,
+                vad_min_speech_us=to_us(case.vad_min_speech),
+                vad_min_silence_us=to_us(case.vad_min_silence),
+            )
+            rt_memory = Memory(rt_server.replies, handles, rt_server.delivered)
+            rt_model = ScriptedRealtimeModel(rt_server, world_origin, rt_memory, handles)
+            rt_sink = case.sink(ledger, rt_server.table, can_pause=case.sink_can_pause)
+            rt_sync = TranscriptSynchronizer(
+                next_in_chain_audio=rt_sink, next_in_chain_text=_NullTextOutput()
+            )
+            captured["rt_server"] = rt_server
+            captured["rt_memory"] = rt_memory
+            captured["rt_sink"] = rt_sink
+            captured["rt_sync"] = rt_sync
+            kwargs.pop("turn_detection", None)
+            kwargs["turn_handling"] = {
+                "turn_detection": "realtime_llm",
+                "interruption": lk.InterruptionOptions(
+                    enabled=kwargs.pop("allow_interruptions", True),
+                    mode="vad",
+                    min_duration=kwargs.pop(
+                        "min_interruption_duration", case.min_interruption_duration
+                    ),
+                    false_interruption_timeout=kwargs.pop(
+                        "false_interruption_timeout", case.false_interruption_timeout
+                    ),
+                ),
+            }
+            kwargs["vad"] = None
+            kwargs["stt"] = None
+            kwargs["llm"] = rt_model
+            kwargs["tts"] = None
+            kwargs["aec_warmup_duration"] = None
+            orig_init(session, *args, **kwargs)
+            session.input.audio = microphone
+            session.output.audio = rt_sync.audio_output
+            session.output.transcription = rt_sync.text_output
+            watch_session_events(session, context.raised)
+            captured["session"] = session
+            return
+
         if "llm" in kwargs and is_given(kwargs["llm"]) and kwargs["llm"] is not None:
-            check_not_realtime(kwargs["llm"], "AgentSession.llm")
             substituted["llm"] = describe_provider(kwargs["llm"])
         for opt in ("stt", "tts", "vad"):
             if opt in kwargs and is_given(kwargs[opt]) and kwargs[opt] is not None:
@@ -235,13 +309,14 @@ async def start_entrypoint(
         seams.watch_activity_updates(session, _prepare_agent)
         ready.set()
         await proceed.wait()
+        active_memory: Memory = captured.get("rt_memory", model.memory)
         _tap(
             session,
             ledger,
             harness_errors,
             checked=checked,
             handles=handles,
-            memory=model.memory,
+            memory=active_memory,
             raised=context.raised,
             allow_provider_substitution=True,
             substituted=substituted,
@@ -249,7 +324,7 @@ async def start_entrypoint(
         )
         session.on("close", lambda ev: _finish_closed(seams.close_reason(ev.reason)))
         watch_agent(agent, context.raised)
-        model.memory.seed(list(agent.chat_ctx.items))
+        active_memory.seed(list(agent.chat_ctx.items))
         clean_kwargs = {k: v for k, v in kwargs.items() if k not in _ROOM_START_KWARGS}
         try:
             result = await orig_start(session, agent, *args, **clean_kwargs)
@@ -308,6 +383,11 @@ async def start_entrypoint(
             entry_exc_captured = True
             context.raised.capture(exc, where="entrypoint")
 
+    rt_server: ScriptedRealtimeServer | None = captured.get("rt_server")
+    active_memory: Memory = captured.get("rt_memory", model.memory)
+    active_sink = captured.get("rt_sink", sink)
+    active_sync = captured.get("rt_sync", sync)
+
     async def start() -> asyncio.Future[Ended]:
         proceed.set()
         started_task: asyncio.Task[bool] = asyncio.create_task(started_done.wait())
@@ -318,7 +398,8 @@ async def start_entrypoint(
         )
         cancel(started_task)
         _capture_entry_exception()
-        stt.begin()
+        if rt_server is None:
+            stt.begin()
         microphone.open()
         return closed
 
@@ -349,7 +430,7 @@ async def start_entrypoint(
     def history() -> FinalHistory:
         return {
             "read_from": "AgentSession.history",
-            "items": model.memory.items(list(session.history.items)),
+            "items": active_memory.items(list(session.history.items)),
         }
 
     async def close() -> None:
@@ -363,23 +444,38 @@ async def start_entrypoint(
             await asyncio.gather(entry_task, return_exceptions=True)
         else:
             _capture_entry_exception()
-        await sync.aclose()
-        context.stamp_errors, context.underruns = sink.stamp_errors, sink.underruns
+        await active_sync.aclose()
+        if active_sync is not sync:
+            await sync.aclose()
+        context.stamp_errors, context.underruns = active_sink.stamp_errors, active_sink.underruns
         if model.refusal is not None and witness.refusal is None:
             witness.refusal = model.refusal
 
-    return RunPorts(
-        config=lambda: scenario,
-        start=start,
-        input=stt.script,
-        parties={
+    if rt_server is not None:
+        input_sched: Any = rt_server.schedule
+        parties: dict[str, Any] = {
+            "the scripted user is still to speak": rt_server.schedule,
+            "the realtime model is answering": rt_server.activity,
+            "the session is thinking or speaking": Observed(
+                lambda: session.agent_state in ("thinking", "speaking")
+            ),
+        }
+    else:
+        input_sched = stt.script
+        parties = {
             "the scripted user is still to speak": stt.script,
             "the model is answering": model.activity,
             "the voice is synthesizing": tts.activity,
             "the session is thinking or speaking": Observed(
                 lambda: session.agent_state in ("thinking", "speaking")
             ),
-        },
+        }
+
+    return RunPorts(
+        config=lambda: scenario,
+        start=start,
+        input=input_sched,
+        parties=parties,
         running=witness.running,
         drain=drain,
         disconnect=disconnect,

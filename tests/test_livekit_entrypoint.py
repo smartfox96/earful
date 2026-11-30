@@ -19,7 +19,6 @@ import livekit.agents as lk
 from livekit.agents import llm
 
 from earful.core.checker import PASS
-from earful.core.search import CaseRefused
 from earful.livekit import (
     Case,
     ContextPolicy,
@@ -281,17 +280,19 @@ def test_multi_agent_handoff_session_events_and_dynamic_update_tools():
     assert tool_names == ["to_billing", "check_invoice"]
 
 
-def test_realtime_model_in_entrypoint_is_refused_by_exact_runtime_class():
+def test_realtime_model_in_entrypoint_is_substituted_and_run():
     async def realtime_entry(ctx: lk.JobContext) -> None:
         await ctx.connect()
         session: lk.AgentSession[Any] = lk.AgentSession(llm=_FakeRealtime())
         await session.start(agent=lk.Agent(instructions="hi"), room=ctx.room)
 
     case = Case(
-        name="realtime_refused",
+        name="realtime_substituted",
         entrypoint=realtime_entry,
         speeches=[UserSpeech(start=0.5, end=1.5, transcript="Hi.")],
         policy=ScriptedModel().otherwise(say="Hello."),
     )
-    with pytest.raises(CaseRefused, match="_FakeRealtime is a speech-to-speech model"):
-        run_case(case)
+    result = run_case(case)
+    assert result.report.valid
+    assert result.report.outcome("L1") == PASS
+    assert "_FakeRealtime" in result.events[0]["data"]["scenario"]["substituted"]["realtime_model"]

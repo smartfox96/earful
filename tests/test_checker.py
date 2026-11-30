@@ -553,6 +553,24 @@ def remembered(events, call):
     )
 
 
+def _set_text(message, text):
+    """Update an assistant message's text and keep its single part span in sync."""
+    message["text"] = text
+    if message.get("parts"):
+        message["parts"][0]["from"] = 0
+        message["parts"][0]["to"] = len(text)
+
+
+def _context_row(verdict, label):
+    return next(row for row in verdict.measures["contexts"] if row["context"] == label)
+
+
+def _is_commit_of(event, call):
+    return event["kind"] == "memory.committed" and any(
+        p.get("call") == call for p in event["data"]["item"].get("parts", ())
+    )
+
+
 def test_m1_the_tolerance_is_audio_time_and_a_policy_choice(barge):
     """Nine words played and the tenth was cut; two words further is 0.6 s of audio ahead."""
     said = [
@@ -571,8 +589,8 @@ def test_m1_the_tolerance_is_audio_time_and_a_policy_choice(barge):
     ]
     message = remembered(barge, 2)
     for kept, drift in ((9, 0), (10, 0), (12, 600_000)):
-        message["text"] = " ".join(said[:kept])
-        row = check(copy.deepcopy(barge)).results["M1"].verdicts[0].measures["contexts"][0]
+        _set_text(message, " ".join(said[:kept]))
+        row = _context_row(check(copy.deepcopy(barge)).results["M1"].verdicts[0], "call 2")
         assert (row["remembered"], row["drift_us"]) == (kept, drift)
     assert check(copy.deepcopy(barge)).outcome("M1") == PASS  # within the default second
     report = check(declare(barge, M1={"ahead_us": 500_000}))
@@ -588,11 +606,11 @@ def test_m1_memory_agrees_exactly_with_or_without_the_cut_word_and_no_further(
 ):
     """Nine words played and the tenth, "then", was cut. No drift is allowed."""
     message = remembered(barge, 2)
-    message["text"] = " ".join(of(barge, "llm.response")["data"]["text"].split()[:kept])
+    _set_text(message, " ".join(of(barge, "llm.response")["data"]["text"].split()[:kept]))
     report = check(declare(barge, M1={"ahead_us": 0, "behind_us": 0}))
     first = report.results["M1"].verdicts[0]
     assert (first.measures["played"], first.measures["cut"]) == (9, 1)
-    assert first.measures["contexts"][0]["drift_us"] == drift_us
+    assert _context_row(first, "call 2")["drift_us"] == drift_us
     assert [f.rule for f in first.findings] == broken
 
 
@@ -610,7 +628,7 @@ def test_m1_drift_equal_to_the_tolerance_passes_and_one_microsecond_more_fails(
 ):
     """Twelve words remembered is 0.6 s ahead of what played; three is 1.5 s behind."""
     message = remembered(barge, 2)
-    message["text"] = " ".join(of(barge, "llm.response")["data"]["text"].split()[:kept])
+    _set_text(message, " ".join(of(barge, "llm.response")["data"]["text"].split()[:kept]))
     first = check(declare(barge, M1=policy)).results["M1"].verdicts[0]
     assert [f.rule for f in first.findings] == broken
 
@@ -623,7 +641,9 @@ def _beside(events, event, anchor, *, after):
     return seal(events)
 
 
-@pytest.mark.parametrize("is_after, contexts", [(True, ["call 2"]), (False, ["final history"])])
+@pytest.mark.parametrize(
+    "is_after, contexts", [(True, ["commit 1", "call 2"]), (False, ["commit 1", "final history"])]
+)
 def test_m1_a_context_requested_as_the_playout_finishes_judges_it_only_if_it_came_after(
     barge, is_after, contexts
 ):
@@ -644,22 +664,24 @@ def test_m1_reports_the_measured_difference_on_every_instance(fixed):
 
 def test_m1_fails_when_memory_falls_behind_what_was_played(barge):
     item = remembered(barge, 2)
-    item["text"] = " ".join(item["text"].split()[:3])  # six played words, 1.5 s, forgotten
+    _set_text(item, " ".join(item["text"].split()[:3]))  # six played words, 1.5 s, forgotten
     report = check(copy.deepcopy(barge))
     assert rules(report, "M1") == ["rule 2"]
-    assert report.results["M1"].failures[0].measures["contexts"][0]["drift_us"] == -1_500_000
+    assert _context_row(report.results["M1"].failures[0], "call 2")["drift_us"] == -1_500_000
     assert check(declare(barge, M1={"behind_us": 1_500_000})).outcome("M1") == PASS
 
 
 def test_m1_fails_when_a_reply_that_never_played_is_remembered():
     events = load("1.8.12", "speak_over_new_turn")  # the stale reply was cleared before it played
+    text = "Tonight we have"
     context(events, 2).append(
         {
             "type": "message",
             "id": "x",
             "role": "assistant",
-            "text": "Tonight we have",
+            "text": text,
             "interrupted": True,
+            "parts": [{"call": 1, "utterance": None, "from": 0, "to": len(text)}],
         }
     )
     report = check(events)
@@ -675,6 +697,7 @@ def _never_voiced(events, call=1, segment=1):
             if not (
                 (e["kind"] == "tts.synthesized" and e["data"]["call"] == call)
                 or (e["kind"].startswith(("playout.", "sink.")) and e["data"]["segment"] == segment)
+                or _is_commit_of(e, call)
             )
         ]
     )
@@ -682,7 +705,7 @@ def _never_voiced(events, call=1, segment=1):
 
 def test_m1_judges_a_reply_that_never_reached_the_output_in_every_context_after_it(barge):
     """Call 2 is shown all 29 words of a reply nobody heard; the final history has dropped it."""
-    remembered(barge, 2)["text"] = of(barge, "llm.response")["data"]["text"]
+    _set_text(remembered(barge, 2), of(barge, "llm.response")["data"]["text"])
     history = of(barge, "history.final")["data"]["items"]
     history.remove(next(i for i in history if i.get("role") == "assistant"))
     report = check(_never_voiced(barge))
@@ -720,7 +743,8 @@ def _last_reply(events):
 
 def test_m1_a_reply_cleared_in_the_silence_after_its_last_word_is_interrupted(barge):
     message, segment = _last_reply(barge)
-    message["interrupted"] = True
+    commit_item = of(barge, "memory.committed", 1)["data"]["item"]
+    message["interrupted"] = commit_item["interrupted"] = True
     assert rules(check(copy.deepcopy(barge)), "M1") == ["rule 5"]
     segment["interrupted"] = True
     assert check(barge).outcome("M1") == PASS
@@ -734,7 +758,9 @@ def test_m1_a_reply_that_played_and_is_absent_from_memory_fails_whatever_the_tol
     history = of(barge, "history.final")["data"]["items"]
     history[:] = [i for i in history if i.get("text") != "Okay, stopping."]
     last = check(declare(barge, M1={"behind_us": behind_us})).results["M1"].verdicts[-1]
-    assert last.measures["played"] == 2 and last.measures["contexts"][0]["drift_us"] == -720_000
+    assert (
+        last.measures["played"] == 2 and _context_row(last, "final history")["drift_us"] == -720_000
+    )
     assert [(f.rule, f.detail) for f in last.findings] == [
         ("rule 2", "final history: all 2 word(s) were played to the end and none is remembered")
     ]
@@ -748,7 +774,7 @@ def test_m1_a_cut_off_reply_absent_from_memory_is_judged_by_its_drift(barge):
     turns = context(barge, 2)
     turns.remove(next(i for i in turns if i["type"] == "message" and i["role"] == "assistant"))
     absent = check(seal(copy.deepcopy(barge))).results["M1"].verdicts[0]
-    behind = -absent.measures["contexts"][0]["drift_us"]
+    behind = -_context_row(absent, "call 2")["drift_us"]
     assert [f.rule for f in absent.findings] == ["rule 2"] and behind > 1_000_000
     roomy = check(declare(barge, M1={"behind_us": behind})).results["M1"].verdicts[0]
     assert roomy.outcome == PASS
@@ -774,8 +800,9 @@ def test_m1_a_reply_that_no_context_or_final_history_follows_has_nothing_to_judg
     from earful.core.checker import m1
     from earful.core.checker.policy import M1
 
+    barge.remove(of(barge, "memory.committed", 1))
     barge.remove(of(barge, "history.final"))
-    last = m1.check(View(seal(barge), {}), M1()).verdicts[-1]
+    last = m1.check(View(seal(barge)), M1()).verdicts[-1]
     assert (last.outcome, last.findings[0].code) == (NOT_EXERCISED, "no-memory-after")
 
 
@@ -872,7 +899,7 @@ def test_m1_a_stop_as_the_last_word_ends_excuses_nothing_if_a_word_was_skipped(b
     barge.insert(barge.index(finished) + 1, {**clear, "t_us": finished["t_us"]})
     last = check(seal(barge)).results["M1"].verdicts[-1]
     assert message["interrupted"] is False and last.measures["played"] == 1
-    assert [f.rule for f in last.findings] == ["rule 5"]
+    assert [f.rule for f in last.findings] == ["rule 5", "rule 5"]
     assert "stopped_as_it_ended" not in last.flags
 
 
@@ -887,9 +914,11 @@ def _barely_started(events):
         word_cut_samples=0,
         text_played="",
     )
+    _set_text(of(events, "memory.committed")["data"]["item"], "Tonight")
     for items in (context(events, 2), of(events, "history.final")["data"]["items"]):
-        next(i for i in items if i["type"] == "message" and i["role"] == "assistant")["text"] = (
-            "Tonight"
+        _set_text(
+            next(i for i in items if i["type"] == "message" and i["role"] == "assistant"),
+            "Tonight",
         )
     return events
 
@@ -913,18 +942,25 @@ def test_m1_the_same_memory_of_a_reply_that_never_became_audible_fails(barge):
 
 
 def test_m2_fails_on_user_text_nobody_said(fixed):
-    context(fixed, 2).append(
+    synthetic = copy.deepcopy(fixed)
+    context(synthetic, 2).append(
         {
             "type": "message",
             "id": "x",
             "role": "user",
             "text": "Cancel everything.",
             "interrupted": False,
+            "speeches": [],
         }
     )
-    report = check(fixed)
-    assert rules(report, "M2") == ["rule a"]
-    assert report.results["M2"].failures[0].instance == {"context": "call 2"}
+    report = check(synthetic)
+    call2 = _judged(report, "call 2")
+    assert call2.outcome == UNOBSERVABLE and report.lost() == ["M2/undeclared-context-transform"]
+    user = next(i for i in reversed(context(fixed, 2)) if i.get("role") == "user")
+    user["text"] = "Cancel everything."
+    altered = check(fixed)
+    assert rules(altered, "M2") == ["rule a"]
+    assert altered.results["M2"].failures[0].instance == {"context": "call 2"}
 
 
 def test_m2_fails_when_a_transcript_disappears_from_memory(fixed):
@@ -934,10 +970,19 @@ def test_m2_fails_when_a_transcript_disappears_from_memory(fixed):
 
 
 def test_m2_fails_on_an_assistant_message_that_is_no_reply(barge):
-    remembered(barge, 2)["text"] = "I never said this"
-    report = check(barge)
+    altered = copy.deepcopy(barge)
+    _set_text(remembered(altered, 2), "I never said this")
+    report = check(altered)
     assert rules(report, "M2") == ["rule c"]
-    assert report.results["M1"].verdicts[0].outcome == UNOBSERVABLE
+    assert rules(report, "M1") == ["rule 1"]
+    remembered(barge, 2).update(text="I never said this", parts=[])
+    uncorrelated = check(barge)
+    assert uncorrelated.results["M2"].verdicts[1].outcome == UNOBSERVABLE
+    assert uncorrelated.results["M1"].verdicts[0].outcome == UNOBSERVABLE
+    assert uncorrelated.lost() == [
+        "M1/undeclared-context-transform",
+        "M2/undeclared-context-transform",
+    ]
 
 
 def shown(events, call, kind):
@@ -1187,7 +1232,14 @@ def _spoke_again(events, start_us, text="Thanks.", backchannel=False):
         events.append(event)
     speeches.append(said)
     of(events, "history.final")["data"]["items"].append(
-        {"type": "message", "id": "x", "role": "user", "text": text, "interrupted": False}
+        {
+            "type": "message",
+            "id": "x",
+            "role": "user",
+            "text": text,
+            "interrupted": False,
+            "speeches": [said["speech"]],
+        }
     )
     return seal(sorted(events, key=lambda event: event["t_us"]))
 
@@ -1211,18 +1263,20 @@ def test_m2_fails_when_a_reply_is_recorded_after_a_turn_that_began_once_it_had_p
 
 
 def test_m2_a_turn_that_a_backchannel_could_be_has_no_certain_place(barge):
-    """One "Okay." is kept before reply 2. It was said twice: as a backchannel while reply 2
-    played, and as a turn at 9.0 s."""
+    """One "Okay." was said twice: as a backchannel while reply 2 played, and as a turn at 9.0 s.
+    Explicit speeches tell them apart: the backchannel may precede reply 2 or be dropped, while
+    putting the 9.0 s turn before reply 2 breaks rule e."""
     events = _spoke_again(barge, 6_600_000, "Okay.", backchannel=True)
     items = of(events, "history.final")["data"]["items"]
-    kept = items.pop()
+    backchannel = items.pop()
     events = _spoke_again(events, 9_000_000, "Okay.")
-    items.pop()
-    items.insert(-1, kept)
-    assert [i.get("text") for i in items[-3:]] == ["Stop.", "Okay.", "Okay, stopping."]
+    items = of(events, "history.final")["data"]["items"]
     assert check(copy.deepcopy(events)).outcome("M2") == PASS
-    # with the backchannel's own text there as well, the second is the turn, and is misplaced
-    items.insert(-1, dict(kept))
+    items.insert(-2, backchannel)
+    assert [i.get("text") for i in items[-4:]] == ["Stop.", "Okay.", "Okay, stopping.", "Okay."]
+    assert check(copy.deepcopy(events)).outcome("M2") == PASS
+    items[-2], items[-1] = items[-1], items[-2]
+    assert [i.get("text") for i in items[-4:]] == ["Stop.", "Okay.", "Okay.", "Okay, stopping."]
     assert rules(check(events), "M2") == ["rule e"]
 
 
@@ -1235,7 +1289,10 @@ def test_m2_a_reply_inside_a_turn_that_began_in_one_message_and_ended_in_another
     items.insert(-1, {**whole, "text": "Thanks"})
     items.append({**whole, "text": "a lot."})
     assert [i.get("text") for i in items[-3:]] == ["Thanks", "Okay, stopping.", "a lot."]
-    assert rules(check(events), "M2") == ["rule e"]
+    report = check(events)
+    assert rules(report, "M2") == ["rule a", "rule e"]
+    (order,) = [f for f in _judged(report, "final history").findings if f.rule == "rule e"]
+    assert "reply 2 appears after speech 2" in order.detail
 
 
 def test_m2_a_reply_with_a_segment_still_open_has_no_place_it_is_held_to(barge):
@@ -1306,8 +1363,12 @@ def test_m2_fails_on_a_call_item_for_a_call_the_model_did_not_make(fixed):
     invented = {**shown(fixed, 2, "function_call"), "call_id": "call-9-1"}
     context(fixed, 2).append(invented)
     report = check(fixed)
-    assert rules(report, "M2") == ["rule f"]
-    assert "a call the model had not made" in report.results["M2"].failures[0].findings[0].detail
+    judged = _judged(report, "call 2")
+    assert judged.outcome == UNOBSERVABLE
+    assert report.lost() == ["M2/undeclared-context-transform"]
+    assert "synthetic tool call create_reservation ('call-9-1') the model never made" in (
+        judged.findings[0].detail
+    )
 
 
 @pytest.mark.parametrize("before_the_turn", [False, True])
@@ -1317,9 +1378,13 @@ def test_m2_a_call_the_model_makes_later_is_no_call_it_had_made(fixed, before_th
     items = context(fixed, 1)
     turn = next(n for n, i in enumerate(items) if i.get("role") == "user")
     items.insert(turn if before_the_turn else len(items), dict(shown(fixed, 2, "function_call")))
-    (failed,) = check(fixed).results["M2"].failures
-    assert failed.instance == {"context": "call 1"}
-    assert [f.rule for f in failed.findings] == ["rule f"]
+    report = check(fixed)
+    judged = _judged(report, "call 1")
+    assert judged.outcome == UNOBSERVABLE
+    assert [(f.rule, f.code) for f in judged.findings] == [
+        ("unobservable", "undeclared-context-transform")
+    ]
+    assert report.failures == ()
 
 
 def test_m2_fails_when_a_tool_call_comes_before_the_turn_it_was_made_for(fixed):
@@ -1443,9 +1508,10 @@ def test_m2_a_reply_inside_the_turn_it_answered_comes_before_the_end_of_that_tur
     turn, reply = items[2], remembered(fixed, 2)
     assert (turn["text"], items.index(reply)) == ("Book a table for six tonight.", 3)
     items[2:4] = [{**turn, "text": "Book a table"}, reply, {**turn, "text": "for six tonight."}]
-    (finding,) = _judged(check(fixed), "call 2").findings
-    assert finding.rule == "rule e"
+    findings = _judged(check(fixed), "call 2").findings
+    (finding,) = [f for f in findings if f.rule == "rule e"]
     assert "the reply of call 1 appears before speech 0, which it" in finding.detail
+    assert "rule a" in {f.rule for f in findings}
 
 
 def test_m2_a_reply_is_no_message_of_the_context_it_was_generated_from(barge):
@@ -1688,12 +1754,12 @@ def _noise_after_the_turn(events, start_us, timeout_us):
 @pytest.mark.parametrize(
     ("start_us", "timeout_us", "expected"),
     [
-        (6_050_000, 2_000_000, (PASS, 8_100_000)),  # the noise ends at 6.1 s
-        (6_050_000, 300_000, (FAIL, 6_400_000)),
-        (6_050_000, 0, (FAIL, 6_200_000)),
-        (6_050_000, None, (FAIL, 6_200_000)),  # Pipecat declares none: it resumes no reply
-        (6_199_999, 2_000_000, (PASS, 8_249_999)),
-        (6_200_000, 2_000_000, (FAIL, 6_200_000)),  # noise at the deadline is after it
+        (6_050_000, 2_000_000, (PASS, 8_600_000)),  # the noise ends at 6.1 s; chain adds 0.5 s
+        (6_050_000, 300_000, (FAIL, 6_900_000)),
+        (6_050_000, 0, (FAIL, 6_700_000)),
+        (6_050_000, None, (FAIL, 6_700_000)),  # Pipecat declares none: it resumes no reply
+        (6_699_999, 2_000_000, (PASS, 9_249_999)),
+        (6_700_000, 2_000_000, (FAIL, 6_700_000)),  # noise at the deadline is after it
     ],
 )
 def test_l1_a_turns_clock_restarts_after_noise_by_the_false_interruption_timeout(
@@ -1740,15 +1806,35 @@ def _without_tool_witness(events):
     return seal(kept)
 
 
+def _silent_tool_call(events, call=1, segment=1):
+    """Remove the spoken text of a tool-calling reply so only the tool round progresses it."""
+    out = _never_voiced(events, call=call, segment=segment)
+    for e in out:
+        if e["kind"] == "llm.response" and e["data"]["call"] == call:
+            e["data"]["text"] = ""
+            e["data"]["claims"] = []
+        elif e["kind"] in ("llm.request", "history.final"):
+            e["data"]["items"] = [
+                i
+                for i in e["data"]["items"]
+                if not (
+                    i.get("type") == "message"
+                    and i.get("role") == "assistant"
+                    and any(p.get("call") == call for p in i.get("parts", ()))
+                )
+            ]
+    return seal(out)
+
+
 def test_an_unwitnessed_tool_is_unobservable_not_a_failure(fixed):
-    report = check(_without_tool_witness(fixed))
+    report = check(_without_tool_witness(_silent_tool_call(fixed)))
     assert report.outcome("M2") == UNOBSERVABLE
     assert report.results["L1"].verdicts[0].outcome == UNOBSERVABLE
     assert report.failures == ()
 
 
 def test_l1_fails_when_a_witnessed_tool_is_never_called(fixed):
-    kept = [e for e in fixed if not e["kind"].startswith("tool.")]
+    kept = [e for e in _silent_tool_call(fixed) if not e["kind"].startswith("tool.")]
     for e in kept:
         if e["kind"] == "effect.requested":
             e["data"]["tool"] = None
@@ -1756,10 +1842,17 @@ def test_l1_fails_when_a_witnessed_tool_is_never_called(fixed):
             e["data"]["items"] = [
                 i for i in e["data"]["items"] if not i["type"].startswith("function_call")
             ]
-    report = check(seal(kept))
+    report = check(declare(kept, L1={"slack_us": 0}))
     (failed,) = report.results["L1"].failures
     assert failed.instance == {"speech": 0}
-    assert "round 1: every tool call is made: never happened" in failed.findings[0].detail
+    assert (
+        failed.findings[0].detail
+        == "the first word of a reply starts playing: never happened (deadline 4200000 us)"
+    )
+    assert any(
+        "round 1: requested tool(s) create_reservation never ran" in note
+        for note in report.results["L1"].notes
+    )
 
 
 def _silence_after(events, call):
@@ -1787,6 +1880,8 @@ def _silence_after(events, call):
         if e["kind"] == "tts.synthesized" and d["utterance"] == utterance:
             continue
         if e["kind"].startswith(("playout.", "sink.")) and d.get("segment") == segment:
+            continue
+        if _is_commit_of(e, call):
             continue
         if e["source"] == "framework":
             continue
@@ -1884,7 +1979,9 @@ def test_m1_a_reply_whose_audio_may_be_in_a_segment_that_never_started_has_nothi
 
 def test_l2_a_speech_the_vad_never_reported_holds_no_floor(barge):
     cut = barge.index(of(barge, "user.vad_start", 1))
-    result = check(seal([*barge[:cut], of(barge, "history.final"), barge[-1]])).results["L2"]
+    history = copy.deepcopy(of(barge, "history.final"))
+    history["data"]["items"] = history["data"]["items"][:4]
+    result = check(seal([*barge[:cut], history, barge[-1]])).results["L2"]
     assert [v.instance for v in result.verdicts] == [{"speech": 0}]
     assert result.notes == ("speech 1: the VAD never reported it, so it held no floor",)
 
@@ -1901,11 +1998,8 @@ def test_l2_a_speech_the_vad_did_not_report_in_a_run_that_went_on_holds_no_floor
     assert result.notes == ("speech 1: the VAD never reported it, so it held no floor",)
 
 
-SEEN = "a model call sees the turn"
-MADE = "round 1: every tool call is made"
-FINISHES = "round 1: every tool call finishes"
-FOLLOWS = "round 1: a further model call follows"
 AUDIO = "the first word of a reply starts playing"
+SILENCED = "a tool asked for silence"
 
 
 def _nothing_to_spare(events, **policy):
@@ -1941,50 +2035,40 @@ def _moved_together(events, moved, t_us):
 
 def test_l1_a_deadline_adds_the_delays_declared_on_the_chain_to_the_end_of_the_turn(affected):
     """The clock starts at 6.2 s and the turn can be over 0.3 s later. Reply 2 takes 0.3 s to
-    generate, 17 647 us to its first audio and 5.16 s to play."""
-    turn = _second_turn(_nothing_to_spare(affected))
+    generate, 17 647 us to its first audio and 5.16 s to play; when reply 2 is never voiced,
+    reply 3's deadline adds reply 2's chain delays and its own 0.3 s + 0.2 s."""
+    turn = _second_turn(_nothing_to_spare(copy.deepcopy(affected)))
     assert turn.outcome == PASS
-    assert _steps(turn) == [
-        (SEEN, 6_500_000, 6_500_000),
-        (MADE, 6_800_000, 6_800_000),
-        (FINISHES, 6_800_000, 11_977_647),
-        (FOLLOWS, 11_977_647, 11_977_647),
-        (AUDIO, 6_817_647, 6_817_647),
-    ]
-
-
-_REACHED_BY = {
-    SEEN: ("milestone 1", [("llm.request", 1), ("llm.response", 1)]),
-    MADE: (
-        "milestone 2",
-        [
-            ("tool.called", 1),
-            ("effect.requested", 1),
-            ("effect.committed", 1),
-            ("tool.returned", 1),
-        ],
-    ),
-    FINISHES: ("milestone 2", [("tool.returned", 1)]),
-    FOLLOWS: ("milestone 2", [("llm.request", 2), ("llm.response", 2)]),
-    AUDIO: ("milestone 3", [("playout.started", 1)]),
-}
+    assert _steps(turn) == [(AUDIO, 6_817_647, 6_817_647)]
+    chained = _second_turn(_never_voiced(_nothing_to_spare(affected), call=2, segment=2))
+    assert chained.outcome == PASS
+    assert _steps(chained) == [(AUDIO, 12_377_647, 12_660_000)]
 
 
 @pytest.mark.parametrize("late_us", [0, 1])
-@pytest.mark.parametrize("step", list(_REACHED_BY))
+@pytest.mark.parametrize("kind", ["direct", "chained", "silenced"])
 def test_l1_a_milestone_reached_at_its_deadline_is_met_and_one_microsecond_later_is_missed(
-    affected, step, late_us
+    affected, kind, late_us
 ):
     events = _nothing_to_spare(affected)
-    deadline = {name: due for name, _, due in _steps(_second_turn(events))}[step]
-    rule, reached_by = _REACHED_BY[step]
-    reached = [of(events, kind, n) for kind, n in reached_by]
-    turn = _second_turn(_moved_together(events, reached, deadline + late_us))
+    if kind == "direct":
+        step, target = AUDIO, of(events, "playout.started", 1)
+    elif kind == "chained":
+        events = _never_voiced(events, call=2, segment=2)
+        step, target = AUDIO, of(events, "playout.started", 1)
+    else:
+        for call in (2, 3):
+            events = _never_voiced(events, call=call, segment=call)
+        of(events, "tool.returned", 1)["data"]["expects_reply"] = False
+        step, target = SILENCED, of(events, "tool.returned", 1)
+    [(name, _, deadline)] = _steps(_second_turn(copy.deepcopy(events)))
+    assert name == step
+    turn = _second_turn(_moved(events, target, deadline + late_us))
     if late_us:
         said = f"{step}: happened 1 us after its deadline (deadline {deadline} us)"
-        assert _missed(turn) == [(rule, said)]
+        assert _missed(turn) == [("milestone 3", said)]
     else:
-        assert turn.outcome == PASS and (step, deadline, deadline) in _steps(turn)
+        assert turn.outcome == PASS and _steps(turn) == [(step, deadline, deadline)]
 
 
 def _second_tool(events, called_us):
@@ -2001,74 +2085,91 @@ def _second_tool(events, called_us):
 
 
 @pytest.mark.parametrize(
-    "called_us, returned_us, after_the_call, missed",
+    "returned_us, after_the_call, expected_deadline, diag",
     [
-        (6_800_000, 11_977_647, False, None),
-        (6_800_001, 6_800_001, False, (MADE, "happened 1 us after its deadline", 6_800_000)),
-        (6_800_000, 11_977_648, True, (FINISHES, "happened 1 us after its deadline", 11_977_647)),
-        (6_800_000, 11_977_647, True, (FOLLOWS, "never happened", 11_977_647)),
+        (11_977_647, False, 12_660_000, None),
+        (
+            11_977_647,
+            True,
+            7_000_000,
+            "round 1: no follow-up model call after tools returned",
+        ),
+        (
+            11_977_648,
+            True,
+            7_000_000,
+            "round 1: no follow-up model call after tools returned",
+        ),
     ],
 )
 def test_l1_a_round_of_two_tool_calls_is_held_to_the_later_of_them(
-    affected, called_us, returned_us, after_the_call, missed
+    affected, returned_us, after_the_call, expected_deadline, diag
 ):
-    """Model call 3 is requested at 11 977 647 us, the deadline of the round. The second tool's
-    return comes before that request in the ledger, or after it."""
-    events, returned = _second_tool(_nothing_to_spare(affected), called_us)
+    """Model call 3 is requested at 11 977 647 us. Reply 2 is never voiced, so reply 3 carries
+    the round's chain budget only when both tools in round 1 returned before call 3."""
+    events = _never_voiced(_nothing_to_spare(affected), call=2, segment=2)
+    events, returned = _second_tool(events, 6_800_000)
     request = next(e for e in events if e["kind"] == "llm.request" and e["data"]["call"] == 3)
     if returned_us == request["t_us"]:
         events = _beside(events, returned, request, after=after_the_call)
     else:
         events = _moved(events, returned, returned_us)
     assert (events.index(returned) > events.index(request)) == after_the_call
-    turn = _second_turn(events)
-    if missed is None:
-        assert turn.outcome == PASS and (FINISHES, returned_us, returned_us) in _steps(turn)
+    result = check(events).results["L1"]
+    (turn,) = [v for v in result.verdicts if v.instance == {"speech": 1}]
+    if diag is None:
+        assert turn.outcome == PASS and _steps(turn) == [(AUDIO, 12_377_647, expected_deadline)]
     else:
-        step, how, deadline = missed
-        assert _missed(turn) == [("milestone 2", f"{step}: {how} (deadline {deadline} us)")]
+        late = 12_377_647 - expected_deadline
+        said = f"{AUDIO}: happened {late} us after its deadline (deadline {expected_deadline} us)"
+        assert _missed(turn) == [("milestone 3", said)]
+        assert any(diag in note for note in result.notes)
 
 
 @pytest.mark.parametrize("outcome", [None, "tool.cancelled"])
 def test_l1_a_round_finishes_only_when_every_one_of_its_tool_calls_has(affected, outcome):
     """Of two tool calls, the second never returns, or is cancelled."""
-    events, returned = _second_tool(_nothing_to_spare(affected), 6_800_000)
+    events = _never_voiced(_nothing_to_spare(affected), call=2, segment=2)
+    events, returned = _second_tool(events, 6_800_000)
     if outcome is None:
         events.remove(returned)
     else:
         returned.update(kind=outcome, data={"tool": 3, "name": returned["data"]["name"]})
-    said = f"{FINISHES}: never happened (deadline 11977647 us)"
-    assert _missed(_second_turn(seal(events))) == [("milestone 2", said)]
+    result = check(seal(events)).results["L1"]
+    (turn,) = [v for v in result.verdicts if v.instance == {"speech": 1}]
+    said = f"{AUDIO}: happened 5377647 us after its deadline (deadline 7000000 us)"
+    assert _missed(turn) == [("milestone 3", said)]
+    assert any("round 1: tool(s) create_reservation did not finish" in n for n in result.notes)
 
 
 @pytest.mark.parametrize("late_us", [0, 1])
 def test_l1_a_call_the_framework_refused_is_made_when_the_model_finished_asking(affected, late_us):
     """No tool receives the second booking, and model call 3 is shown an error result for it.
-    Call 2 answers at 6.5 s and takes 0.3 s."""
-    events = _nothing_to_spare(affected)
+    Refusal lets the round complete so reply 3 carries the full chain budget."""
+    events = _never_voiced(_nothing_to_spare(affected), call=2, segment=2)
     for kind in ("tool.called", "effect.requested", "effect.committed", "tool.returned"):
         events.remove(of(events, kind, 1))
     shown(events, 3, "function_call_output")["is_error"] = True
-    turn = _second_turn(_moved(events, of(events, "llm.response", 1), 6_500_000 + late_us))
+    events = _moved(events, of(events, "playout.started", 1), 12_660_000 + late_us)
+    turn = _second_turn(events)
     if late_us:
-        said = f"{MADE}: happened 1 us after its deadline (deadline 6800000 us)"
-        assert _missed(turn) == [("milestone 2", said)]
+        said = f"{AUDIO}: happened 1 us after its deadline (deadline 12660000 us)"
+        assert _missed(turn) == [("milestone 3", said)]
     else:
-        assert turn.outcome == PASS
-        assert _steps(turn)[1:4] == [
-            (MADE, 6_800_000, 6_800_000),
-            (FINISHES, 6_800_000, 11_977_647),
-            (FOLLOWS, 11_977_647, 11_977_647),
-        ]
+        assert turn.outcome == PASS and _steps(turn) == [(AUDIO, 12_660_000, 12_660_000)]
 
 
-@pytest.mark.parametrize("max_steps, followed", [(0, []), (1, [MADE, FINISHES, FOLLOWS])])
+@pytest.mark.parametrize(
+    "max_steps, deadline, outcome",
+    [(0, 7_300_000, FAIL), (1, 12_660_000, PASS)],
+)
 def test_l1_follows_as_many_rounds_of_tool_calls_as_max_steps_and_no_more(
-    affected, max_steps, followed
+    affected, max_steps, deadline, outcome
 ):
-    turn = _second_turn(_nothing_to_spare(affected, max_steps=max_steps))
-    assert turn.outcome == PASS
-    assert [name for name, _, _ in _steps(turn)] == [SEEN, *followed, AUDIO]
+    events = _never_voiced(_nothing_to_spare(affected, max_steps=max_steps), call=2, segment=2)
+    turn = _second_turn(events)
+    assert turn.outcome == outcome
+    assert _steps(turn) == [(AUDIO, 12_377_647, deadline)]
 
 
 @pytest.mark.parametrize("slack_us, late_us", [(5_077_647, 0), (5_077_646, 1)])
@@ -2105,10 +2206,10 @@ def test_l1_the_clock_starts_at_the_later_of_the_end_of_the_speech_and_its_trans
     events = _moved(barge, of(barge, "user.transcript_final", 1), 6_000_000 + off_us)
     turn = _second_turn(events)
     assert turn.measures["clock_start_us"] == clock_us
-    assert _steps(turn)[0] == (SEEN, 6_500_000, clock_us + 2_000_000)
+    assert _steps(turn) == [(AUDIO, 7_000_000, clock_us + 2_500_000)]
 
 
-@pytest.mark.parametrize("start_us, carried", [(6_199_999, True), (6_200_000, False)])
+@pytest.mark.parametrize("start_us, carried", [(6_699_999, True), (6_700_000, False)])
 def test_l1_a_speech_that_starts_at_the_deadline_does_not_carry_the_obligation(
     barge, start_us, carried
 ):
@@ -2118,13 +2219,13 @@ def test_l1_a_speech_that_starts_at_the_deadline_does_not_carry_the_obligation(
         (note,) = result.notes
         assert note.startswith("speech 1: the user spoke again before a response was due;")
     else:
-        said = f"{SEEN}: happened 300000 us after its deadline (deadline 6200000 us)"
-        assert _missed(result.verdicts[1]) == [("milestone 1", said)] and not result.notes
+        said = f"{AUDIO}: happened 300000 us after its deadline (deadline 6700000 us)"
+        assert _missed(result.verdicts[1]) == [("milestone 3", said)] and not result.notes
 
 
-@pytest.mark.parametrize("left_us, excused", [(6_199_999, True), (6_200_000, False)])
+@pytest.mark.parametrize("left_us, excused", [(6_699_999, True), (6_700_000, False)])
 def test_l1_a_user_who_hangs_up_at_the_deadline_was_owed_the_milestone(barge, left_us, excused):
-    """The model call for speech 1 is due at 6.2 s and is made at 6.5 s."""
+    """The first audio for speech 1 is due at 6.7 s and starts at 7.0 s (after the hangup)."""
     barge[0]["data"]["scenario"]["hangup_us"] = left_us
     hangup = {**of(barge, "user.origin"), "kind": "user.hangup", "data": {}}
     result = check(_moved([*_over_at_once(barge), hangup], hangup, left_us)).results["L1"]
@@ -2132,8 +2233,11 @@ def test_l1_a_user_who_hangs_up_at_the_deadline_was_owed_the_milestone(barge, le
         assert [v.instance for v in result.verdicts] == [{"speech": 0}]
         assert result.notes == ("speech 1: the user hung up before a response was due",)
     else:
-        said = f"{SEEN}: happened 300000 us after its deadline (deadline 6200000 us)"
-        assert _missed(result.verdicts[1]) == [("milestone 1", said)] and not result.notes
+        said = f"{AUDIO}: never happened (deadline 6700000 us)"
+        assert _missed(result.verdicts[1]) == [("milestone 3", said)]
+        assert result.notes == (
+            "speech 1 diagnostic: a response was generated but no audio became audible at the sink",
+        )
 
 
 @pytest.mark.parametrize("after", [False, True])
@@ -2147,14 +2251,22 @@ def test_a_transcript_delivered_as_a_model_call_is_requested_is_in_its_context_i
     if after:
         assert [v.instance for v in report.results["M2"].failures] == [{"context": "call 1"}]
         assert rules(report, "M2") == ["rule a"]
-        said = f"{SEEN}: never happened (deadline 4700000 us)"
-        assert _missed(first) == [("milestone 1", said)]
+        said = f"{AUDIO}: never happened (deadline 4900000 us)"
+        assert _missed(first) == [("milestone 3", said)]
     else:
         assert report.outcome("M2") == PASS and first.outcome == PASS
 
 
 def _message(role, text):
-    return {"type": "message", "id": None, "role": role, "text": text, "interrupted": False}
+    extra = {"speeches": []} if role == "user" else {"parts": []} if role == "assistant" else {}
+    return {
+        "type": "message",
+        "id": None,
+        "role": role,
+        "text": text,
+        "interrupted": False,
+        **extra,
+    }
 
 
 EARLIER = [_message("user", "Hi, I called earlier."), _message("assistant", "Welcome back.")]
@@ -2177,9 +2289,11 @@ def test_the_history_an_agent_started_with_is_left_out_of_every_context():
     events = load("1.8.13", "book_then_interrupt")
     assert check(events).outcomes()["M2"] == PASS
     unrecorded = check(_seeded(events, recorded=False))
-    assert {v.contract for v in unrecorded.failures} == {"M2", "L1"}
+    assert unrecorded.valid and unrecorded.outcome("M2") == UNOBSERVABLE
+    assert unrecorded.lost() == ["M2/undeclared-context-transform"]
     recorded = check(_seeded(events, recorded=True))
-    assert recorded.valid and recorded.outcomes() == check(events).outcomes()
+    assert recorded.valid and recorded.lost() == []
+    assert recorded.outcomes() == check(events).outcomes()
 
 
 def test_a_turn_the_final_history_holds_twice_is_found_behind_an_earlier_turn_of_its_words():
@@ -2187,14 +2301,14 @@ def test_a_turn_the_final_history_holds_twice_is_found_behind_an_earlier_turn_of
     final = of(events, "history.final")["data"]["items"]
     at = next(n for n, item in enumerate(final) if item.get("role") == "user")
     final.insert(at, dict(final[at]))  # the framework keeps the user's turn twice
-    assert rules(check(seal(copy.deepcopy(events))), "M2") == ["rule a", "rule b"]
-    earlier = {**final[at], "id": "item_earlier"}  # an earlier call's turn, in the same words
-    events[0]["data"]["scenario"]["history"] = [earlier]
+    assert rules(check(seal(copy.deepcopy(events))), "M2") == ["rule a"]
+    earlier = {**final[at], "id": "item_earlier", "speeches": []}  # an earlier call's turn
+    events[0]["data"]["scenario"]["history"] = [{**earlier, "id": None}]
     for e in events:
         if e["kind"] == "llm.request":  # the model is shown it, the final history is not
             items = e["data"]["items"]
             items.insert(next(n for n, i in enumerate(items) if i.get("role") != "system"), earlier)
-    assert rules(check(seal(events)), "M2") == ["rule a", "rule b"]
+    assert rules(check(seal(events)), "M2") == ["rule a"]
 
 
 def test_each_item_of_the_starting_history_takes_out_the_first_like_it_in_order():
@@ -2309,14 +2423,8 @@ def test_m2_a_tool_that_ran_without_a_call_id_is_lost_only_where_the_model_asked
     "declared,extra", [({"create_reservation": 3_000_000}, 3_000_000), ({"other": 9_000_000}, 0)]
 )
 def test_l1_only_the_called_tools_wait_extends_the_finish_deadline(affected, declared, extra):
-    steps = _steps(_second_turn(_nothing_to_spare(affected, tool_wait_us=declared)))
-    assert [(name, due) for name, _, due in steps] == [
-        (SEEN, 6_500_000),
-        (MADE, 6_800_000),
-        (FINISHES, 11_977_647 + extra),
-        (FOLLOWS, 11_977_647 + extra),
-        (AUDIO, 6_817_647),
-    ]
+    events = _never_voiced(_nothing_to_spare(affected, tool_wait_us=declared), call=2, segment=2)
+    assert _steps(_second_turn(events)) == [(AUDIO, 12_377_647, 12_660_000 + extra)]
 
 
 @pytest.mark.parametrize("bad", [{"t": True}, {"": 1}, {"t": -1}, {"t": 0.5}, []])

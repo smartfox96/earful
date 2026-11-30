@@ -304,7 +304,7 @@ def test_a_failed_verdict_is_shown_with_its_finding_and_links_to_its_evidence():
     assert "rule : 2 durable effects for 'book-table-1'; the scenario authorized 1" in doc.text
     inside = doc.within[f"d{number}"]
     assert f"#v{number}" in inside and f"#f{number}-1" in inside
-    assert failed.evidence == (17, 18, 44, 45)
+    assert failed.evidence == (17, 18, 45, 46)
     for seq in failed.evidence:
         assert f"#t{seq}" in inside
     # The highlight is CSS on the link's target, with no script.
@@ -335,7 +335,7 @@ def test_a_passing_run_says_so_and_keeps_what_was_not_exercised_apart():
 
 
 def split_reading(events):
-    """A hand-made report with an unobservable verdict that another reading makes worse."""
+    """A hand-made report with an unobservable verdict, custom flag, and contract note."""
     unseen = Verdict(
         contract="M1",
         instance={"reply": 1},
@@ -344,7 +344,7 @@ def split_reading(events):
         findings=(Finding("unobservable", "the segment never finished", (17,)),),
         evidence=(11, 17),
         witnesses=("llm", "sink"),
-        flags=("most_favourable_reading", "reading_split", "a_flag_of_the_future"),
+        flags=("a_flag_of_the_future",),
     )
     passed = Verdict("M2", {"context": "call 1"}, PASS, "call 1 shows it", evidence=(10,))
     results = {
@@ -353,12 +353,12 @@ def split_reading(events):
             UNOBSERVABLE,
             {"ahead_us": 1},
             (unseen,),
-            ("another reading judges reply 2, which this one does not: fail",),
+            ("a note from the checker on reply 2",),
         ),
         "M2": ContractResult("M2", PASS, {}, (passed,)),
         "L2": ContractResult("L2", NOT_EXERCISED, {}),
     }
-    return Report(events[0]["run"], True, (), results, reading={2: 2}, readings=2)
+    return Report(events[0]["run"], True, (), results)
 
 
 def test_unobservable_and_a_split_reading_are_shown():
@@ -371,12 +371,8 @@ def test_unobservable_and_a_split_reading_are_shown():
     assert "M1 Played vs. remembered unobservable" in doc.text
     assert "unobservable reply 1 : what was played of reply 1 is not known" in doc.text
     assert "unobservable : the segment never finished" in doc.text
-    assert "reading_split Another reading of the ledger gives this instance a worse outcome" in (
-        doc.text
-    )
     assert "a_flag_of_the_future A qualification the checker attached" in doc.text
-    assert "Note. another reading judges reply 2, which this one does not: fail" in doc.text
-    assert "The ledger allows 2 readings" in doc.text and "utterance 2 as call 2" in doc.text
+    assert "Note. a note from the checker on reply 2" in doc.text
     assert {"st-unob", "st-pass", "st-none"} <= set(doc.timeline)
     assert "st-fail" not in doc.timeline
     classes = {c for _tag, attrs in doc.tags for c in (attrs.get("class") or "").split()}
@@ -446,7 +442,7 @@ def test_synthesis_and_the_model_are_drawn_from_their_own_times():
     events = golden("lk-1.8.12.barge_in_mid_word")
     doc = well_formed(report.render(events))
     assert "first token +0.100 s, end +0.400 s" in doc.text
-    assert "utterance 1: reply of call 1 (unique), 29 words" in doc.text
+    assert "utterance 1: reply of call 1, 29 words" in doc.text
     assert {"wait-model", "tick-model", "wait-voice", "tick-voice"} <= set(doc.timeline)
 
 

@@ -814,11 +814,11 @@ def test_a_fault_is_data_for_one_write():
         )[0]
     )
     assert (
-        "how long the caller waits"
+        "requires a wait/delay in microseconds"
         in cases.validate(a_case(BOOK, faults=[fault("backend.timeout")]))[0]
     )
     assert (
-        "an error does not"
+        "backend.error must omit it"
         in cases.validate(a_case(BOOK, faults=[fault("backend.error", 1, 5)]))[0]
     )
     assert "is not one of" in cases.validate(a_case(BOOK, faults=[fault("backend.explode")]))[0]

@@ -6,11 +6,14 @@ A voice agent can sound fine in a demo and still book a table twice or keep talk
 the caller. These failures live in timing: an interruption that lands while a tool is
 running, a write that commits after its caller gave up.
 
-Earful runs a LiveKit `AgentSession` or a Pipecat pipeline on a virtual clock against a scripted
-user, a scripted model, a scripted voice and a fake backend, and records everything that happened
-in a ledger. It checks seven contracts against that ledger, searches the timings and
-backend faults near your scenario for a run that breaks one, and reduces what it finds to
-a small case that replays the same way every time.
+Earful runs a LiveKit `AgentSession` or a Pipecat pipeline — from an agent/bot factory or
+your unmodified `entrypoint(ctx)` / `run_bot(transport, runner_args)` — on a virtual clock
+against a scripted user, model, voice (or realtime speech-to-speech server) and fake
+backend, and records everything that happened in a ledger. It checks seven contracts plus
+custom temporal expectations (`expect`) and zero-config metamorphic relations
+(`metamorphic`), searches nearby timings, backend faults and provider faults for a run
+that breaks one, compares implementations or framework releases (`earful diff`), and
+reduces what it finds to a small case that replays the same way every time.
 
 [![The report of a failing run. The timeline shows one table booked twice: the first write commits after its caller stopped waiting, and the retry commits a second.](https://raw.githubusercontent.com/smartfox96/earful/main/docs/img/report-booking.png)](https://smartfox96.github.io/earful/booking.html)
 
@@ -267,13 +270,29 @@ Each contract is decided from the ledger alone ([`docs/contracts.md`](https://gi
 | A3 | Truthful confirmation | The user hears that something succeeded before the backend recorded it |
 | M1 | Played vs. remembered | What the agent remembers saying is not what was played |
 | M2 | Turn integrity | A model call is not shown the conversation that happened |
-| L1 | Progress | A turn that is owed a reply does not get one in time |
+| L1 | Progress | A turn that is owed a reply does not get one in time, or the run stalls before settling |
 | L2 | Interruption | The agent is audible while the user holds the floor |
 
 A verdict is pass or fail, or, when it cannot be judged, not exercised (nothing to judge)
 or unobservable (evidence lost), with a code that says why. A failed contract is evidence about one run
 against what the test declared. `docs/contracts.md` says how to decide whether it is
 a defect of the framework, of the application or of the test.
+
+Beyond single-scenario contract checks:
+
+- **Unmodified entrypoints and realtime speech-to-speech:** pass `entrypoint=` to `Case`
+  to run your real `entrypoint(ctx)` (LiveKit, including `RealtimeModel`) or
+  `run_bot(transport, runner_args)` (Pipecat, including `OpenAIRealtimeLLMService`) inside
+  an in-memory room or transport with providers substituted in place.
+- **Declared context transforms (`ContextPolicy`, `mark_context`):** tell M1 and M2 about
+  sliding windows, PII redaction, synthetic turns/tools, compacted tool outputs or fresh
+  handoffs so intentional transforms stay distinct from dropped turns.
+- **Temporal expectations (`expect`), provider faults, metamorphic checks and diffs:** add
+  domain rules over ledger traces with `expect(...)`, inject STT/TTS/end-of-turn faults
+  with `--fault-profile providers` or `--fault-profile all`, run zero-config
+  `noise-invariance` and `retry-idempotency` sweeps with `metamorphic` / `--metamorphic`,
+  and find regressions across two scenarios, ledgers or Python environments with
+  `earful diff`.
 
 ## What it is not
 
@@ -313,16 +332,16 @@ and what CI runs for each.
 
 | Page | What it covers |
 | --- | --- |
-| [`docs/testing.md`](https://github.com/smartfox96/earful/blob/main/docs/testing.md) | Writing a test: the scenario, the scripted model, side effects, pytest, the command line, the real clock |
-| [`docs/pipecat.md`](https://github.com/smartfox96/earful/blob/main/docs/pipecat.md) | Running a Pipecat scenario, registering tools and configuring turn detection |
+| [`docs/testing.md`](https://github.com/smartfox96/earful/blob/main/docs/testing.md) | Writing a test: scenarios, entrypoints, realtime, `expect`, `ContextPolicy`, pytest, the command line, the real clock |
+| [`docs/pipecat.md`](https://github.com/smartfox96/earful/blob/main/docs/pipecat.md) | Running a Pipecat scenario, unmodified `run_bot` entrypoints, realtime and turn detection |
 | [`docs/scripting.md`](https://github.com/smartfox96/earful/blob/main/docs/scripting.md) | Scripting the model so it behaves as a real one does: retries, replies that only call a tool, cancellations |
 | [`docs/adapters.md`](https://github.com/smartfox96/earful/blob/main/docs/adapters.md) | Writing an adapter for another framework |
 | [`docs/api.md`](https://github.com/smartfox96/earful/blob/main/docs/api.md) | Every public name, the `earful` command's options and the pytest plugin |
 | [`docs/troubleshooting.md`](https://github.com/smartfox96/earful/blob/main/docs/troubleshooting.md) | The messages Earful prints, with the cause of each and what to do |
 | [`docs/report.md`](https://github.com/smartfox96/earful/blob/main/docs/report.md) | The HTML report, lane by lane |
-| [`docs/contracts.md`](https://github.com/smartfox96/earful/blob/main/docs/contracts.md) | The seven contracts, their evidence and their policies |
-| [`docs/search.md`](https://github.com/smartfox96/earful/blob/main/docs/search.md) | The search, the reduction of a failing case, and the bundle that is kept |
-| [`docs/ledger.md`](https://github.com/smartfox96/earful/blob/main/docs/ledger.md) | Every event in a ledger, and what makes a run valid |
+| [`docs/contracts.md`](https://github.com/smartfox96/earful/blob/main/docs/contracts.md) | The seven contracts, `expect`, `metamorphic`, `diff`, their evidence and their policies |
+| [`docs/search.md`](https://github.com/smartfox96/earful/blob/main/docs/search.md) | The search, backend and provider faults, reduction of a failing case, and the bundle that is kept |
+| [`docs/ledger.md`](https://github.com/smartfox96/earful/blob/main/docs/ledger.md) | Every event in an `earful.ledger/2` ledger, explicit lineage, and what makes a run valid |
 | [`docs/compatibility.md`](https://github.com/smartfox96/earful/blob/main/docs/compatibility.md) | Supported releases and what is tested |
 | [`docs/limits.md`](https://github.com/smartfox96/earful/blob/main/docs/limits.md) | What Earful does not do and what it cannot see |
 | [`docs/glossary.md`](https://github.com/smartfox96/earful/blob/main/docs/glossary.md) | The terms the pages, the command and the reports use |
@@ -330,14 +349,16 @@ and what CI runs for each.
 
 ## Layout
 
-- `src/earful/core/` is the portable part: ledger, validator, contract checker, effect
-  backend, case format, search, shrinker, bundle, report. It imports no framework.
-- `src/earful/scripted/` is what every adapter shares: the virtual clock, and the
-  scripted user, model and voice. It imports no framework either.
-- `src/earful/livekit/` is the LiveKit adapter: scripted providers, tool witness, clocked
-  sink, harness.
-- `src/earful/pipecat/` runs scripted providers and a clocked output transport through a
-  Pipecat pipeline.
+- `src/earful/core/` is the portable part: ledger (`earful.ledger/2`), validator, contract
+  checker (`earful.contracts/3`), `ContextPolicy`, temporal expectations (`expect`),
+  metamorphic checks, differential search, effect backend, case format, search, shrinker,
+  bundle, report. It imports no framework.
+- `src/earful/scripted/` is what every adapter shares: the virtual clock and deterministic
+  entropy, scripted user, model, voice and realtime server. It imports no framework either.
+- `src/earful/livekit/` is the LiveKit adapter: scripted providers, in-memory entrypoint
+  container, realtime bridge, tool witness, clocked sink, harness.
+- `src/earful/pipecat/` runs scripted providers, in-memory `run_bot` entrypoints, realtime
+  bridge and a clocked output transport through a Pipecat pipeline.
 - `examples/` holds the quickstart and the same bot for Pipecat. `tests/golden/` and
   `tests/bundles/` hold the reference ledgers and the two kept failures.
 

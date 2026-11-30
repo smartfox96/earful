@@ -684,10 +684,10 @@ def test_replay_says_what_it_could_not_verify_and_which_earful_kept_the_bundle(
     assert (outcome["kept_with_earful"], outcome["replayed_with_earful"]) == ("0.0.1", __version__)
     # A bundle kept under the contracts of 0.1.1 is replayed, and judged by today's.
     assert "kept under" not in out
-    assert outcome["kept_under_contracts"] == outcome["judged_by_contracts"] == "earful.contracts/2"
+    assert outcome["kept_under_contracts"] == outcome["judged_by_contracts"] == "earful.contracts/3"
     manifest["formats"]["contracts"] = "earful.contracts/1"
     out, outcome = replayed("0.1.1", digests=True)
-    assert "  kept under earful.contracts/1, judged here by earful.contracts/2\n" in out
+    assert "  kept under earful.contracts/1, judged here by earful.contracts/3\n" in out
     assert outcome["kept_under_contracts"] == "earful.contracts/1"
 
 
@@ -759,7 +759,9 @@ def test_a_search_asked_for_a_fault_or_a_variable_there_is_not_is_told_which_the
     status, _, err = earful(capsys, "search", "breaks:host", "--faults", "backend.melts")
     assert status == REFUSED and err == (
         "earful: unknown faults ['backend.melts']; choose from "
-        "['backend.error', 'backend.timeout', 'backend.drop']\n"
+        "['backend.error', 'backend.timeout', 'backend.drop', "
+        "'stt.trailing_interim', 'stt.revise', 'tts.drop_word_events', "
+        "'tts.reconnect_delay', 'turn.early_eou', 'turn.late_eou']\n"
     )
     status, _, err = earful(capsys, "search", "breaks:host", "--variables", "speech.colour")
     assert status == REFUSED and err.startswith(

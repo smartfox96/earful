@@ -235,7 +235,7 @@ def test_timed_parties_deliver_their_events_without_framework_scheduling():
         ),
         (
             {"faults": [Fault("backend.timeout", 1), Fault("backend.error", 1)], "hangup": 1},
-            "how long the caller waits",
+            "requires a wait/delay in seconds",
         ),
     ],
 )

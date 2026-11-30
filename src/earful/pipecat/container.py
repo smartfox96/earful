@@ -260,6 +260,7 @@ class VirtualizedPipeline:
     vad_stop_secs: float
     session_override: dict[str, Any]
     options: dict[str, Any]
+    realtime_service: Any = None
 
 
 def virtualize_pipeline(
@@ -280,12 +281,15 @@ def virtualize_pipeline(
     outer = seams.worker_pipeline(worker)
     all_procs = list(_walk_processors(outer))
 
-    for proc in all_procs:
-        if seams.is_realtime_llm(proc):
+    realtime_procs = [p for p in all_procs if seams.is_realtime_llm(p)]
+    realtime_service: Any = None
+    if realtime_procs:
+        if not seams.is_openai_realtime_llm(realtime_procs[0]):
             raise CaseRefused(
-                f"{type(proc).__name__} is a speech-to-speech model; "
-                "Earful scripts separate recognition, model and voice services"
+                f"{type(realtime_procs[0]).__name__} is an unsupported speech-to-speech model; "
+                "Earful supports OpenAIRealtimeLLMService for realtime pipelines"
             )
+        realtime_service = realtime_procs[0]
 
     if not any(p is user_input for p in all_procs):
         raise CaseRefused("entrypoint pipeline does not include transport.input()")
@@ -310,43 +314,49 @@ def virtualize_pipeline(
         )
 
     substituted: dict[str, str] = {}
-
-    # Replace STT, LLM, TTS, and any standalone VADProcessor in place.
-    app_stts = [p for p in all_procs if isinstance(p, STTService) and p is not stt]
-    app_llms = [p for p in all_procs if isinstance(p, LLMService) and p is not model]
-    app_ttss = [p for p in all_procs if isinstance(p, TTSService) and p is not voice]
     vad_procs = [p for p in all_procs if isinstance(p, VADProcessor)]
 
-    if app_stts:
-        primary_stt = app_stts[0]
-        substituted["stt"] = describe_service(primary_stt)
-        seams.copy_event_handlers(primary_stt, stt)
-        seams.replace_in_pipeline(outer, primary_stt, stt)
-        for extra_stt in app_stts[1:]:
-            seams.replace_in_pipeline(outer, extra_stt, _PassThrough())
-    elif not any(p is stt for p in all_procs):
-        seams.insert_after_in_pipeline(outer, user_input, stt)
+    if realtime_service is not None:
+        substituted["realtime_llm"] = describe_service(realtime_service)
+        seams.zero_realtime_handoff_delay(user_agg)
+        if not seams.realtime_turn_detection_disabled(realtime_service):
+            user_input.disable_local_vad()
+    else:
+        # Replace STT, LLM, TTS, and any standalone VADProcessor in place.
+        app_stts = [p for p in all_procs if isinstance(p, STTService) and p is not stt]
+        app_llms = [p for p in all_procs if isinstance(p, LLMService) and p is not model]
+        app_ttss = [p for p in all_procs if isinstance(p, TTSService) and p is not voice]
 
-    if app_llms:
-        primary_llm = app_llms[0]
-        substituted["llm"] = describe_service(primary_llm)
-        seams.copy_llm_functions(primary_llm, model)
-        seams.copy_event_handlers(primary_llm, model)
-        seams.replace_in_pipeline(outer, primary_llm, model)
-        _forward_llm(primary_llm, model)
-    elif not any(p is model for p in all_procs):
-        raise CaseRefused("entrypoint pipeline does not include an LLMService")
+        if app_stts:
+            primary_stt = app_stts[0]
+            substituted["stt"] = describe_service(primary_stt)
+            seams.copy_event_handlers(primary_stt, stt)
+            seams.replace_in_pipeline(outer, primary_stt, stt)
+            for extra_stt in app_stts[1:]:
+                seams.replace_in_pipeline(outer, extra_stt, _PassThrough())
+        elif not any(p is stt for p in all_procs):
+            seams.insert_after_in_pipeline(outer, user_input, stt)
 
-    if app_ttss:
-        primary_tts = app_ttss[0]
-        substituted["tts"] = describe_service(primary_tts)
-        for text_type, transform in seams.tts_text_transforms(primary_tts):
-            voice.add_text_transformer(transform, text_type)
-        seams.copy_event_handlers(primary_tts, voice)
-        seams.replace_in_pipeline(outer, primary_tts, voice)
-        _forward_tts(primary_tts, voice)
-    elif not any(p is voice for p in all_procs):
-        seams.insert_after_in_pipeline(outer, model, voice)
+        if app_llms:
+            primary_llm = app_llms[0]
+            substituted["llm"] = describe_service(primary_llm)
+            seams.copy_llm_functions(primary_llm, model)
+            seams.copy_event_handlers(primary_llm, model)
+            seams.replace_in_pipeline(outer, primary_llm, model)
+            _forward_llm(primary_llm, model)
+        elif not any(p is model for p in all_procs):
+            raise CaseRefused("entrypoint pipeline does not include an LLMService")
+
+        if app_ttss:
+            primary_tts = app_ttss[0]
+            substituted["tts"] = describe_service(primary_tts)
+            for text_type, transform in seams.tts_text_transforms(primary_tts):
+                voice.add_text_transformer(transform, text_type)
+            seams.copy_event_handlers(primary_tts, voice)
+            seams.replace_in_pipeline(outer, primary_tts, voice)
+            _forward_tts(primary_tts, voice)
+        elif not any(p is voice for p in all_procs):
+            seams.insert_after_in_pipeline(outer, model, voice)
 
     for vad_proc in vad_procs:
         if "vad" not in substituted:
@@ -417,6 +427,7 @@ def virtualize_pipeline(
         vad_stop_secs=vad_stop,
         session_override=session_override,
         options=options,
+        realtime_service=realtime_service,
     )
 
 

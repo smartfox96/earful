@@ -42,6 +42,7 @@ class Walk:
     paused: set[int] = field(default_factory=set)
     finished: set[int] = field(default_factory=set)
     playouts: list[Event] = field(default_factory=list)
+    truncations: list[Event] = field(default_factory=list)
     delivered: set[int] = field(default_factory=set)  # speeches whose final transcript came
     contexts: list[tuple[Event, list[dict[str, Any]]]] = field(default_factory=list)
 
@@ -226,12 +227,17 @@ def _playout_finished(walk: Walk, e: Event, where: str) -> None:
         errors.append(f"{where}: completion times must be in order and no later than the event")
 
 
+def _realtime_truncated(walk: Walk, e: Event, where: str) -> None:
+    walk.truncations.append(e)
+
+
 BY_KIND: dict[str, Callable[[Walk, Event, str], None]] = {
     "user.vad_start": _user_event,
     "user.vad_end": _user_event,
     "user.transcript_final": _user_event,
     "llm.request": _llm_request,
     "llm.response": _llm_response,
+    "realtime.truncated": _realtime_truncated,
     "memory.committed": _committed,
     "history.final": _items,
     "tts.synthesized": _tts_synthesized,
@@ -274,6 +280,12 @@ def check_references(walk: Walk) -> None:
                 said = synthesis[number]["data"]
                 if e["t_us"] < said["started_us"] + said["ttfb_us"]:
                     errors.append(f"{where}: playout precedes the utterance's first audio")
+    for e in walk.truncations:
+        d, where = e["data"], locate(e["seq"], e)
+        if d["call"] is not None and d["call"] not in walk.requests:
+            errors.append(f"{where}: call {d['call']} was never requested")
+        if d["utterance"] is not None and d["utterance"] not in synthesis:
+            errors.append(f"{where}: utterance {d['utterance']} was never synthesized")
     for e, items in walk.contexts:
         _check_said(walk, e, items)
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -258,18 +260,24 @@ def test_ledger_v2_validates_and_checks_cleanly():
 
 
 def test_v1_ledger_is_refused_in_one_line_across_check_report_and_replay(tmp_path: Path, capsys):
-    golden_v1 = (
-        Path(__file__).parent / "golden" / "lk-1.8.12.book_then_interrupt.ledger.normalized.jsonl"
-    )
-    assert golden_v1.exists()
-    for cmd in (["check", str(golden_v1)], ["report", str(golden_v1)]):
+    v1_events = [{**e, "schema": "earful.ledger/1"} for e in _v2_ledger()]
+    v1_file = tmp_path / "legacy.ledger.jsonl"
+    write_jsonl(v1_events, v1_file)
+    for cmd in (["check", str(v1_file)], ["report", str(v1_file)]):
         status = main(cmd)
         err = capsys.readouterr().err.strip()
         assert status == REFUSED
         assert len(err.splitlines()) == 1
         assert "earful.ledger/1" in err and "0.3.3" in err
 
-    bundle_v1 = Path(__file__).parent / "bundles" / "lk-1.5.6.book_then_interrupt.A2-rule"
+    src_bundle = Path(__file__).parent / "bundles" / "lk-1.5.6.book_then_interrupt.A2-rule"
+    bundle_v1 = tmp_path / "legacy_bundle"
+    shutil.copytree(src_bundle, bundle_v1)
+    manifest_path = bundle_v1 / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["formats"]["ledger"] = "earful.ledger/1"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    write_jsonl(v1_events, bundle_v1 / "minimal.ledger.jsonl")
     status = main(["replay", str(bundle_v1)])
     err = capsys.readouterr().err.strip()
     assert status == REFUSED

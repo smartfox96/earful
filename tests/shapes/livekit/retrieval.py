@@ -31,4 +31,4 @@ def case() -> Case:
 
 
 SHOULD = judged(M1="pass", M2="pass", L1="pass")
-DEFECT = judged(M2="unobservable")
+DEFECT = judged(M1="unobservable", M2="unobservable")

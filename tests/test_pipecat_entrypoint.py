@@ -46,7 +46,6 @@ from pipecat.transports.base_transport import BaseTransport
 import earful.pipecat as pc
 from earful.core.checker import FAIL, PASS, UNOBSERVABLE, check
 from earful.core.ledger import session_scope
-from earful.core.search import CaseRefused
 
 
 class _ExampleSTTService(STTService):
@@ -449,8 +448,8 @@ def test_catch_all_function_handler_with_named_effect_declarations():
     assert committed == ["table"]
 
 
-def test_realtime_llm_service_is_refused_with_exact_runtime_class_name():
-    """Realtime speech-to-speech LLM services are refused with their runtime class name."""
+def test_realtime_llm_service_runs_in_memory_and_records_substitution():
+    """OpenAIRealtimeLLMService runs in-memory on VirtualTimeLoop and records realtime_llm."""
 
     async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
         llm = OpenAIRealtimeLLMService(api_key=os.environ["OPENAI_API_KEY"])
@@ -462,13 +461,18 @@ def test_realtime_llm_service_is_refused_with_exact_runtime_class_name():
         await runner.run(task)
 
     case = pc.Case(
-        name="realtime-refusal",
+        name="realtime-in-memory",
         entrypoint=run_bot,
         speeches=[pc.UserSpeech(start=0.5, end=1.5, transcript="Hi.")],
         policy=pc.ScriptedModel().otherwise(say="Hello."),
     )
-    with pytest.raises(CaseRefused, match="OpenAIRealtimeLLMService"):
-        pc.run(case)
+    result = pc.run(case)
+    assert not result.invalid, result.invalid
+    _assert_all_pass(result.ledger.events)
+    assert (
+        "OpenAIRealtimeLLMService"
+        in result.ledger.events[0]["data"]["scenario"]["substituted"]["realtime_llm"]
+    )
 
 
 async def _module_ref_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:

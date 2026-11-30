@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import typing
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -245,7 +246,35 @@ def watch_activity_updates(session: Any, on_agent: Callable[[lk.Agent], None]) -
 
 
 def is_realtime_model(provider: object) -> bool:
-    return isinstance(provider, lk_llm.RealtimeModel)
+    if isinstance(provider, lk_llm.RealtimeModel):
+        return True
+    duplex = getattr(lk_llm, "DuplexModel", None)
+    if duplex is not None and isinstance(provider, duplex):
+        return True
+    if isinstance(provider, str):
+        inf = getattr(lk, "inference", None)
+        for checker in ("is_realtime_model", "is_duplex_model"):
+            fn = getattr(inf, checker, None)
+            if callable(fn) and fn(provider):
+                return True
+        low = provider.lower()
+        return any(tok in low for tok in ("realtime", "-live", "gpt-live", "grok-voice"))
+    return False
+
+
+def realtime_capabilities(**kwargs: Any) -> lk_llm.RealtimeCapabilities:
+    """Build ``RealtimeCapabilities`` keeping only fields supported by this release."""
+    allowed = {f.name for f in dataclasses.fields(lk_llm.RealtimeCapabilities)}
+    return lk_llm.RealtimeCapabilities(**{k: v for k, v in kwargs.items() if k in allowed})
+
+
+def input_transcription_completed(
+    *, item_id: str, transcript: str, is_final: bool
+) -> lk_llm.InputTranscriptionCompleted:
+    """Build ``InputTranscriptionCompleted`` safely across livekit-agents releases."""
+    return lk_llm.InputTranscriptionCompleted(
+        item_id=item_id, transcript=transcript, is_final=is_final
+    )
 
 
 def provider_model(provider: object) -> str | None:

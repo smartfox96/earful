@@ -250,7 +250,13 @@ def check(view: View, policy: policies.L1) -> ContractResult:
     for shown in view.contexts:
         if shown.call is None:
             continue
-        owed = [s for _item, s in shown.holds.speeches if by_index[s].expects_reply]
+        owed = [
+            s
+            for _item, s in shown.holds.speeches
+            if by_index[s].expects_reply
+            and by_index[s].final is not None
+            and by_index[s].delivery["seq"] < shown.event["seq"]
+        ]
         latest_turn[shown.call] = owed[-1] if owed else None
 
     stalled_reported = False

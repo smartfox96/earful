@@ -19,10 +19,13 @@ last column links to where the term is explained.
 | claim | A span of a scripted reply that tells the user an intent succeeded | [`contracts.md`](contracts.md#a3-truthful-confirmation) |
 | backchannel | A user speech that acknowledges and does not take the floor | [`contracts.md`](contracts.md#4-what-the-test-author-declares) |
 | delay | How long one model call, one first audio or one backend write takes, declared as data | [`search.md`](search.md#1-a-case-is-data-earfulcase1) |
-| fault | What a backend does to one write: `backend.error` rejects it, `backend.timeout` commits it and tells the caller it timed out, `backend.drop` loses it | [`search.md`](search.md#faults) |
+| fault | Something declared to go wrong: a backend write failure (`backend.error`, `backend.timeout`, `backend.drop`) or a provider fault (`stt.*`, `tts.*`, `turn.*`) | [`search.md`](search.md#faults) |
+| provider fault | A declared STT, TTS or end-of-turn perturbation (`stt.trailing_interim`, `stt.revise`, `tts.drop_word_events`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`) | [`search.md`](search.md#faults) |
 | `commit first` | A `backend.timeout` in which the write commits before its caller is told it timed out | [`search.md`](search.md#faults) |
 | `commit later` | A `backend.timeout` in which the caller is told first and the write commits afterwards | [`search.md`](search.md#faults) |
 | hangup | The moment the user leaves. The session is closed then | [`search.md`](search.md#hangup) |
+| entrypoint | An unmodified application entry function (`entrypoint(ctx)` on LiveKit, `run_bot(transport, runner_args)` on Pipecat) run inside Earful's in-memory container with providers substituted in place | [`testing.md`](testing.md#1-the-scenario) |
+| context policy | Declared intentional context transformations (`ContextPolicy`) such as sliding windows, redaction, synthetic turns or fresh handoffs | [`contracts.md`](contracts.md#4-what-the-test-author-declares) |
 
 ## A run
 
@@ -31,7 +34,7 @@ last column links to where the term is explained.
 | ledger | The complete record of one run, one event for each line. The checker reads nothing else | [`ledger.md`](ledger.md) |
 | ledger hash | SHA-256 of the normalized ledger. Two runs in which the same things happened have the same hash | [`ledger.md`](ledger.md#hashing) |
 | virtual clock | The clock a run is on. It jumps to the event loop's next timer when the loop has nothing else to do, so a run takes no real time and repeats exactly | [`compatibility.md`](compatibility.md#the-virtual-clock) |
-| witness | The part of Earful that observed an event: `world`, `sink`, `backend`, `llm`, `framework` or `harness` | [`contracts.md`](contracts.md#21-witnesses) |
+| witness | The part of Earful that observed an event: `world`, `sink`, `backend`, `llm`, `application`, `framework` or `harness` | [`contracts.md`](contracts.md#21-witnesses) |
 | witnessed tool | A tool whose calls Earful records | [`ledger.md`](ledger.md#world-synthesis-and-tools) |
 | valid evidence | A run that may produce verdicts. An invalid run did not pass and did not fail | [`ledger.md`](ledger.md#validity) |
 | harness error | An error in Earful's own simulation or recording, or in the scenario's script. One makes the run invalid | [`ledger.md`](ledger.md#validity) |
@@ -50,8 +53,12 @@ last column links to where the term is explained.
 | code | Why a verdict was not judged, such as `run-ended` (nothing to judge) or `outside-backend` (evidence lost) | [`contracts.md`](contracts.md#5-verdicts) |
 | rule | A named part of a contract that a failed verdict cites, written `CONTRACT/RULE`, as in `M2/rule d` | [`testing.md`](testing.md#4-one-run) |
 | finding | One reason a verdict is not a plain pass: the rule that broke, with its detail | [`contracts.md`](contracts.md#5-verdicts) |
-| flag | A qualification on a verdict, such as `reading_split` | [`contracts.md`](contracts.md#5-verdicts) |
-| reading | One way to say which of several replies with the same words a synthesized text was. The checker reports the reading most favourable to the system under test | [`contracts.md`](contracts.md#25-when-the-ledger-allows-more-than-one-reading) |
+| flag | A qualification on a verdict, such as `judged_on_final_history` or `silenced_by_a_tool` | [`contracts.md`](contracts.md#5-verdicts) |
+| reading | In `earful.ledger/1`, one candidate assignment of identical words to replies; replaced by explicit lineage in `earful.ledger/2` | [`contracts.md`](contracts.md#25-when-the-ledger-allows-more-than-one-reading) |
+| stalled | A run that failed to settle within `drain_timeout`, failing `L1/stalled` | [`contracts.md`](contracts.md#l1-progress) |
+| expectation | A custom temporal property built with `earful.expect` and checked alongside the seven contracts as `expect/<name>` | [`contracts.md`](contracts.md#11-custom-temporal-expectations-metamorphic-relations-and-diffs) |
+| metamorphic | A zero-config relational check (`noise-invariance`, `retry-idempotency`) over a scenario | [`contracts.md`](contracts.md#11-custom-temporal-expectations-metamorphic-relations-and-diffs) |
+| diff | Differential search comparing two scenarios, ledgers or environments and shrinking the first behavioral divergence | [`contracts.md`](contracts.md#11-custom-temporal-expectations-metamorphic-relations-and-diffs) |
 | predicate | A failure named by its contract and rule, with the instance left out. Two runs fail the same way when they break the same predicate | [`search.md`](search.md#2-the-same-failure-a-predicate) |
 | evidence | Under pytest: the ledgers, cases and reports the `earful` fixture writes for a test that fails, under `.earful/` | [`testing.md`](testing.md#8-with-pytest) |
 
