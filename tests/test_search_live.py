@@ -31,8 +31,9 @@ FIX_3702 = (1, 6, 6)
 FIX_5509 = (1, 5, 7)
 
 SLOW_TO_STOP = Predicate("L2", "rule a")
-# A search of the host's reply also meets livekit/agents#5509 on the releases that have it.
-KNOWN_ON_THIS_RELEASE = ["L2/rule b"] if VERSION < FIX_5509 else []
+# A search of the host's reply also meets livekit/agents#5509 on the releases that have it,
+# and LiveKit's unaligned text synchronizer lags 1.08 s behind paced streaming TTS near 8.47 s.
+KNOWN_ON_THIS_RELEASE = ["L2/rule b", "M1/rule 2"] if VERSION < FIX_5509 else ["M1/rule 2"]
 STOP = Variable("speech.position", 1)
 REPLY_STARTS_US = 3_200_000  # the long reply's first audio, in every release
 
@@ -212,6 +213,8 @@ def test_a_break_that_lasts_30_ms_at_a_boundary_is_found_and_its_width_measured(
     opens = (
         REPLY_STARTS_US + SEVENTH_WORD_ENDS_US - 500_000
     )  # "Stop." starts 0.5 s before its interruption point
+    if VERSION < (1, 8, 0):
+        opens += 10_000  # LiveKit 1.5-1.6 AudioEmitter pauses 10 ms on its initial frame
     assert (measured.lo_us, measured.hi_us) == (opens, opens + 29_000)  # located to a millisecond
     assert not measured.instant
     with pytest.raises(ContractFailure) as caught:

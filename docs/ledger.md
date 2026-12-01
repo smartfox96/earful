@@ -121,7 +121,7 @@ ledger that names a witness it does not know.
 | `substituted` | Optional list of provider roles substituted in place when running an unmodified `entrypoint` (for example `stt`, `llm`, `tts`, `vad`, `turn_detection`, `realtime`). Absent in direct `agent`/`bot` mode |
 | `session` | The framework options the contracts depend on: `min_interruption_duration_us`, `false_interruption_timeout_us`, `min_endpointing_delay_us`, `max_endpointing_delay_us`, `turn_end_delay_us` (how long after a speech ends the framework ends the user's turn, when no speech follows), `turn_detection`, and `extra_options` (any further options, by name, with their values) |
 | `delays` | Provider delays the scenario declares, each in place of what its code would ask for. Per delay: `of` (`llm.ttft`, `llm.duration`, `tts.ttfb` or `backend.latency`), `nth` (which model call, utterance or backend request, from 1) and `us`. Empty when the scenario declares none |
-| `faults` | Faults the scenario declares, each for one occurrence. Per fault: `of` (backend faults `"backend.error"`, `"backend.timeout"`, `"backend.drop"`, and provider faults `"stt.trailing_interim"`, `"stt.revise"`, `"tts.drop_word_events"`, `"tts.reconnect_delay"`, `"turn.early_eou"`, `"turn.late_eou"`), `nth` (which occurrence, from 1) and `us` (fault timing parameter in microseconds; null for `"backend.error"` and optional for `"tts.drop_word_events"`). Empty when the scenario declares none |
+| `faults` | Faults the scenario declares, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error`, `llm.tool_only` and `tts.burst`; optional for `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`). Empty when the scenario declares none |
 | `providers` | `vad` (`min_speech_us`, `min_silence_us`), `tts` (`seconds_per_letter_us`, `ttfb_us`, optional `chunk_interval_us`, and on Pipecat `word_timestamps`: whether the voice tells the framework when each word starts), `sink` (`can_pause`), `backend` (`mode`: `plain` or `keyed`) |
 
 The four `session` times are declared by the scenario and cannot be set any other way.
@@ -264,9 +264,11 @@ call. It is false when the tool asked for silence: in livekit-agents, by returni
 returning only an agent, or raising `StopResponse`. The progress contract does not wait
 for a reply that was not asked for.
 
-`provider.fault_injected` records each declared provider fault as it fires: `of` names the
-fault (`"stt.trailing_interim"`, `"stt.revise"`, `"tts.drop_word_events"`,
-`"tts.reconnect_delay"`, `"turn.early_eou"`, `"turn.late_eou"`), `nth` is the occurrence
+`provider.fault_injected` records each declared provider or lifecycle fault as it fires:
+`of` names the fault (`stt.trailing_interim`, `stt.revise`, `llm.stall`,
+`llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`,
+`tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`, `user.mid_speech_hangup`,
+`client.duplicate_write`, `session.close_with_write_pending`), `nth` is the occurrence
 number, `us` is its timing parameter in microseconds (or null), and `detail` holds an
 optional diagnostic note.
 

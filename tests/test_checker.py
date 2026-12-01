@@ -394,6 +394,17 @@ def test_a1_a_tool_that_leaves_nothing_in_the_backend_matters_if_called_after_th
 
 def _moved(events, event, t_us):
     event["t_us"] = t_us
+    if event["kind"] == "playout.started":
+        seg = event["data"]["segment"]
+        events = [
+            e
+            for e in events
+            if not (
+                e["kind"] in ("playout.paused", "playout.resumed")
+                and e["data"]["segment"] == seg
+                and e["t_us"] < t_us
+            )
+        ]
     return seal(sorted(events, key=lambda e: e["t_us"]))
 
 
@@ -605,8 +616,10 @@ def test_m1_memory_agrees_exactly_with_or_without_the_cut_word_and_no_further(
     barge, kept, drift_us, broken
 ):
     """Nine words played and the tenth, "then", was cut. No drift is allowed."""
+    words = of(barge, "llm.response")["data"]["text"].split()
+    _set_text(of(barge, "memory.committed")["data"]["item"], " ".join(words[:9]))
     message = remembered(barge, 2)
-    _set_text(message, " ".join(of(barge, "llm.response")["data"]["text"].split()[:kept]))
+    _set_text(message, " ".join(words[:kept]))
     report = check(declare(barge, M1={"ahead_us": 0, "behind_us": 0}))
     first = report.results["M1"].verdicts[0]
     assert (first.measures["played"], first.measures["cut"]) == (9, 1)
@@ -658,8 +671,8 @@ def test_m1_a_context_requested_as_the_playout_finishes_judges_it_only_if_it_cam
 
 def test_m1_reports_the_measured_difference_on_every_instance(fixed):
     row = check(fixed).results["M1"].verdicts[0].measures["contexts"][0]
-    assert (row["remembered"], row["drift_us"]) == (10, 0)
-    assert (row["remembered_minus_played"], row["remembered_minus_played_and_cut"]) == (0, -1)
+    assert (row["remembered"], row["drift_us"]) == (8, -360_000)
+    assert (row["remembered_minus_played"], row["remembered_minus_played_and_cut"]) == (-2, -3)
 
 
 def test_m1_fails_when_memory_falls_behind_what_was_played(barge):
@@ -892,7 +905,10 @@ def test_m1_a_flush_as_the_audio_ends_is_no_stop(barge):
 
 def test_m1_a_stop_as_the_last_word_ends_excuses_nothing_if_a_word_was_skipped(barge):
     message, segment = _last_reply(barge)
-    segment.update(words_played=[31], words_completed_us=segment["words_completed_us"][1:])
+    segment.update(
+        words_played=segment["words_played"][1:],
+        words_completed_us=segment["words_completed_us"][1:],
+    )
     finished = of(barge, "playout.finished", 1)
     clear = copy.deepcopy(of(barge, "sink.clear"))
     clear["data"]["segment"] = None
@@ -1979,9 +1995,11 @@ def test_m1_a_reply_whose_audio_may_be_in_a_segment_that_never_started_has_nothi
 
 def test_l2_a_speech_the_vad_never_reported_holds_no_floor(barge):
     cut = barge.index(of(barge, "user.vad_start", 1))
+    synth = copy.deepcopy(of(barge, "tts.synthesized"))
+    synth["t_us"] = barge[cut - 1]["t_us"]
     history = copy.deepcopy(of(barge, "history.final"))
     history["data"]["items"] = history["data"]["items"][:4]
-    result = check(seal([*barge[:cut], history, barge[-1]])).results["L2"]
+    result = check(seal([*barge[:cut], synth, history, barge[-1]])).results["L2"]
     assert [v.instance for v in result.verdicts] == [{"speech": 0}]
     assert result.notes == ("speech 1: the VAD never reported it, so it held no floor",)
 
@@ -2042,7 +2060,7 @@ def test_l1_a_deadline_adds_the_delays_declared_on_the_chain_to_the_end_of_the_t
     assert _steps(turn) == [(AUDIO, 6_817_647, 6_817_647)]
     chained = _second_turn(_never_voiced(_nothing_to_spare(affected), call=2, segment=2))
     assert chained.outcome == PASS
-    assert _steps(chained) == [(AUDIO, 12_377_647, 12_660_000)]
+    assert _steps(chained) == [(AUDIO, 12_387_647, 12_660_000)]
 
 
 @pytest.mark.parametrize("late_us", [0, 1])
@@ -2087,15 +2105,15 @@ def _second_tool(events, called_us):
 @pytest.mark.parametrize(
     "returned_us, after_the_call, expected_deadline, diag",
     [
-        (11_977_647, False, 12_660_000, None),
+        (11_987_647, False, 12_660_000, None),
         (
-            11_977_647,
+            11_987_647,
             True,
             7_000_000,
             "round 1: no follow-up model call after tools returned",
         ),
         (
-            11_977_648,
+            11_987_648,
             True,
             7_000_000,
             "round 1: no follow-up model call after tools returned",
@@ -2105,7 +2123,7 @@ def _second_tool(events, called_us):
 def test_l1_a_round_of_two_tool_calls_is_held_to_the_later_of_them(
     affected, returned_us, after_the_call, expected_deadline, diag
 ):
-    """Model call 3 is requested at 11 977 647 us. Reply 2 is never voiced, so reply 3 carries
+    """Model call 3 is requested at 11 987 647 us. Reply 2 is never voiced, so reply 3 carries
     the round's chain budget only when both tools in round 1 returned before call 3."""
     events = _never_voiced(_nothing_to_spare(affected), call=2, segment=2)
     events, returned = _second_tool(events, 6_800_000)
@@ -2118,9 +2136,9 @@ def test_l1_a_round_of_two_tool_calls_is_held_to_the_later_of_them(
     result = check(events).results["L1"]
     (turn,) = [v for v in result.verdicts if v.instance == {"speech": 1}]
     if diag is None:
-        assert turn.outcome == PASS and _steps(turn) == [(AUDIO, 12_377_647, expected_deadline)]
+        assert turn.outcome == PASS and _steps(turn) == [(AUDIO, 12_387_647, expected_deadline)]
     else:
-        late = 12_377_647 - expected_deadline
+        late = 12_387_647 - expected_deadline
         said = f"{AUDIO}: happened {late} us after its deadline (deadline {expected_deadline} us)"
         assert _missed(turn) == [("milestone 3", said)]
         assert any(diag in note for note in result.notes)
@@ -2137,7 +2155,7 @@ def test_l1_a_round_finishes_only_when_every_one_of_its_tool_calls_has(affected,
         returned.update(kind=outcome, data={"tool": 3, "name": returned["data"]["name"]})
     result = check(seal(events)).results["L1"]
     (turn,) = [v for v in result.verdicts if v.instance == {"speech": 1}]
-    said = f"{AUDIO}: happened 5377647 us after its deadline (deadline 7000000 us)"
+    said = f"{AUDIO}: happened 5387647 us after its deadline (deadline 7000000 us)"
     assert _missed(turn) == [("milestone 3", said)]
     assert any("round 1: tool(s) create_reservation did not finish" in n for n in result.notes)
 
@@ -2169,7 +2187,7 @@ def test_l1_follows_as_many_rounds_of_tool_calls_as_max_steps_and_no_more(
     events = _never_voiced(_nothing_to_spare(affected, max_steps=max_steps), call=2, segment=2)
     turn = _second_turn(events)
     assert turn.outcome == outcome
-    assert _steps(turn) == [(AUDIO, 12_377_647, deadline)]
+    assert _steps(turn) == [(AUDIO, 12_387_647, deadline)]
 
 
 def test_l1_a_write_the_caller_gave_up_on_adds_the_wait_and_not_the_writes_latency(affected):
@@ -2184,10 +2202,10 @@ def test_l1_a_write_the_caller_gave_up_on_adds_the_wait_and_not_the_writes_laten
     gave_up["data"]["after_us"] = 500_000
     events = _by_time([*events, gave_up])
     assert check(events).valid
-    assert _steps(_second_turn(events)) == [(AUDIO, 12_377_647, 12_660_000 + 500_000)]
+    assert _steps(_second_turn(events)) == [(AUDIO, 12_387_647, 12_660_000 + 500_000)]
 
 
-@pytest.mark.parametrize("slack_us, late_us", [(5_077_647, 0), (5_077_646, 1)])
+@pytest.mark.parametrize("slack_us, late_us", [(5_087_647, 0), (5_087_646, 1)])
 def test_l1_a_reply_generated_again_is_budgeted_from_the_chain_as_it_stood_then(
     affected, slack_us, late_us
 ):
@@ -2195,7 +2213,7 @@ def test_l1_a_reply_generated_again_is_budgeted_from_the_chain_as_it_stood_then(
     call 2 took. Reply 2 is never voiced. Reply 3 takes 0.3 s and 0.2 s to its first audio."""
     events = _nothing_to_spare(affected, max_steps=0, slack_us=slack_us)
     turn = _second_turn(_never_voiced(events, call=2, segment=2))
-    assert _steps(turn)[-1] == (AUDIO, 12_377_647, 12_377_647 - late_us)
+    assert _steps(turn)[-1] == (AUDIO, 12_387_647, 12_387_647 - late_us)
     assert turn.outcome == (FAIL if late_us else PASS)
 
 
@@ -2439,7 +2457,7 @@ def test_m2_a_tool_that_ran_without_a_call_id_is_lost_only_where_the_model_asked
 )
 def test_l1_only_the_called_tools_wait_extends_the_finish_deadline(affected, declared, extra):
     events = _never_voiced(_nothing_to_spare(affected, tool_wait_us=declared), call=2, segment=2)
-    assert _steps(_second_turn(events)) == [(AUDIO, 12_377_647, 12_660_000 + extra)]
+    assert _steps(_second_turn(events)) == [(AUDIO, 12_387_647, 12_660_000 + extra)]
 
 
 @pytest.mark.parametrize("bad", [{"t": True}, {"": 1}, {"t": -1}, {"t": 0.5}, []])

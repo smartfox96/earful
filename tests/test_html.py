@@ -304,7 +304,7 @@ def test_a_failed_verdict_is_shown_with_its_finding_and_links_to_its_evidence():
     assert "rule : 2 durable effects for 'book-table-1'; the scenario authorized 1" in doc.text
     inside = doc.within[f"d{number}"]
     assert f"#v{number}" in inside and f"#f{number}-1" in inside
-    assert failed.evidence == (17, 18, 45, 46)
+    assert failed.evidence == (20, 21, 57, 58)
     for seq in failed.evidence:
         assert f"#t{seq}" in inside
     # The highlight is CSS on the link's target, with no script.
@@ -429,7 +429,7 @@ def test_an_interrupted_segment_and_its_cut_word_are_marked():
     assert sorted("seg-cut" in classes for classes in segments) == [False, True]
     assert doc.timeline.count("w-cut") == 1 and doc.timeline.count("paused") == 1
     assert doc.timeline.count("w") == len(done[0]["words_played"]) + len(done[1]["words_played"])
-    assert "segment 1 interrupted after 2.300 s of 7.440 s of audio" in doc.text
+    assert "segment 1 interrupted after 2.300 s of 5.990 s of audio" in doc.text
     assert f'{len(done[0]["words_played"])} words played, cut "' in doc.text
     assert f"({done[0]['word_cut_samples']} of " in doc.text
     assert "ghost" in doc.timeline, "the words that never played are shown as not played"
@@ -442,7 +442,7 @@ def test_synthesis_and_the_model_are_drawn_from_their_own_times():
     events = golden("lk-1.8.12.barge_in_mid_word")
     doc = well_formed(report.render(events))
     assert "first token +0.100 s, end +0.400 s" in doc.text
-    assert "utterance 1: reply of call 1, 29 words" in doc.text
+    assert "utterance 1: reply of call 1, 25 words" in doc.text
     assert {"wait-model", "tick-model", "wait-voice", "tick-voice"} <= set(doc.timeline)
 
 

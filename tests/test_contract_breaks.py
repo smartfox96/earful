@@ -402,24 +402,24 @@ def _hung_up_on(sink):
 
 
 def test_m1_fails_when_the_output_plays_on_after_the_user_has_left():
-    """The output plays on for 2.5 s after the user left: six words heard, sixteen remembered."""
+    """The output plays on for 2.5 s after hangup: six words heard, full reply remembered."""
     events = _hung_up_on(_PlaysOn)
     (finished,) = [e for e in events if e["kind"] == "playout.finished"]
-    assert len(finished["data"]["words_played"]) == 16
+    assert len(finished["data"]["words_played"]) == 13
     report = check(events)
     assert report.outcome("M1") == FAIL and _rules(report, "M1") == ["rule 3"]
     (reply,) = report.results["M1"].verdicts
     assert (reply.measures["played"], reply.measures["cut"]) == (6, 1)
-    assert reply.measures["contexts"][0]["remembered"] == 16
+    assert reply.measures["contexts"][0]["remembered"] == 29
     assert "played_on_after_the_hangup" in reply.flags
 
 
 def test_m1_passes_at_a_hangup_with_the_unmodified_output():
-    """The output stops as the user leaves; memory includes the six words and the cut word."""
+    """The output stops as the user leaves; memory stays within tolerance of words played."""
     report = check(_hung_up_on(ClockedSink))
     assert report.outcome("M1") == PASS
     (reply,) = report.results["M1"].verdicts
-    assert (reply.measures["played"], reply.measures["contexts"][0]["remembered"]) == (6, 7)
+    assert (reply.measures["played"], reply.measures["contexts"][0]["remembered"]) == (6, 5)
     assert "played_on_after_the_hangup" not in reply.flags
 
 
@@ -436,15 +436,16 @@ def test_a3_a_claim_that_finished_playing_after_the_user_left_was_not_delivered(
     assert check(stays).outcome("A3") == PASS
     origin = next(e["t_us"] for e in stays if e["kind"] == "user.origin")
     claim_starts = [e["t_us"] for e in stays if e["kind"] == "playout.started"][-1] - origin
-    # The user leaves 0.3 s into "Your table is booked."; the output plays the rest to no one.
+    # The user leaves 0.6 s into "Your table is booked.", after synthesis has finished;
+    # the output plays all four words to no one, leaving word 3 cut at the hangup.
     report = _report(
-        _booking(_book_then_confirm, sink=_PlaysOn, hangup=(claim_starts + 300_000) / 1_000_000)
+        _booking(_book_then_confirm, sink=_PlaysOn, hangup=(claim_starts + 600_000) / 1_000_000)
     )
     result = report.results["A3"]
     assert result.outcome == NOT_EXERCISED
     assert any("was not delivered" in note for note in result.notes)
     said = next(v for v in report.results["M1"].verdicts if v.measures["words"] == 4)
-    assert (said.measures["played"], said.measures["cut"]) == (1, 1)
+    assert (said.measures["played"], said.measures["cut"]) == (2, 1)
 
 
 class _LaggingSink(ClockedSink):

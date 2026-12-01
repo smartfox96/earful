@@ -24,7 +24,7 @@ def case() -> Case:
         agent=lambda: lk.Agent(instructions="You take reservations."),
         speeches=[
             UserSpeech(start=0.5, end=2.5, transcript="Book a table for six tonight."),
-            UserSpeech(start=5.25, end=6.25, transcript="Is it by the window?"),
+            UserSpeech(start=5.25, end=6.25, transcript="Window?"),
         ],
         policy=ScriptedModel()
         .when(user_said("window"), say="Yes it is.")

@@ -37,11 +37,12 @@ a defect of the framework, of the application or of the test is decided by a per
   constructors, local variables, and module functions or methods in the selected agent's
   module to report scope; use `Case(entrypoint=...)` to run unmodified `entrypoint(ctx)`
   code and LiveKit `RealtimeModel` sessions directly.
-- **The backend and providers.** Backend writes can fail, time out or be lost, and
-  providers can inject STT interim/revision, TTS alignment/reconnect and early/late
-  end-of-turn faults (`fault_profile="providers"` or `"all"`). A hangup in the middle of a
-  speech or a caller that sends one write twice on its own cannot be declared as a single
-  fault yet ([`search.md`](search.md#7-limits)).
+- **The backend, providers and lifecycle.** Backend writes can fail, time out or be lost;
+  providers can inject STT interim/revision, LLM stall/cancellation/tool-only, TTS
+  alignment/burst/stall/reconnect and early/late end-of-turn faults; and lifecycle faults
+  can inject mid-speech hangups, duplicate client writes and session closes with a write
+  pending (`fault_profile="providers"`, `"lifecycle"`, or `"all"`)
+  ([`search.md`](search.md#7-limits)).
 
 ## What cannot be run
 
@@ -49,7 +50,6 @@ a defect of the framework, of the application or of the test is decided by a per
   APIs). In `entrypoint=` mode, Earful supplies an in-memory `JobContext` / `Room` (LiveKit)
   or `VirtualTransport` (Pipecat) and substitutes providers — including LiveKit
   `RealtimeModel` and Pipecat `OpenAIRealtimeLLMService` — in place.
-- A hangup in the middle of a speech. The user can leave once their last speech is over.
 - Two speeches of the user that overlap. A case or a ledger that declares them is refused.
 - On LiveKit in direct `agent=` mode: an `AgentSession` or `Agent` option outside the
   table in [`compatibility.md`](compatibility.md#the-options-earful-models-on-livekit),

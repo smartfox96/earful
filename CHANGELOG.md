@@ -67,13 +67,34 @@ formats have versions of their own
   environments (`--env-a` / `--env-b`) on `effects`, `spoken`, `liveness`, `verdicts`, and
   `memory`, shrinking the first divergence.
 
-### Search and provider faults
+### Search, provider fidelity and lifecycle faults
 
-- **Provider faults and `--fault-profile`.** Six provider fault kinds —
-  `stt.trailing_interim`, `stt.revise`, `tts.drop_word_events`, `tts.reconnect_delay`,
-  `turn.early_eou`, `turn.late_eou` — selectable individually via `Fault` / `faults=` or
-  by profile (`fault_profile="backend"`, `"providers"`, or `"all"`), recording
-  `provider.fault_injected` in the ledger.
+- **Provider and lifecycle faults (`--fault-profile`).** Eleven provider faults
+  (`stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`,
+  `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`,
+  `turn.early_eou`, `turn.late_eou`) and three lifecycle faults (`user.mid_speech_hangup`,
+  `client.duplicate_write`, `session.close_with_write_pending`), selectable individually via
+  `Fault` / `faults=` or by profile (`fault_profile="backend"`, `"providers"`,
+  `"lifecycle"`, or `"all"`). Every fault records `provider.fault_injected` in the ledger and
+  is placed from a single declarative table across LiveKit and Pipecat, cascade and
+  realtime.
+- **Provider fidelity and adapter parity.**
+  - Unified tool-offer validation (`tool_choice`, `parallel_tool_calls`, advertised schemas)
+    and deterministic token usage (`llm.response.usage` at `schema_minor` 1, framework usage
+    metrics and realtime `response.done.usage`) across LiveKit and Pipecat, cascade and
+    realtime.
+  - Sub-threshold VAD burst filtering, 50 ms frame-step VAD inference ticks, and L2
+    interruption-point clamping at `vad_start`.
+  - Progressive cumulative mid-speech STT interims delivered in strict chronological order.
+  - Paced 20 ms voice chunk streaming (`Case.tts_synthesis_rate`, default `2.0`, recording
+    optional `providers.tts.chunk_interval_us`), plus LiveKit `session.say(..., audio=...)`
+    supplied-audio tracking (`tts.synthesized.supplied_audio`) without relaxing `StampReader`.
+  - Pipecat `result_callback(None)` silence parity, cancelled tool-call error attribution,
+    final-chunk clear completion handling, and LiveKit `session.aclose` refusal inside a
+    running tool.
+  - Canonical real-provider trace equivalence tests covering Silero VAD, streaming STT,
+    streaming Chat Completions LLM, streaming TTS, and OpenAI GA Realtime WebSocket wire
+    events.
 
 ### Runs
 

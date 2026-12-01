@@ -295,24 +295,30 @@ every moment the system changes state, and adds each backend fault to each write
 broke a rule, and says what was changed to reach the failure and how wide it is:
 
 ```
-inline_booking on livekit-agents 1.9.0: 857 cases tried, 857 judged, 1 contract rule(s) broken
+inline_booking on livekit-agents 1.9.0: 917 cases tried, 917 judged, 2 contract rule(s) broken
 Earful built the session with scripted speech recognition, model replies, speech synthesis and silence-based turn detection. Application entry code was not run.
-    898 run(s): 6 to find where to put things, 853 for the cases, 39 to measure the failures
+    976 run(s): 6 to find where to put things, 913 for the cases, 56 to measure the failures, 1 to read an example of each
     by contract: pass, fail, nothing to judge, evidence lost
-    A1      0     0   857     0
-    A2    846     0    11     0
-    A3    674    89    94     0
-    M1    853     0     4     0
-    M2    857     0     0     0
-    L1    786     0    71     0
-    L2      0     0   857     0
+    A1      0     0   917     0
+    A2    909     0     8     0
+    A3    725    95    97     0
+    M1    914     2     1     0
+    M2    917     0     0     0
+    L1    906     0    11     0
+    L2      0     0   917     0
 
-A3/rule  in 89 case(s)
+A3/rule  in 95 case(s)
     the claim was heard at 9780000 us; the first effect for 'book-table-1' was never committed
     changed: backend.error 1
     also by changing: backend.drop 1; backend.drop 1 + backend.wait 1; backend.timeout 1, commit first + backend.latency 1
     breaks with backend.wait 1 under backend.drop 1 from 0.000 s (no case exists beyond it) to 30.000 s (still breaks where the search stopped)
     breaks with backend.latency 1 under backend.timeout 1, commit first from 6.781 s (passes beyond it) to 36.790 s (still breaks where the search stopped)
+
+M1/rule 2  in 2 case(s)
+    commit 1: 13 word(s) were played but only 11 are remembered: 1140000 us of played audio is forgotten
+    final history: 13 word(s) were played but only 11 are remembered: 1140000 us of played audio is forgotten
+    changed: user.hangup 0 at 6.740 s (not declared as written)
+    breaks with user.hangup 0 from 6.740 s (passes beyond it) to 6.932 s (passes beyond it)
 ```
 
 A rule that breaks only where two events fall on the same microsecond is reported and
@@ -335,11 +341,11 @@ for A3 to check.
 data=example)` runs that example again.
 
 The options narrow or widen a search: `variables` (which times to move), `faults` or
-`fault_profile` (`"backend"`, `"providers"`, or `"all"`), `speeches`, `moments`, `words`,
-`pairs`, `profiles`, `expect` (custom temporal expectations), and `metamorphic=True`
-(zero-config metamorphic checks). `docs/search.md`, section 3, says what each does, and
-how a search reports the number of cases it is about to run.
-The default search above is 857 cases.
+`fault_profile` (`"backend"`, `"providers"`, `"lifecycle"`, or `"all"`), `speeches`,
+`moments`, `words`, `pairs`, `profiles`, `expect` (custom temporal expectations), and
+`metamorphic=True` (zero-config metamorphic checks). `docs/search.md`, section 3, says what
+each does, and how a search reports the number of cases it is about to run.
+The default search above is 917 cases.
 
 ## 6. Where a scenario lives
 
@@ -361,7 +367,7 @@ anything runs, and say what to change. A search also checks what it is asked for
 
 `explore(scenario, workers=N)` runs the cases in N worker processes, and `workers=0` in the
 process that calls it. On a 15-core machine
-the 857 cases of section 5 take 18 s in the process of the test and 5 s in 15 workers. The
+the 917 cases of section 5 take 18 s in the process of the test and 5 s in 15 workers. The
 workers are started for the search and stopped when it ends, so each search runs the
 scenario's code as it is at that moment. Each worker is a fresh interpreter that imports
 the main module of the process that started it, so a script that searches with workers
@@ -502,7 +508,7 @@ earful report failures/lk-1.9.0.booking.A3-rule -o report.html
 | `earful init AGENT` | Writes a first conversation test requiring L1. Use an importable `module:Class` for LiveKit, or `module:function` for Pipecat. Setup lists the tools it can see. Declare durable writes by name with `--write TOOL` (repeatable) to generate a write and retry test requiring A2, A3 and L1. Required constructor or bot arguments receive `None`; setup refuses a factory that cannot run this way. Use `-o FILE` to choose the destination. |
 | `earful check LEDGER...` | Prints the verdicts for recorded ledgers. `--measures` adds what each verdict measured, `--json` prints one report per line |
 | `earful run SCENARIO` | Runs a scenario once and prints its verdicts. `--case FILE` runs a saved case, `--ledger FILE` writes the ledger |
-| `earful search SCENARIO` | Searches a scenario, in one worker process per processor unless `--workers` says otherwise. Where worker processes cannot be started, as in some sandboxes and containers, it says so and searches in its own process; with `--workers N` given it refuses. `--keep CONTRACT/RULE --out DIR` writes a bundle for a rule that broke, in a directory of `DIR` named after the framework release, the scenario's function and the rule: `lk-1.8.12.booking.A3-rule` on livekit-agents, `pc-1.16.0.booking.A3-rule` on pipecat-ai. `--variables`, `--faults`, `--fault-profile` (`backend`, `providers`, `all`), `--metamorphic`, `--pairs`, `--profiles`, `--no-words` and `--no-windows` narrow or widen the search. It prints how many cases it is about to run on standard error, and `--max-runs N` stops it after N runs: a search cut short is incomplete and exits 3 unless a rule broke. With `--no-windows` a rule that breaks only at single instants counts as broken, and the output names the rules that were not measured |
+| `earful search SCENARIO` | Searches a scenario, in one worker process per processor unless `--workers` says otherwise. Where worker processes cannot be started, as in some sandboxes and containers, it says so and searches in its own process; with `--workers N` given it refuses. `--keep CONTRACT/RULE --out DIR` writes a bundle for a rule that broke, in a directory of `DIR` named after the framework release, the scenario's function and the rule: `lk-1.8.12.booking.A3-rule` on livekit-agents, `pc-1.16.0.booking.A3-rule` on pipecat-ai. `--variables`, `--faults`, `--fault-profile` (`backend`, `providers`, `lifecycle`, `all`), `--metamorphic`, `--pairs`, `--profiles`, `--no-words` and `--no-windows` narrow or widen the search. It prints how many cases it is about to run on standard error, and `--max-runs N` stops it after N runs: a search cut short is incomplete and exits 3 unless a rule broke. With `--no-windows` a rule that breaks only at single instants counts as broken, and the output names the rules that were not measured |
 | `earful replay BUNDLE_DIR` | Checks every file of a bundle against its manifest, then runs its reduced case again. `--expect reproduced` exits 0 if every run broke the rule, `--expect clean` if its contract passed in every run, and 1 otherwise. A replay with a run that was not valid evidence or gave the contract no pass or fail, or with runs that differ, exits 3 whatever is expected. `--repeats N` sets the number of runs |
 | `earful crosscheck SCENARIO` or `BUNDLE_DIR` | Runs a case once on the virtual clock and `--runs` times on the real clock, and says whether the real-clock runs agree with the virtual one (section 10). `--tolerance-ms` and `--words` set how far they may differ, `--out DIR` writes every run's ledger |
 | `earful diff SCENARIO SCENARIO_B` | Compares two scenarios, two recorded ledgers (`LEDGER_A LEDGER_B`), or one scenario across two Python environments (`--env-a PYTHON --env-b PYTHON`), searching for behavioral divergence on `--aspects` (`effects`, `spoken`, `liveness`, `verdicts`, `memory`) and shrinking the first difference |
@@ -635,12 +641,15 @@ confirmed = expect(
 check(result.events, expect=[confirmed]).assert_contracts()
 ```
 
-- **Provider faults and metamorphic checks.** Pass `fault_profile="providers"` or `"all"`
-  to `explore` (or `--fault-profile providers` / `--fault-profile all` to `earful search`)
-  to inject STT interim/revision, TTS alignment/reconnect, and early/late end-of-turn
-  faults. Call `metamorphic(case)` (or pass `metamorphic=True` / `--metamorphic`) to check
-  sub-threshold `noise-invariance` and keyed `retry-idempotency` without writing custom
-  oracles.
+- **Provider faults, lifecycle faults, voice pacing, and metamorphic checks.** Pass
+  `fault_profile="providers"`, `"lifecycle"`, or `"all"` to `explore` (or `--fault-profile
+  providers` / `--fault-profile lifecycle` / `--fault-profile all` to `earful search`) to
+  inject STT interim/revision, LLM stall/cancellation/tool-only, TTS
+  alignment/burst/stall/reconnect, early/late end-of-turn, mid-speech hangup, duplicate
+  write, and close-with-write-pending faults. Tune scripted voice pacing with
+  `tts_synthesis_rate` on `Case` (default `2.0`). Call `metamorphic(case)` (or pass
+  `metamorphic=True` / `--metamorphic`) to check sub-threshold `noise-invariance` and keyed
+  `retry-idempotency` without writing custom oracles.
 - **Differential search (`diff`, `earful diff`).** Compare two implementations with
   `diff(old_scenario, new_scenario, aspects=("effects", "verdicts"))`, compare two ledgers
   with `earful diff a.ledger.jsonl b.ledger.jsonl`, or test a framework upgrade across two

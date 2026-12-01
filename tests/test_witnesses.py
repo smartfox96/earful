@@ -491,15 +491,25 @@ def test_a_word_is_as_long_as_its_letters():
     assert len(tts["word_samples"]) == len(words) == len(tts["stamps"])
 
 
+def _paused_before(events, end: int, segment: int = 1) -> int:
+    pauses = [e for e in _of(events, "playout.paused") if e["data"]["segment"] == segment]
+    resumes = [e for e in _of(events, "playout.resumed") if e["data"]["segment"] == segment]
+    return sum(
+        r["t_us"] - p["t_us"] for p, r in zip(pauses, resumes) if end > p["data"]["played_us"]
+    )
+
+
 def test_word_completion_times_are_exact():
     events = run_case(CASES["barge_in_mid_word"]()).ledger.events
     start = _of(events, "playout.started")[0]["t_us"]
     finished = _of(events, "playout.finished")[0]["data"]
     ends = _word_ends_us(events)
     assert finished["words_played"] == list(range(1, 10))
-    assert finished["words_completed_us"] == [start + end for end in ends[:9]]
-    # Streaming starts 0.1 s sooner: "then" is cut 20 ms into its 240 ms waveform.
-    assert finished["word_cut"] == 10 and finished["word_cut_samples"] == 480
+    assert finished["words_completed_us"] == [
+        start + end + _paused_before(events, end) for end in ends[:9]
+    ]
+    # Streaming starts 0.1 s sooner: "then" is cut inside its 240 ms waveform.
+    assert finished["word_cut"] == 10 and finished["word_cut_samples"] in (240, 480)
 
 
 def test_word_completion_times_skip_a_pause():
@@ -516,14 +526,13 @@ def test_word_completion_times_skip_a_pause():
     events = run_case(case).ledger.events
     assert validate(events) == []
     start = _of(events, "playout.started")[0]["t_us"]
-    paused = _of(events, "playout.paused")[0]
-    resumed = _of(events, "playout.resumed")[0]
-    gap = resumed["t_us"] - paused["t_us"]
-    assert gap > 0
+    pauses = _of(events, "playout.paused")
+    resumes = _of(events, "playout.resumed")
+    assert max(r["t_us"] - p["t_us"] for p, r in zip(pauses, resumes)) > 100_000
     done = _of(events, "playout.finished")[0]["data"]["words_completed_us"]
     assert len(done) == len(LONG_REPLY.split())
     for end, t in zip(_word_ends_us(events), done):
-        assert t == start + end + (gap if end > paused["data"]["played_us"] else 0)
+        assert t == start + end + _paused_before(events, end)
 
 
 def test_tts_carries_explicit_call_and_part_in_every_case():

@@ -132,7 +132,7 @@ def test_a_segment_cut_short_may_differ_by_the_declared_number_of_words():
     assert one_fewer.on("audible") == ()
     three_fewer = compare(VIRTUAL, as_real(VIRTUAL, change=cut(3)))
     assert [d.detail for d in three_fewer.on("audible")] == [
-        "segment 1 played 7 words; 10 on the virtual"
+        "segment 1 played 5 words; 8 on the virtual"
     ]
     assert compare(VIRTUAL, as_real(VIRTUAL, change=cut(3)), Tolerance(words=3)).on("audible") == ()
     assert compare(VIRTUAL, as_real(VIRTUAL, change=cut(1)), Tolerance(words=0)).on("audible")
@@ -277,7 +277,7 @@ def test_a_cross_check_says_how_many_runs_agree_and_how_each_differs():
         "run 1: agrees; breaks A2/rule, M2/rule d; largest drift 0.0 ms",
         "run 2: differs; breaks A2/rule, M2/rule d; largest drift 0.0 ms",
     ]
-    assert "    audible: segment 1 played 7 words; 10 on the virtual" in checked.lines()
+    assert "    audible: segment 1 played 5 words; 8 on the virtual" in checked.lines()
     as_json = checked.to_json()
     assert as_json["agrees"] is False and [r["agrees"] for r in as_json["runs"]] == [True, False]
     assert cross_check(VIRTUAL, [as_real(VIRTUAL)] * 2).agrees
