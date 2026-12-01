@@ -25,9 +25,10 @@ class _Budget:
     def __init__(self, view: View, policy: policies.L1, speech: Speech) -> None:
         self.clock = max(speech.end, speech.delivery["t_us"])
         self._base = self.clock
-        self._end_of_turn = view.end_of_turn_us
+        session = view.session_at(self.clock)
+        self._end_of_turn = view.end_of_turn_us_at(self.clock)
         self._slack = policy.slack_us
-        self._resume = view.session["false_interruption_timeout_us"] or 0
+        self._resume = session["false_interruption_timeout_us"] or 0
         self._later = sorted(
             (s for s in view.speeches if s.start > speech.start), key=lambda s: s.start
         )

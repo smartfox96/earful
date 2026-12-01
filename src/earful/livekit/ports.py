@@ -19,7 +19,14 @@ from ..scripted.kernel.run import RunContext
 from ..scripted.parties.activity import Observed
 from . import options, seams, tools
 from .case import Case
-from .config import _declared_session, _effective_session, _header, _session_kwargs, _switches
+from .config import (
+    _declared_session,
+    _effective_session,
+    _header,
+    _session_kwargs,
+    _switches,
+    watch_session_options,
+)
 from .container import VirtualJobContext
 from .entrypoint import start_entrypoint
 from .memory import Handles, watch_agent, watch_session_events
@@ -192,6 +199,7 @@ async def _session(
         )
         session.on("close", on_close)
         watch_session_events(session, context.raised)
+        watch_session_options(session, ledger, witness)
         watch_agent(agent, context.raised, handles)
         prev_update = session.update_agent
 

@@ -10,7 +10,6 @@ from .view import View
 def check(view: View, policy: policies.L2) -> ContractResult:
     verdicts, notes = [], []
     runs = view.runs()
-    minimum = view.session["min_interruption_duration_us"]
     stops = [e for e in view.commands if e["kind"] in ("sink.pause", "sink.clear")]
     starts = [s.started for s in view.segments.values() if s.started] + view.resumes()
     starts.sort(key=lambda e: e["seq"])
@@ -47,6 +46,7 @@ def check(view: View, policy: policies.L2) -> ContractResult:
         # The floor opens when the VAD has reported the speech, and no earlier than its start.
         opened, closed = max(speech.vad_start["t_us"], speech.start), speech.end
         # The framework counts speech from the start of the VAD's segment, not of this speech.
+        minimum = view.session_at(speech.start)["min_interruption_duration_us"]
         reached = max(speech.segment_start + minimum, speech.start)
         point = reached if reached <= speech.end else None
         following = (

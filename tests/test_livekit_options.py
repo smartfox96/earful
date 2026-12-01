@@ -286,3 +286,15 @@ _NAMED = {"type": "function", "function": {"name": "a"}}
 def test_the_scripted_model_keeps_to_what_a_request_allows(tool_choice, parallel, calls, said):
     unserved = _unserved(tool_choice, parallel, _calls(*calls))
     assert (unserved is None) if said is None else (said in unserved)
+
+
+def test_mid_run_update_options_with_manual_turn_detection_is_refused():
+    class ManualTurns(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="t")
+
+        async def on_enter(self) -> None:
+            self.session.update_options(turn_detection="manual")
+
+    with pytest.raises(ValueError, match="turn_detection='manual'"):
+        run_case(_case(agent=ManualTurns))

@@ -22,7 +22,7 @@ from ..scripted.parties.activity import Observed
 from ..scripted.parties.realtime import ScriptedRealtimeServer
 from . import seams, tools
 from .case import Case
-from .config import _header
+from .config import _header, watch_session_options
 from .container import (
     ScriptedTurnDetector,
     VirtualEnv,
@@ -323,6 +323,7 @@ async def start_entrypoint(
             turn_detector=turn_detector,
         )
         session.on("close", lambda ev: _finish_closed(seams.close_reason(ev.reason)))
+        watch_session_options(session, ledger, witness, allow_provider_substitution=True)
         watch_agent(agent, context.raised, handles)
         active_memory.seed(list(agent.chat_ctx.items))
         clean_kwargs = {k: v for k, v in kwargs.items() if k not in _ROOM_START_KWARGS}

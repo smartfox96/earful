@@ -51,7 +51,7 @@ WITNESSES: dict[str, tuple[str, ...]] = {
         "effect.failed",
         "effect.timed_out",
     ),
-    "application": ("app.raised",),
+    "application": ("app.raised", "app.config_changed"),
     "framework": (),  # fw.* kinds, whatever the framework emits
 }
 HARNESS_KINDS = ("run.start", "history.final", "run.end")

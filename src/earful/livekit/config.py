@@ -6,11 +6,13 @@ import copy
 from typing import Any
 
 import livekit.agents as lk
+from livekit.agents.utils import is_given
 
 from ..core.backend import Effect
+from ..core.ledger import Ledger
 from ..core.timebase import to_us
 from ..scripted.header import declarations
-from . import tools
+from . import seams, tools
 from .case import Case
 
 
@@ -73,6 +75,39 @@ def _effective_session(session: lk.AgentSession[Any]) -> dict[str, int | bool | 
         "allow_interruptions": interruption["enabled"],
         "preemptive_generation": session.options.preemptive_generation["enabled"],
     }
+
+
+def watch_session_options(
+    session: lk.AgentSession[Any],
+    ledger: Ledger,
+    witness: Any,
+    *,
+    allow_provider_substitution: bool = False,
+) -> None:
+    """Record runtime ``session.update_options`` changes and refuse unsupported modes."""
+    orig_update = seams.field(session, "update_options")
+    if not callable(orig_update):
+        return
+    active = _effective_session(session)
+
+    def _update_options(*args: Any, **kwargs: Any) -> Any:
+        td = kwargs.get("turn_detection", seams.NOT_GIVEN)
+        if not allow_provider_substitution and is_given(td) and td not in (None, "vad"):
+            if witness.refusal is None:
+                witness.refusal = (
+                    f"session.update_options(turn_detection={td!r}): Earful scripts the VAD, "
+                    "and runs only the framework's default on it (None or 'vad')"
+                )
+            return None
+        result = orig_update(*args, **kwargs)
+        now = _effective_session(session)
+        changed = {k: v for k, v in now.items() if active.get(k) != v}
+        active.update(now)
+        if changed and ledger.events:
+            ledger.append("application", "app.config_changed", what="options", session=changed)
+        return result
+
+    setattr(session, "update_options", _update_options)  # noqa: B010 - instance wrapper
 
 
 def _effects(case: Case, tools_found: dict[str, Effect | None]) -> dict[str, Effect]:
