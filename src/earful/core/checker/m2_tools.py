@@ -87,7 +87,9 @@ def _tool_call(
 ) -> bool:
     """Rule d for one call a tool received; true if the context shows a stand-in result."""
     event = context.event
-    done = tool.outcome if tool.outcome is not None and tool.outcome["seq"] < event["seq"] else None
+    requested_seq = event["data"].get("requested_seq")
+    cutoff_seq = requested_seq if requested_seq is not None else event["seq"]
+    done = tool.outcome if tool.outcome is not None and tool.outcome["seq"] < cutoff_seq else None
     returned = done if done is not None and done["kind"] == "tool.returned" else None
     if after_close:
         returned = None  # returned once the framework had ended the conversation
@@ -162,7 +164,11 @@ def _owes_a_handoff(view: View, context: Any, tool: ToolInvocation) -> bool:
     done = tool.outcome
     if context.event["kind"] == "history.final" or done is None or not done["data"].get("handoff"):
         return True
-    later = [c.request["seq"] for c in view.calls.values() if c.request["seq"] > done["seq"]]
+    later = [
+        c.request["seq"]
+        for c in view.calls.values()
+        if c.request["seq"] > done["seq"] and not c.request["data"].get("side")
+    ]
     return bool(done["data"]["expects_reply"]) and context.event["seq"] == min(later, default=None)
 
 

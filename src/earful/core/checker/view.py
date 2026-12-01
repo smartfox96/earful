@@ -86,7 +86,11 @@ class View(Playing):
             elif kind in ("user.vad_start", "user.vad_end", "user.transcript_final"):
                 speech_events.setdefault(d["speech"], {})[kind] = e
             elif kind == "llm.request":
-                if self.seeded and not self.calls:
+                if (
+                    self.seeded
+                    and not d.get("side")
+                    and not any(not c.request["data"].get("side") for c in self.calls.values())
+                ):
                     # IDs distinguish a seeded message from a later identical transcript.
                     unseeded(d["items"], self.seeded, identify=True)
                 self.calls[d["call"]] = ModelCall(d["call"], e, seeded=self.seeded)
@@ -165,7 +169,7 @@ class View(Playing):
 
     @cached_property
     def replies(self) -> list[ModelCall]:
-        return [c for c in self.calls.values() if c.words]
+        return [c for c in self.calls.values() if c.words and not c.request["data"].get("side")]
 
     @cached_property
     def parts_of(self) -> dict[int, list[Utterance]]:
@@ -353,6 +357,8 @@ class View(Playing):
         """Each model context, then the final chat history, without starting seeded items."""
         out: list[Shown] = []
         for c in self.calls.values():
+            if c.request["data"].get("side"):
+                continue
             items = c.items
             out.append(Shown(f"call {c.call}", c.request, items, holds(items), c.call))
         if self.history is not None:

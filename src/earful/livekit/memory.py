@@ -28,6 +28,7 @@ class Handles:
         self.seen: list[Any] = []
         self.items: dict[str, tuple[int, int]] = {}
         self.sources: dict[int, str] = {}
+        self.created_seq: dict[int, int] = {}
         self._agent_labels: dict[int, str] = {}
         self._agent_counts: dict[str, int] = {}
         self._agents: list[Any] = []

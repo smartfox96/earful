@@ -81,6 +81,9 @@ def _llm_request(walk: Walk, e: Event, where: str) -> None:
         walk.errors.append(f"{where}: call {d['call']} requested twice")
     if (d["handle"] is None) != (d["step"] is None):
         walk.errors.append(f"{where}: a handle and its step are set together")
+    requested_seq = d.get("requested_seq")
+    if requested_seq is not None and requested_seq > e["seq"]:
+        walk.errors.append(f"{where}: requested_seq {requested_seq} comes after the request")
     walk.requests.add(d["call"])
     walk.contexts.append((e, d["items"]))
 

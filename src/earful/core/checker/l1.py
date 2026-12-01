@@ -244,7 +244,7 @@ def _evaluate_turn(
 
 def check(view: View, policy: policies.L1) -> ContractResult:
     verdicts, notes = [], []
-    calls = list(view.calls.values())
+    calls = [c for c in view.calls.values() if not c.request["data"].get("side")]
     by_index = {s.index: s for s in view.speeches}
     latest_turn: dict[int, int | None] = {}
     for shown in view.contexts:

@@ -216,10 +216,61 @@ class ScriptedLLM(LLMService):
         declared = next((schema for schema in advertised if schema.name == tool.name), None)
         return None if declared is None else misfit(tool, declared.properties, declared.required)
 
-    async def _generate(self, context: LLMContext, call: int) -> None:
-        items = summarize(context.get_messages(), self.error_results, self.memory)
+    async def run_inference(
+        self,
+        context: LLMContext,
+        max_tokens: int | None = None,
+        system_instruction: str | None = None,
+        response_schema: dict[str, Any] | None = None,
+    ) -> str | None:
+        self._calls += 1
+        call = self._calls
+        messages = list(context.get_messages())
+        if system_instruction:
+            messages = [{"role": "system", "content": system_instruction}, *messages]
+        items = summarize(messages, self.error_results, None)
         self._ledger.append(
-            "llm", "llm.request", call=call, handle=None, step=None, agent=None, items=items
+            "llm",
+            "llm.request",
+            call=call,
+            handle=None,
+            step=None,
+            agent=None,
+            items=items,
+            side=True,
+        )
+        reply = reply_for(self._policy, items, self._errors, call)
+        claims = claim_spans(reply, call)
+        chunks: list[str] = []
+        with self.activity.working():
+            async for text in fragments(
+                self._ledger,
+                call,
+                reply,
+                [],
+                claims,
+                self._ttft_us,
+                self._duration_us,
+                self.replies,
+            ):
+                chunks.append(text)
+        return "".join(chunks)
+
+    async def _generate(self, context: LLMContext, call: int) -> None:
+        is_side = self.memory is not None and not self.memory.is_primary_context(context)
+        items = summarize(
+            context.get_messages(), self.error_results, None if is_side else self.memory
+        )
+        extra: dict[str, Any] = {"side": True} if is_side else {}
+        self._ledger.append(
+            "llm",
+            "llm.request",
+            call=call,
+            handle=None,
+            step=None,
+            agent=None,
+            items=items,
+            **extra,
         )
         reply = reply_for(self._policy, items, self._errors, call)
         tool_calls = []

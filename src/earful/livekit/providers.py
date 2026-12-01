@@ -144,6 +144,15 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
 
         items = model.memory.items(list(self.chat_ctx.items))
         handle, step = self.served or (None, None)
+        is_side = self.served is None
+        requested_seq = (
+            model.handles.created_seq.get(handle) if handle is not None and step == 1 else None
+        )
+        optional: dict[str, Any] = {}
+        if is_side:
+            optional["side"] = True
+        if requested_seq is not None:
+            optional["requested_seq"] = requested_seq
         model._ledger.append(
             "llm",
             "llm.request",
@@ -152,6 +161,7 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
             step=step,
             agent=self.agent,
             items=items,
+            **optional,
         )
         if self.served is not None:
             if self.served in model.replies.serving:
@@ -182,8 +192,8 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
                 model._duration_us,
                 model.replies,
             ):
-                self._chunk(call, content=text)
-        extra = {EXTRA: call}
+                self._chunk(call, content=text, is_side=is_side)
+        extra = {} if is_side else {EXTRA: call}
         if tool_calls:
             self._chunk(
                 call,
@@ -193,12 +203,23 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
                     )
                     for t in tool_calls
                 ],
+                is_side=is_side,
             )
 
-    def _chunk(self, call: int, *, content: str | None = None, tool_calls: Any = None) -> None:
+    def _chunk(
+        self,
+        call: int,
+        *,
+        content: str | None = None,
+        tool_calls: Any = None,
+        is_side: bool = False,
+    ) -> None:
         # The framework copies a chunk's extra data onto the message it stores for the reply.
         delta = lk_llm.ChoiceDelta(
-            role="assistant", content=content, tool_calls=tool_calls or [], extra={EXTRA: call}
+            role="assistant",
+            content=content,
+            tool_calls=tool_calls or [],
+            extra={} if is_side else {EXTRA: call},
         )
         seams.send_event(self, lk_llm.ChatChunk(id=f"scripted-llm-{call}", delta=delta))
 

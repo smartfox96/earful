@@ -1916,6 +1916,15 @@
             "$ref": "#/$defs/context_item_said"
           },
           "description": "The context exactly as presented, in order."
+        },
+        "side": {
+          "type": "boolean",
+          "description": "True when the model call ran outside the session's conversation reply pipeline (for example, an out-of-band helper call on a scratch context). Absent otherwise."
+        },
+        "requested_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Ledger sequence number when the speech handle serving this request was created during an in-flight tool call. Absent otherwise."
         }
       }
     },

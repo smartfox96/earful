@@ -95,6 +95,15 @@ def _tap(
     def speech_created(e: Any) -> dict[str, Any]:
         number = handles.number(e.speech_handle)
         handles.sources[number] = str(e.source)
+        if number not in handles.created_seq:
+            open_tools: set[int] = set()
+            for ev in ledger.events:
+                if ev["kind"] == "tool.called":
+                    open_tools.add(ev["data"]["tool"])
+                elif ev["kind"] in ("tool.returned", "tool.raised", "tool.cancelled"):
+                    open_tools.discard(ev["data"]["tool"])
+            if open_tools:
+                handles.created_seq[number] = len(ledger.events)
         return {
             "speech_id": e.speech_handle.id,
             "handle": number,
