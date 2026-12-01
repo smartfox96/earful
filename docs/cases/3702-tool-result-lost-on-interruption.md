@@ -67,14 +67,14 @@ To print every verdict for the recorded run:
 
 | Time (s) | `seq` | Event |
 | --- | --- | --- |
-| 2.700 | 10, 11 | Model call 1. The reply is the acknowledgement plus a `create_reservation` call |
-| 3.000 | 16 to 19 | The tool is called, the backend commits reservation R1, the tool returns |
-| 3.200 | 21 | The acknowledgement starts playing |
-| 5.500 | 27 | The second speech has lasted 0.5 s. The framework pauses the output |
-| 6.200 | 32, 33 | The transcript arrives. The framework clears the output, 2.3 s into the reply |
-| 6.500 | 39 | Model call 2. Its context holds the first user turn, the interrupted reply and the second user turn. It holds no call item and no result for `call-1-1` |
-| 6.800 | 43 to 46 | The model calls the tool again. The backend commits reservation R2 |
-| 18.200 | 64 | The final chat history also holds nothing for `call-1-1` |
+| 2.700 | 13, 14 | Model call 1. The reply is the acknowledgement plus a `create_reservation` call |
+| 3.000 | 19 to 22 | The tool is called, the backend commits reservation R1, the tool returns |
+| 3.200 | 23 | The acknowledgement starts playing |
+| 5.200 | 28, 29 | The first interim transcript of the second speech arrives. The framework pauses the output |
+| 6.200 | 36, 38, 39 | The final transcript arrives. The framework clears the output, 2.0 s into the reply |
+| 6.500 | 46 | Model call 2. Its context holds the first user turn, the interrupted reply and the second user turn. It holds no call item and no result for `call-1-1` |
+| 6.800 | 50 to 53 | The model calls the tool again. The backend commits reservation R2 |
+| 21.200 | 74 | The final chat history also holds nothing for `call-1-1` |
 
 The checker reports:
 
@@ -132,7 +132,7 @@ its own.
   run: the scripted user, the framework's own events, the sink and the backend.
   `manifest.json` holds the frozen rule, the windows and the environment it was made in.
 - Recorded ledger hash on 1.5.6:
-  `b51d0f7df8bfdaeb250773c237d17e61a7952021f660fe79e5e0ddcea410df5a`. A replay on 1.5.6
+  `9940ba6d7f923ada846e091cca23c412397421b0cc1533caa9fcccc909fb3f11`. A replay on 1.5.6
   gives this hash. CI checks that on Linux and macOS.
 - Tests: `tests/test_historical_cases.py`, `tests/test_search_live.py`. CI runs both and
   replays the bundle on all seven releases.

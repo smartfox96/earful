@@ -60,6 +60,7 @@ class _InMemoryRealtimeWebSocket:
         on_speech: Any,
         witness: ToolWitness,
         context: Any = None,
+        sent_messages: list[dict[str, Any]] | None = None,
     ) -> None:
         self._server = server
         self._on_call = on_call
@@ -73,6 +74,9 @@ class _InMemoryRealtimeWebSocket:
         self._session_tools: dict[str, ToolSpec] | None = None
         self._session_tool_choice: Any = None
         self.turn_detection_disabled = False
+        self.sent_messages: list[dict[str, Any]] = (
+            sent_messages if sent_messages is not None else []
+        )
 
     def push_server_event(self, payload: dict[str, Any]) -> None:
         if not self._closed:
@@ -157,6 +161,7 @@ class _InMemoryRealtimeWebSocket:
         if self._closed:
             return
         msg = json.loads(raw)
+        self.sent_messages.append(msg)
         kind = msg.get("type")
         if kind == "session.update":
             sess = msg.get("session") or {}
@@ -252,6 +257,12 @@ class PipecatRealtimeBridge:
         self._last_call: int | None = None
         self._last_speech: int | None = None
         self.server_vad = not seams.realtime_turn_detection_disabled(service)
+        self._sent_messages: list[dict[str, Any]] = []
+
+    @property
+    def sent_messages(self) -> list[dict[str, Any]]:
+        """Client WebSocket JSON messages sent by the realtime service."""
+        return list(self._sent_messages)
 
     def install(self) -> None:
         self.witness_tools()
@@ -328,6 +339,7 @@ class PipecatRealtimeBridge:
             on_speech=self._set_speech,
             witness=self._witness,
             context=self._context,
+            sent_messages=self._sent_messages,
         )
         self._ws = ws
         seams.install_realtime_websocket(self.service, ws)

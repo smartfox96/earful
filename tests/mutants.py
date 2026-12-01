@@ -2243,7 +2243,7 @@ MUTANTS = [
     Mutant(
         "sink: a word with audio missing is no error",
         "src/earful/livekit/sink.py",
-        "        self._short += words_altered(segment.runs, self._table)\n",
+        "        self._short += words_altered(synth_runs, self._table)\n",
         "",
         first="word_that_reaches_the_sink_with_audio_missing",
     ),
@@ -5118,8 +5118,8 @@ MUTANTS = [
     Mutant(
         "sink: samples still held when a segment ends are dropped",
         "src/earful/livekit/sink.py",
-        "        self._take(segment, self._reader.end())\n",
-        "",
+        "        self._take(segment, self._reader.end())\n        synth_runs = [run for run in segment.runs if run[0] >= 0]\n",
+        "        synth_runs = [run for run in segment.runs if run[0] >= 0]\n",
         first="sample_of_no_known_word",
     ),
     Mutant(
@@ -7323,7 +7323,7 @@ MUTANTS = [
     Mutant(
         "livekit: supplied audio does not finalize in sink._finish",
         "src/earful/livekit/sink.py",
-        "        if segment.supplied and self._finalize_supplied is not None:\n",
+        "        if any(stamp < 0 for stamp, _ in segment.runs) and self._finalize_supplied is not None:\n",
         "        if False:\n",
         first="tts_synthesis_rate_pacing_faults_and_supplied_audio_barge_in",
     ),
@@ -7410,5 +7410,47 @@ MUTANTS = [
         '        if e["kind"] == "tts.synthesized" and not e["data"].get("supplied_audio")\n',
         '        if e["kind"] == "tts.synthesized"\n',
         first="lifecycle_fault_profiles_validation_schema_and_declarative_placement",
+    ),
+    Mutant(
+        "voice: VoicePacer skips 2-chunk prebuffer at ttfb_us",
+        "src/earful/scripted/parties/voice.py",
+        "                elif self.chunk_count == 1 and self.stall_us is None:\n",
+        "                elif False:\n",
+        first="voice_pacer_tts_synthesis_rate_validation_and_pacing_faults",
+    ),
+    Mutant(
+        "livekit: interrupted supplied audio compresses words into yielded prefix",
+        "src/earful/livekit/voice.py",
+        "            if rec.exhausted\n",
+        "            if True\n",
+        first="tts_synthesis_rate_pacing_faults_and_supplied_audio_barge_in",
+    ),
+    Mutant(
+        "livekit: sink loses synthesized-to-supplied arrival order",
+        "src/earful/livekit/sink.py",
+        "            for stamp, count in segment.runs:\n",
+        "            for stamp, count in sorted(segment.runs, key=lambda r: r[0] < 0):\n",
+        first="sink_preserves_arrival_order_when_mixing_synthesized_and_supplied_audio",
+    ),
+    Mutant(
+        "pipecat: post-chunk InterruptionFrame omits after_clear",
+        "src/earful/pipecat/sink.py",
+        "                    self._finish(segment, interrupted=True, after_clear=True)\n",
+        "                    self._finish(segment, interrupted=True)\n",
+        first="pipecat_sink_post_chunk_clear_and_stopped_respect_completed_utterance",
+    ),
+    Mutant(
+        "pipecat: BotStoppedSpeakingFrame after clear omits after_clear",
+        "src/earful/pipecat/sink.py",
+        "                after_clear=self._segment.cleared,\n",
+        "                after_clear=False,\n",
+        first="pipecat_sink_post_chunk_clear_and_stopped_respect_completed_utterance",
+    ),
+    Mutant(
+        "pipecat realtime: websocket omits sent_messages recording",
+        "src/earful/pipecat/realtime.py",
+        "        self.sent_messages.append(msg)\n",
+        "        pass\n",
+        first="pipecat_realtime_matches_canonical_trace",
     ),
 ]

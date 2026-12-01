@@ -1316,3 +1316,46 @@ def test_pipecat_tts_pacing_rate_burst_and_stall():
         and e["data"] == {"of": "tts.stall", "nth": 1, "us": 400_000}
         for e in res_stall.events
     )
+
+
+def test_pipecat_sink_post_chunk_clear_and_stopped_respect_completed_utterance(monkeypatch):
+    from pipecat.frames.frames import (
+        BotStoppedSpeakingFrame,
+        InterruptionFrame,
+        OutputAudioRawFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from pipecat.transports.base_output import BaseOutputTransport
+
+    from earful.core.ledger import Ledger
+    from earful.pipecat.sink import SAMPLE_RATE, ClockedOutput
+    from earful.scripted.clock import now_us, run_virtual
+    from earful.scripted.voice import StampTable
+
+    async def _noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(BaseOutputTransport, "process_frame", _noop)
+    monkeypatch.setattr(BaseOutputTransport, "push_frame", _noop)
+
+    async def _run(trigger: str):
+        ledger = Ledger(now_us, run="sink-post-chunk")
+        table = StampTable(sample_rate=SAMPLE_RATE)
+        stamp = table.add(1, 0, "done", 2400)
+        pcm = table.audio(stamp).tobytes()
+        sink = ClockedOutput(ledger, table, is_utterance_open=lambda _u: False)
+        frame = OutputAudioRawFrame(pcm, SAMPLE_RATE, 1)
+        await sink.write_audio_frame(frame)
+        if trigger == "interruption":
+            await sink.process_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+        else:
+            assert sink._segment is not None
+            sink._segment.cleared = True
+            await sink.push_frame(BotStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        return ledger.events
+
+    for trigger in ("interruption", "stopped"):
+        evs = run_virtual(lambda t=trigger: _run(t))
+        (finished,) = [e["data"] for e in evs if e["kind"] == "playout.finished"]
+        assert finished["interrupted"] is False, trigger
+        assert finished["text_played"] == "done"

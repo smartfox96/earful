@@ -32,13 +32,11 @@ class _Segment:
         "sample_rate",
         "started_us",
         "starved",
-        "supplied",
     )
 
     def __init__(self, number: int, sample_rate: int) -> None:
         self.number = number
-        self.runs: list[list[int]] = []  # [stamp, sample count], in arrival order
-        self.supplied: list[tuple[int, int]] = []  # (utterance, samples) for supplied audio
+        self.runs: list[list[int]] = []  # [stamp, sample count] (>0 synth, <0 -utterance supplied)
         self.pushed_samples = 0
         self.sample_rate = sample_rate
         self.announced = False  # the framework has been told playback started
@@ -115,11 +113,12 @@ class ClockedSink(io.AudioOutput):
     def _utterances(self, segment: _Segment) -> list[int]:
         seen: list[int] = []
         for stamp, _count in segment.runs:
-            if stamp:
+            if stamp > 0:
                 u = self._table.words[stamp]["utterance"]
-                if u not in seen:
-                    seen.append(u)
-        for u, _count in segment.supplied:
+            elif stamp < 0:
+                u = -stamp
+            else:
+                continue
             if u not in seen:
                 seen.append(u)
         return seen
@@ -191,18 +190,6 @@ class ClockedSink(io.AudioOutput):
 
     def _finish(self, segment: _Segment, *, interrupted: bool) -> None:
         self._cancel_finish()
-        if segment.supplied and self._finalize_supplied is not None:
-            for utt, count in segment.supplied:
-                record = self._finalize_supplied(utt)
-                if record is not None:
-                    stamps, word_samples = record
-                    remaining = count
-                    for stamp, ws in zip(stamps, word_samples):
-                        if remaining <= 0:
-                            break
-                        take = min(remaining, ws)
-                        self._take(segment, [(stamp, take)])
-                        remaining -= take
         pushed_us = segment.pushed_us()
         if segment.started_us is None:  # never audible: nothing was consumed
             position_us, position_samples = 0, 0
@@ -214,7 +201,41 @@ class ClockedSink(io.AudioOutput):
         else:
             position_us, position_samples = pushed_us, segment.pushed_samples
         self._take(segment, self._reader.end())
-        self._short += words_altered(segment.runs, self._table)
+        synth_runs = [run for run in segment.runs if run[0] >= 0]
+        self._short += words_altered(synth_runs, self._table)
+        if any(stamp < 0 for stamp, _ in segment.runs) and self._finalize_supplied is not None:
+            expanded: list[list[int]] = []
+            cursors: dict[int, int] = {}
+            for stamp, count in segment.runs:
+                if stamp >= 0:
+                    if expanded and expanded[-1][0] == stamp:
+                        expanded[-1][1] += count
+                    else:
+                        expanded.append([stamp, count])
+                    continue
+                utt = -stamp
+                record = self._finalize_supplied(utt)
+                if record is None:
+                    continue
+                stamps, word_samples = record
+                skip = cursors.get(utt, 0)
+                cursors[utt] = skip + count
+                remaining = count
+                for word_stamp, ws in zip(stamps, word_samples):
+                    if remaining <= 0:
+                        break
+                    if skip >= ws:
+                        skip -= ws
+                        continue
+                    avail = ws - skip
+                    skip = 0
+                    take = min(remaining, avail)
+                    if expanded and expanded[-1][0] == word_stamp:
+                        expanded[-1][1] += take
+                    else:
+                        expanded.append([word_stamp, take])
+                    remaining -= take
+            segment.runs = expanded
         played, done, cut, cut_samples = self._words_at(segment, position_samples)
         self._ledger.append(
             "sink",
@@ -274,10 +295,8 @@ class ClockedSink(io.AudioOutput):
 
         if supplied is not None:
             utt, count = supplied
-            if segment.supplied and segment.supplied[-1][0] == utt:
-                segment.supplied[-1] = (utt, segment.supplied[-1][1] + count)
-            else:
-                segment.supplied.append((utt, count))
+            self._take(segment, self._reader.end())
+            self._take(segment, [(-utt, count)])
             segment.pushed_samples += count
         else:
             samples = memoryview(frame.data).cast("B").cast("h")

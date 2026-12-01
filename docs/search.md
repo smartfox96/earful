@@ -280,7 +280,7 @@ says what it is about to run. `earful search` prints it on standard error, and
 `explore(..., planned=print)` hands it to a function. For the README's booking example:
 
 ```
-earful: 767 cases (805 placements of a time, and the faults); 763 to run, after 6 run(s) to find them. Measuring where each failure starts and ends takes more runs
+earful: 774 cases (805 placements of a time, and the faults); 770 to run, after 6 run(s) to find them. Measuring where each failure starts and ends takes more runs
 ```
 
 `max_runs`, `--max-runs N` on the command line, is a budget. The runs that read the

@@ -1,4 +1,4 @@
-"""LiveKit adapter equivalence tests against canonical real-provider traces."""
+"""LiveKit adapter equivalence tests against committed real-provider wire traces."""
 
 from __future__ import annotations
 
@@ -15,12 +15,18 @@ from livekit.agents import llm as lk_llm
 from livekit.agents import stt as lk_stt
 from livekit.agents import vad as lk_vad
 from provider_traces import (
-    CHAT_COMPLETIONS_LLM_TRACE,
-    OPENAI_GA_REALTIME_TRACE,
-    SILERO_VAD_TRACE,
-    STREAMING_STT_TRACE,
-    STREAMING_TTS_TRACE,
+    OPENAI_CHAT_COMPLETIONS_SSE_TRACE,
+    SILERO_VAD_CONFIG,
+    SILERO_VAD_WIRE_TRACE,
+    STREAMING_STT_CONFIG,
+    STREAMING_STT_WIRE_TRACE,
+    STREAMING_TTS_CONFIG,
+    STREAMING_TTS_WIRE_TRACE,
     assert_usage_consistent,
+    normalize_chat_completions_trace,
+    normalize_stt_trace,
+    normalize_tts_trace,
+    normalize_vad_trace,
 )
 
 from earful.core.ledger import Ledger
@@ -38,6 +44,9 @@ from earful.livekit import (
     seams,
     user,
 )
+from earful.livekit import (
+    realtime as lk_realtime,
+)
 from earful.scripted.clock import now_us, run_virtual
 from earful.scripted.model import Replies
 from earful.scripted.timing import WorldOrigin
@@ -45,8 +54,8 @@ from earful.scripted.timing import WorldOrigin
 
 def test_livekit_vad_stt_llm_tts_match_canonical_traces():
     # 1. Silero VAD trace: sub-threshold burst ignored, 50 ms frame-step inference ticks
-    vad_trace = SILERO_VAD_TRACE
-    vad_speeches = [UserSpeech(s, e, text) for s, e, text in vad_trace.speeches]
+    exp_start, exp_end, exp_ticks = normalize_vad_trace(SILERO_VAD_WIRE_TRACE)
+    vad_speeches = [UserSpeech(s, e, text) for s, e, text in SILERO_VAD_CONFIG["speeches"]]
 
     async def _run_vad():
         ledger = Ledger(now_us, run="lk-vad-trace")
@@ -56,8 +65,8 @@ def test_livekit_vad_stt_llm_tts_match_canonical_traces():
             ledger,
             vad_speeches,
             origin,
-            min_speech_duration=vad_trace.min_speech_us / 1_000_000,
-            min_silence_duration=vad_trace.min_silence_us / 1_000_000,
+            min_speech_duration=SILERO_VAD_CONFIG["min_speech_us"] / 1_000_000,
+            min_silence_duration=SILERO_VAD_CONFIG["min_silence_us"] / 1_000_000,
         )
         stream = vad.stream()
         frame = rtc.AudioFrame(
@@ -89,17 +98,17 @@ def test_livekit_vad_stt_llm_tts_match_canonical_traces():
     ticks = tuple(
         t for kind, t, spk in vad_events if kind == lk_vad.VADEventType.INFERENCE_DONE and spk
     )
-    assert starts == [vad_trace.expected_start_us]
-    assert ends == [vad_trace.expected_end_us]
-    assert ticks == vad_trace.expected_speaking_ticks_us
+    assert starts == [exp_start]
+    assert ends == [exp_end]
+    assert ticks == exp_ticks
 
     # 2. Streaming STT trace: chronological progressive interims before final
-    stt_trace = STREAMING_STT_TRACE
+    exp_interims, exp_final_us, exp_final_text = normalize_stt_trace(STREAMING_STT_WIRE_TRACE)
     stt_speech = UserSpeech(
-        stt_trace.speech_start,
-        stt_trace.speech_end,
-        stt_trace.transcript,
-        stt_delay=stt_trace.stt_delay,
+        STREAMING_STT_CONFIG["speech_start"],
+        STREAMING_STT_CONFIG["speech_end"],
+        STREAMING_STT_CONFIG["transcript"],
+        stt_delay=STREAMING_STT_CONFIG["stt_delay"],
     )
 
     async def _run_stt():
@@ -142,22 +151,22 @@ def test_livekit_vad_stt_llm_tts_match_canonical_traces():
     finals = [
         (t, txt) for kind, t, txt in stt_events if kind == lk_stt.SpeechEventType.FINAL_TRANSCRIPT
     ]
-    assert tuple(txt for _, txt in interims) == stt_trace.expected_interims
+    assert tuple(txt for _, txt in interims) == exp_interims
     assert all(stt_speech.start_us < t < stt_speech.end_us for t, _ in interims)
-    assert finals == [(stt_trace.expected_final_us, stt_trace.transcript)]
+    assert finals == [(exp_final_us, exp_final_text)]
 
-    # 3. Chat Completions LLM trace: text deltas + tool call + CompletionUsage
-    llm_trace = CHAT_COMPLETIONS_LLM_TRACE
+    # 3. Chat Completions SSE trace: text deltas + tool call + CompletionUsage
+    exp_text, exp_calls, _ = normalize_chat_completions_trace(OPENAI_CHAT_COMPLETIONS_SSE_TRACE)
 
     async def _run_llm():
         ledger = Ledger(now_us, run="lk-llm-trace")
         model = providers.ScriptedLLM(
             ledger,
             lambda _items: Reply(
-                text=llm_trace.text,
-                tool_calls=(ToolCall(llm_trace.tool_name, llm_trace.tool_args),),
-                ttft=llm_trace.ttft,
-                duration=llm_trace.duration,
+                text=exp_text,
+                tool_calls=(ToolCall(exp_calls[0]["name"], exp_calls[0]["arguments"]),),
+                ttft=0.1,
+                duration=0.4,
             ),
             [],
         )
@@ -173,8 +182,9 @@ def test_livekit_vad_stt_llm_tts_match_canonical_traces():
     text_out = "".join(c.delta.content for c in chunks if c.delta and c.delta.content)
     tool_calls = [tc for c in chunks if c.delta for tc in (c.delta.tool_calls or ())]
     usages = [c.usage for c in chunks if c.usage is not None]
-    assert text_out == llm_trace.text
-    assert len(tool_calls) == 1 and tool_calls[0].name == llm_trace.tool_name
+    assert text_out == exp_text
+    assert len(tool_calls) == 1 and tool_calls[0].name == exp_calls[0]["name"]
+    assert tool_calls[0].arguments == exp_calls[0]["arguments"]
     assert len(usages) == 1
     assert_usage_consistent(
         {
@@ -187,32 +197,80 @@ def test_livekit_vad_stt_llm_tts_match_canonical_traces():
     assert_usage_consistent(resp_ev["data"]["usage"])
 
     # 4. Streaming TTS trace: 20 ms chunks paced at synthesis_rate starting at ttfb
-    tts_trace = STREAMING_TTS_TRACE
+    exp_times, _, _ = normalize_tts_trace(STREAMING_TTS_WIRE_TRACE)
 
     async def _run_tts():
         ledger = Ledger(now_us, run="lk-tts-trace")
         tts = providers.StampedTTS(
             ledger,
             Replies(),
-            seconds_per_letter=tts_trace.seconds_per_letter,
-            ttfb=tts_trace.ttfb,
+            seconds_per_letter=STREAMING_TTS_CONFIG["seconds_per_letter"],
+            ttfb=STREAMING_TTS_CONFIG["ttfb"],
             ttfb_us={},
-            synthesis_rate=tts_trace.synthesis_rate,
+            synthesis_rate=STREAMING_TTS_CONFIG["synthesis_rate"],
         )
         frames = []
-        async with tts.synthesize(tts_trace.text) as stream:
+        async with tts.synthesize(STREAMING_TTS_CONFIG["text"]) as stream:
             async for ev in stream:
                 frames.append((now_us(), ev.frame.samples_per_channel))
         return frames
 
     frames = run_virtual(_run_tts)
     assert frames
-    assert frames[0][0] == to_us(tts_trace.ttfb)
+    assert frames[0][0] == exp_times[0] == to_us(STREAMING_TTS_CONFIG["ttfb"])
     assert frames[-1][0] > frames[0][0]
     assert sum(samples for _, samples in frames) > 0
 
 
-def test_livekit_realtime_matches_canonical_trace():
+def test_livekit_realtime_matches_canonical_trace(monkeypatch):
+    observed_client_calls: list[dict[str, Any]] = []
+    orig_update_tools = lk_realtime.ScriptedRealtimeSession.update_tools
+    orig_update_ctx = lk_realtime.ScriptedRealtimeSession.update_chat_ctx
+    orig_generate = lk_realtime.ScriptedRealtimeSession.generate_reply
+    orig_truncate = lk_realtime.ScriptedRealtimeSession.truncate
+
+    async def _spy_update_tools(self, tools):
+        observed_client_calls.append({"type": "session.update", "tools": len(tools)})
+        return await orig_update_tools(self, tools)
+
+    async def _spy_update_ctx(self, chat_ctx):
+        for item in chat_ctx.items:
+            if getattr(item, "type", None) == "function_call_output":
+                observed_client_calls.append(
+                    {
+                        "type": "conversation.item.create",
+                        "item": {"type": "function_call_output", "call_id": item.call_id},
+                    }
+                )
+        return await orig_update_ctx(self, chat_ctx)
+
+    def _spy_generate(self, **kwargs):
+        observed_client_calls.append({"type": "response.create"})
+        return orig_generate(self, **kwargs)
+
+    def _spy_truncate(
+        self, *, message_id, modalities, audio_end_ms, audio_transcript=seams.NOT_GIVEN
+    ):
+        observed_client_calls.append(
+            {
+                "type": "conversation.item.truncate",
+                "item_id": message_id,
+                "audio_end_ms": audio_end_ms,
+            }
+        )
+        return orig_truncate(
+            self,
+            message_id=message_id,
+            modalities=modalities,
+            audio_end_ms=audio_end_ms,
+            audio_transcript=audio_transcript,
+        )
+
+    monkeypatch.setattr(lk_realtime.ScriptedRealtimeSession, "update_tools", _spy_update_tools)
+    monkeypatch.setattr(lk_realtime.ScriptedRealtimeSession, "update_chat_ctx", _spy_update_ctx)
+    monkeypatch.setattr(lk_realtime.ScriptedRealtimeSession, "generate_reply", _spy_generate)
+    monkeypatch.setattr(lk_realtime.ScriptedRealtimeSession, "truncate", _spy_truncate)
+
     class _TraceRealtimeModel(lk_llm.RealtimeModel):
         def __init__(self) -> None:
             super().__init__(
@@ -282,6 +340,15 @@ def test_livekit_realtime_matches_canonical_trace():
         assert_usage_consistent(r["usage"])
     assert any(e["kind"] == "tool.returned" for e in res.events)
     assert any(e["kind"] == "realtime.truncated" for e in res.events)
-    assert OPENAI_GA_REALTIME_TRACE.barge_in_client_event == "conversation.item.truncate"
+
+    # Assert actual client/session Realtime operations observed during the run
+    assert any(c["type"] == "session.update" and c["tools"] >= 1 for c in observed_client_calls)
+    assert any(
+        c["type"] == "conversation.item.create" and c["item"]["type"] == "function_call_output"
+        for c in observed_client_calls
+    )
+    assert any(c["type"] == "response.create" for c in observed_client_calls)
+    truncates = [c for c in observed_client_calls if c["type"] == "conversation.item.truncate"]
+    assert truncates and any(c["audio_end_ms"] > 0 for c in truncates)
     assert res.report.results["A2"].outcome == "pass"
     assert res.report.results["A3"].outcome == "pass"

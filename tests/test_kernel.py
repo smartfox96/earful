@@ -644,9 +644,9 @@ def test_voice_pacer_tts_synthesis_rate_validation_and_pacing_faults():
             times.append((now_us(), len(piece)))
         return times, faults
 
-    # Default rate=2.0: chunk 0 at ttfb (200 ms), then +10 ms per 20 ms chunk
+    # Default rate=2.0: 2-chunk (40 ms) prebuffer at ttfb (200 ms), then +10 ms per 20 ms chunk
     times, faults = run_virtual(lambda: run_pacer(rate=2.0))
-    assert [t for t, _ in times] == [200_000, 210_000, 220_000, 230_000, 240_000]
+    assert [t for t, _ in times] == [200_000, 200_000, 210_000, 220_000, 230_000]
     assert faults == []
 
     # tts.burst: all chunks at ttfb with zero inter-chunk sleep

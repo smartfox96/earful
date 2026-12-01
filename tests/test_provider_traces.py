@@ -1,4 +1,4 @@
-"""Framework-free provider-trace equivalence tests against canonical wire fixtures."""
+"""Framework-free provider-trace equivalence tests against committed wire fixtures."""
 
 from __future__ import annotations
 
@@ -6,13 +6,22 @@ import base64
 import itertools
 
 from provider_traces import (
-    CHAT_COMPLETIONS_LLM_TRACE,
-    OPENAI_GA_REALTIME_TRACE,
-    SILERO_VAD_TRACE,
-    STREAMING_STT_TRACE,
-    STREAMING_TTS_TRACE,
+    OPENAI_CHAT_COMPLETIONS_SSE_TRACE,
+    OPENAI_GA_REALTIME_CLIENT_WIRE_TRACE,
+    OPENAI_GA_REALTIME_SERVER_WIRE_TRACE,
+    SILERO_VAD_CONFIG,
+    SILERO_VAD_WIRE_TRACE,
+    STREAMING_STT_CONFIG,
+    STREAMING_STT_WIRE_TRACE,
+    STREAMING_TTS_CONFIG,
+    STREAMING_TTS_WIRE_TRACE,
     assert_usage_consistent,
     is_subsequence,
+    normalize_chat_completions_trace,
+    normalize_stt_trace,
+    normalize_tts_trace,
+    normalize_vad_trace,
+    wire_event_types,
 )
 
 from earful.core.ledger import Ledger
@@ -29,97 +38,98 @@ from earful.scripted.timing import WorldOrigin
 
 
 def test_silero_vad_trace_equivalence():
-    trace = SILERO_VAD_TRACE
-    speeches = [UserSpeech(s, e, text) for s, e, text in trace.speeches]
-    dets = list(detections(speeches, trace.min_speech_us, trace.min_silence_us))
-    assert tuple(d.kind for d in dets) == trace.expected_kinds
-    assert dets[0].at_us == trace.expected_start_us
-    assert dets[1].at_us == trace.expected_end_us
+    exp_start, exp_end, exp_ticks = normalize_vad_trace(SILERO_VAD_WIRE_TRACE)
+    speeches = [UserSpeech(s, e, text) for s, e, text in SILERO_VAD_CONFIG["speeches"]]
+    dets = list(
+        detections(
+            speeches,
+            SILERO_VAD_CONFIG["min_speech_us"],
+            SILERO_VAD_CONFIG["min_silence_us"],
+        )
+    )
+    assert [d.kind for d in dets] == ["start", "end"]
+    assert dets[0].at_us == exp_start
+    assert dets[1].at_us == exp_end
     assert dets[0].speech == 1  # sub-threshold speech 0 was ignored
 
-    with_ticks = list(detections(speeches, trace.min_speech_us, trace.min_silence_us, ticks=True))
+    with_ticks = list(
+        detections(
+            speeches,
+            SILERO_VAD_CONFIG["min_speech_us"],
+            SILERO_VAD_CONFIG["min_silence_us"],
+            ticks=True,
+        )
+    )
     speaking_ticks = tuple(d.at_us for d in with_ticks if d.kind == "inference")
-    assert speaking_ticks == trace.expected_speaking_ticks_us
-    assert all(b - a == trace.step_us for a, b in itertools.pairwise(speaking_ticks))
+    assert speaking_ticks == exp_ticks
+    assert all(b - a == SILERO_VAD_CONFIG["step_us"] for a, b in itertools.pairwise(speaking_ticks))
 
 
 def test_streaming_stt_trace_equivalence():
-    trace = STREAMING_STT_TRACE
+    exp_interims, exp_final_us, exp_final_text = normalize_stt_trace(STREAMING_STT_WIRE_TRACE)
     speech = UserSpeech(
-        trace.speech_start, trace.speech_end, trace.transcript, stt_delay=trace.stt_delay
+        STREAMING_STT_CONFIG["speech_start"],
+        STREAMING_STT_CONFIG["speech_end"],
+        STREAMING_STT_CONFIG["transcript"],
+        stt_delay=STREAMING_STT_CONFIG["stt_delay"],
     )
     events = list(transcripts([speech], chronological=True))
     times = [ev.at_us for ev in events]
     assert times == sorted(times)
     interims = [ev for ev in events if not ev.final]
     finals = [ev for ev in events if ev.final]
-    assert tuple(ev.text for ev in interims) == trace.expected_interims
+    assert tuple(ev.text for ev in interims) == exp_interims
     assert all(speech.start_us < ev.at_us < speech.end_us for ev in interims)
     assert len(finals) == 1
-    assert finals[0].text == trace.transcript
-    assert finals[0].at_us == trace.expected_final_us
+    assert finals[0].text == exp_final_text
+    assert finals[0].at_us == exp_final_us
 
 
 def test_chat_completions_llm_trace_equivalence():
-    trace = CHAT_COMPLETIONS_LLM_TRACE
-    tc = ToolCall(trace.tool_name, trace.tool_args, call_id="call-1-1")
-    reply = Reply(
-        text=trace.text,
-        tool_calls=(tc,),
-        ttft=trace.ttft,
-        duration=trace.duration,
+    exp_text, exp_calls, exp_usage = normalize_chat_completions_trace(
+        OPENAI_CHAT_COMPLETIONS_SSE_TRACE
     )
+    assert_usage_consistent(exp_usage)
+    assert len(exp_calls) == 1
+    tc = ToolCall(exp_calls[0]["name"], exp_calls[0]["arguments"], call_id=exp_calls[0]["id"])
+    reply = Reply(text=exp_text, tool_calls=(tc,), ttft=0.1, duration=0.4)
     items = [{"type": "message", "role": "user", "text": "Can we book for two tonight?"}]
     offered = {
-        trace.tool_name: ToolSpec(
-            name=trace.tool_name,
+        tc.name: ToolSpec(
+            name=tc.name,
             properties=frozenset({"guests"}),
             required=frozenset({"guests"}),
         )
     }
-    errors = validate_tool_calls(
-        [tc],
-        offered=offered,
-        offer_owner="agent",
-        tool_choice="auto",
-        parallel_tool_calls=True,
+    assert (
+        validate_tool_calls(
+            [tc], offered=offered, offer_owner="agent", tool_choice="auto", parallel_tool_calls=True
+        )
+        == []
     )
-    assert errors == []
-    prepared = prepare_reply(
-        1,
-        reply,
-        [tc],
-        [],
-        items,
-        ttft={},
-        durations={},
-    )
-    assert prepared.text == trace.text
-    assert len(prepared.tool_calls) == 1 and prepared.tool_calls[0].name == trace.tool_name
-    assert set(trace.expected_usage_keys) <= set(prepared.usage)
+    prepared = prepare_reply(1, reply, [tc], [], items, ttft={}, durations={})
+    assert prepared.text == exp_text
+    assert len(prepared.tool_calls) == 1 and prepared.tool_calls[0].name == exp_calls[0]["name"]
+    assert prepared.tool_calls[0].arguments == exp_calls[0]["arguments"]
+    assert {"input_tokens", "output_tokens"} <= set(prepared.usage)
     assert_usage_consistent(prepared.usage)
 
-    # tool_choice="none" rejects tool calls just like Chat Completions
-    refused = validate_tool_calls(
-        [tc],
-        offered=offered,
-        offer_owner="agent",
-        tool_choice="none",
-    )
+    refused = validate_tool_calls([tc], offered=offered, offer_owner="agent", tool_choice="none")
     assert any("tool_choice='none'" in err for err in refused)
 
 
 def test_streaming_tts_trace_equivalence():
-    trace = STREAMING_TTS_TRACE
-    total_samples = trace.chunk_samples * 5
-    pcm = b"\x01\x00" * total_samples
+    exp_times, exp_sizes, exp_words = normalize_tts_trace(STREAMING_TTS_WIRE_TRACE)
+    assert exp_words == STREAMING_TTS_CONFIG["text"].split()
+    chunk_samples = STREAMING_TTS_CONFIG["sample_rate"] * STREAMING_TTS_CONFIG["chunk_ms"] // 1000
+    pcm = b"\x01\x00" * (chunk_samples * len(exp_times))
 
     async def _run():
         pacer = VoicePacer(
             t0_us=0,
-            ttfb_us=to_us(trace.ttfb),
-            sample_rate=trace.sample_rate,
-            rate=trace.synthesis_rate,
+            ttfb_us=to_us(STREAMING_TTS_CONFIG["ttfb"]),
+            sample_rate=STREAMING_TTS_CONFIG["sample_rate"],
+            rate=STREAMING_TTS_CONFIG["synthesis_rate"],
         )
         out = []
         async for piece in pacer.chunks(pcm, lambda _of, _us: None):
@@ -127,15 +137,36 @@ def test_streaming_tts_trace_equivalence():
         return out
 
     chunks = run_virtual(_run)
-    assert len(chunks) == 5
-    assert all(size == trace.chunk_bytes for _, size in chunks)
-    step = round(trace.chunk_ms * 1000 / trace.synthesis_rate)
-    expected_times = [to_us(trace.ttfb) + i * step for i in range(5)]
-    assert [t for t, _ in chunks] == expected_times
+    assert [t for t, _ in chunks] == exp_times
+    assert [size for _, size in chunks] == exp_sizes
 
 
 def test_openai_ga_realtime_wire_trace_equivalence():
-    trace = OPENAI_GA_REALTIME_TRACE
+    server_types = wire_event_types(OPENAI_GA_REALTIME_SERVER_WIRE_TRACE)
+    client_types = wire_event_types(OPENAI_GA_REALTIME_CLIENT_WIRE_TRACE)
+    assert set(client_types) == {
+        "session.update",
+        "conversation.item.create",
+        "response.create",
+        "conversation.item.truncate",
+    }
+    expected_input = [
+        t for t in server_types if t.startswith(("input_audio_buffer.", "conversation.item.input"))
+    ]
+    expected_response = [
+        t for t in server_types if t.startswith(("response.", "conversation.item.added"))
+    ]
+    expected_audio_bytes = len(
+        base64.b64decode(
+            next(
+                e["delta"]
+                for e in OPENAI_GA_REALTIME_SERVER_WIRE_TRACE
+                if e["type"] == "response.output_audio.delta"
+            )
+        )
+    )
+    expected_usage_keys = set(OPENAI_GA_REALTIME_SERVER_WIRE_TRACE[-1]["response"]["usage"])
+
     speeches = [UserSpeech(0.5, 1.2, "Book a table for two.", stt_delay=0.6)]
 
     async def _run():
@@ -150,7 +181,7 @@ def test_openai_ga_realtime_wire_trace_equivalence():
             [],
             speeches,
             origin,
-            tts_synthesis_rate=STREAMING_TTS_TRACE.synthesis_rate,
+            tts_synthesis_rate=STREAMING_TTS_CONFIG["synthesis_rate"],
         )
         timeline_kinds: list[str] = []
         for ev in server.timeline():
@@ -171,18 +202,15 @@ def test_openai_ga_realtime_wire_trace_equivalence():
         return timeline_kinds, wire_events
 
     timeline_kinds, wire_events = run_virtual(_run)
-    assert is_subsequence(trace.input_events, timeline_kinds)
-    wire_types = [e["type"] for e in wire_events]
-    assert is_subsequence(trace.response_with_tool_events, wire_types)
+    assert is_subsequence(expected_input, timeline_kinds)
+    assert is_subsequence(expected_response, wire_event_types(wire_events))
 
     audio_deltas = [e for e in wire_events if e["type"] == "response.output_audio.delta"]
     assert audio_deltas
-    assert all(
-        len(base64.b64decode(e["delta"])) == STREAMING_TTS_TRACE.chunk_bytes for e in audio_deltas
-    )
+    assert all(len(base64.b64decode(e["delta"])) == expected_audio_bytes for e in audio_deltas)
 
     done = wire_events[-1]
     assert done["type"] == "response.done"
     usage = done["response"]["usage"]
-    assert set(trace.usage_fields) <= set(usage)
+    assert expected_usage_keys <= set(usage)
     assert_usage_consistent(usage)

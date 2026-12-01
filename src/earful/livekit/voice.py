@@ -16,8 +16,8 @@ from ..core.ledger import Ledger
 from ..core.timebase import to_seconds, to_us
 from ..scripted.model import Replies
 from ..scripted.parties.activity import Activity
+from ..scripted.parties.voice import TTS_CHUNK_MS, VoicePacer
 from ..scripted.parties.voice import Synthesis as _Synthesis
-from ..scripted.parties.voice import VoicePacer
 from ..scripted.provider_errors import scripted
 from ..scripted.voice import SHORTEST, StampTable, letters
 from . import seams
@@ -59,6 +59,7 @@ class _SuppliedUtterance:
     agent: str | None = None
     handle: int | None = None
     total_samples: int = 0
+    exhausted: bool = False
     stamps: list[int] = field(default_factory=list)
     word_samples: list[int] = field(default_factory=list)
     finalized: bool = False
@@ -188,7 +189,18 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
             return rec.stamps, rec.word_samples
         rec.finalized = True
         words = "".join(rec.text_parts).split()
-        word_samples = _allocate_word_samples(words, rec.total_samples)
+        effective_samples = (
+            rec.total_samples
+            if rec.exhausted
+            else max(
+                rec.total_samples,
+                sum(
+                    (rec.sample_rate * letters(w) * self._letter_us + 500_000) // 1_000_000
+                    for w in words
+                ),
+            )
+        )
+        word_samples = _allocate_word_samples(words, effective_samples)
         stamps = [
             self.table.add_unencoded(rec.number, idx, word, samples)
             for idx, (word, samples) in enumerate(zip(words, word_samples))
@@ -292,6 +304,7 @@ def watch_session_say(session: Any, tts: StampedTTS, handles: Handles) -> None:
                     rec.total_samples += frame.samples_per_channel
                     frame.userdata[SUPPLIED_AUDIO_KEY] = (utterance, frame.samples_per_channel)
                     yield frame
+                rec.exhausted = True
             finally:
                 tts.finalize_supplied(utterance)
 
@@ -316,6 +329,7 @@ class _StampedChunkedStream(lk_tts.ChunkedStream):
             sample_rate=tts.sample_rate,
             num_channels=1,
             mime_type="audio/pcm",
+            frame_size_ms=TTS_CHUNK_MS,
         )
         with tts.activity.working():
             await tts.maybe_reconnect()
@@ -350,6 +364,7 @@ class _StampedSynthesizeStream(lk_tts.SynthesizeStream):
             sample_rate=tts.sample_rate,
             num_channels=1,
             mime_type="audio/pcm",
+            frame_size_ms=TTS_CHUNK_MS,
             stream=True,
         )
         with tts.activity.working():

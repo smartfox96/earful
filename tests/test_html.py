@@ -304,7 +304,7 @@ def test_a_failed_verdict_is_shown_with_its_finding_and_links_to_its_evidence():
     assert "rule : 2 durable effects for 'book-table-1'; the scenario authorized 1" in doc.text
     inside = doc.within[f"d{number}"]
     assert f"#v{number}" in inside and f"#f{number}-1" in inside
-    assert failed.evidence == (20, 21, 57, 58)
+    assert failed.evidence == (20, 21, 51, 52)
     for seq in failed.evidence:
         assert f"#t{seq}" in inside
     # The highlight is CSS on the link's target, with no script.
@@ -429,7 +429,7 @@ def test_an_interrupted_segment_and_its_cut_word_are_marked():
     assert sorted("seg-cut" in classes for classes in segments) == [False, True]
     assert doc.timeline.count("w-cut") == 1 and doc.timeline.count("paused") == 1
     assert doc.timeline.count("w") == len(done[0]["words_played"]) + len(done[1]["words_played"])
-    assert "segment 1 interrupted after 2.300 s of 5.990 s of audio" in doc.text
+    assert "segment 1 interrupted after 2.300 s of 6.030 s of audio" in doc.text
     assert f'{len(done[0]["words_played"])} words played, cut "' in doc.text
     assert f"({done[0]['word_cut_samples']} of " in doc.text
     assert "ghost" in doc.timeline, "the words that never played are shown as not played"

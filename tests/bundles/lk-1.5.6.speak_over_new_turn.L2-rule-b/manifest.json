@@ -1,10 +1,10 @@
 {
   "clock": "virtual",
   "environment": {
-    "earful": "0.3.1",
+    "earful": "0.3.3",
     "livekit": "1.1.5",
     "livekit-agents": "1.5.6",
-    "packages": "2b20b417f5ace6b900e8e07ec649a017d537be83c834b7a19e1a14c86e48c450",
+    "packages": "57ab401e7488a6b75cec7408249ecbfeba5e28f00a6c5455c91436b7bd11dd89",
     "platform": "Darwin-arm64",
     "python": "3.13.12"
   },
@@ -24,7 +24,7 @@
     "findings": [
       "segment 1 started 118000 us after the user took the floor"
     ],
-    "hash": "96ddf594dfd846855a6e9a983a089d5941a524fbc85646500db92f9280f33354",
+    "hash": "d6ea35bee2c68a8a09226b10e2aabef266a8e35fa6b535b15ebfce05af6ea552",
     "speeches": 2
   },
   "original": {
@@ -34,7 +34,7 @@
     "findings": [
       "segment 1 started 100000 us after the user took the floor"
     ],
-    "hash": "df0f002791ff6a950b69d958b1ab63edd58050ee108206c7ba116345b895c37e",
+    "hash": "251d0b4b4b0f1d7245fe22b45267411136068b3720c571786e10aa9587eb9b49",
     "speeches": 2
   },
   "predicate": {

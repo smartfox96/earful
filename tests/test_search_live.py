@@ -213,8 +213,6 @@ def test_a_break_that_lasts_30_ms_at_a_boundary_is_found_and_its_width_measured(
     opens = (
         REPLY_STARTS_US + SEVENTH_WORD_ENDS_US - 500_000
     )  # "Stop." starts 0.5 s before its interruption point
-    if VERSION < (1, 8, 0):
-        opens += 10_000  # LiveKit 1.5-1.6 AudioEmitter pauses 10 ms on its initial frame
     assert (measured.lo_us, measured.hi_us) == (opens, opens + 29_000)  # located to a millisecond
     assert not measured.instant
     with pytest.raises(ContractFailure) as caught:

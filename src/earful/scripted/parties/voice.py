@@ -308,6 +308,11 @@ class VoicePacer:
                     await sleep_until(now_us(), self.stall_us)
                     self.anchor_us = now_us()
                     self.anchor_samples = 0
+                elif self.chunk_count == 1 and self.stall_us is None:
+                    # Emit a 2-chunk (40 ms) prebuffer at ttfb_us so AudioEmitter's 10 ms tail
+                    # holdback clears immediately and playout never starves on healthy runs.
+                    self.anchor_us = now_us()
+                    self.anchor_samples = 0
                 else:
                     emitted_audio_us = self.anchor_samples * 1_000_000 // self.sample_rate
                     target_offset_us = round(emitted_audio_us / self.rate)

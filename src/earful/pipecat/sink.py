@@ -111,7 +111,7 @@ class ClockedOutput(BaseOutputTransport):
             if segment is not None:
                 segment.cleared = True
                 if not self._writing:
-                    self._finish(segment, interrupted=True)
+                    self._finish(segment, interrupted=True, after_clear=True)
         elif isinstance(frame, TTSStoppedFrame):
             self._ledger.append(
                 "sink", "sink.flush", segment=self._segment.number if self._segment else None
@@ -128,7 +128,11 @@ class ClockedOutput(BaseOutputTransport):
             and self._segment is not None
             and not self._writing
         ):
-            self._finish(self._segment, interrupted=self._segment.cleared)
+            self._finish(
+                self._segment,
+                interrupted=self._segment.cleared,
+                after_clear=self._segment.cleared,
+            )
         await super().push_frame(frame, direction)
 
     async def write_audio_frame(self, frame: OutputAudioRawFrame) -> bool:
