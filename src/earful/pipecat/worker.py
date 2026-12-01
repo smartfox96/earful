@@ -1,15 +1,17 @@
-"""Wire the scripted services and observe the pipeline worker."""
+"""Wire the scripted services, observe the pipeline worker, and assemble ``RunPorts``."""
 
 from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    EndFrame,
     ErrorFrame,
     Frame,
     InterruptionFrame,
@@ -24,7 +26,12 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from ..core.backend import EffectBackend
 from ..core.ledger import Ledger
+from ..scripted.ceilings import cancel
+from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
+from ..scripted.parties.activity import Observed
+from ..scripted.parties.faults import FaultPlan
+from ..scripted.parties.realtime import ScriptedRealtimeServer
 from ..scripted.world import WorldOrigin
 from . import pipeline as pipelines
 from . import seams
@@ -83,6 +90,7 @@ class _Scripted:
     voice and the output."""
 
     backend: EffectBackend
+    faults: FaultPlan
     origin: WorldOrigin
     witness: ToolWitness
     left: asyncio.Event  # set when the user hangs up
@@ -95,15 +103,7 @@ class _Scripted:
 
 def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = False) -> _Scripted:
     ledger, errors, virtual = context.ledger, context.errors, context.virtual
-    backend, declared_us, declared_faults = (
-        context.backend,
-        context.declared_us,
-        context.declared_faults,
-    )
-
-    def _int_faults(of: str) -> dict[int, int]:
-        return {k: v for k, v in declared_faults(of).items() if v is not None}
-
+    faults = FaultPlan.from_run(context)
     origin = context.origin
     witness = ToolWitness(ledger, case.effects)
     left = context.disconnected
@@ -114,24 +114,24 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         left,
         start_secs=case.vad_start_secs,
         stop_secs=case.vad_stop_secs,
-        early_eou=_int_faults("turn.early_eou"),
-        late_eou=_int_faults("turn.late_eou"),
+        early_eou=faults.early_eou,
+        late_eou=faults.late_eou,
     )
     stt = ScriptedSTT(
         ledger,
         case.speeches,
         origin,
         left,
-        trailing_interim=_int_faults("stt.trailing_interim"),
-        revise=_int_faults("stt.revise"),
+        trailing_interim=faults.trailing_interim,
+        revise=faults.revise,
     )
     model = ScriptedLLM(
         ledger,
         case.policy,
         errors,
         witness,
-        ttft_us=declared_us("llm.ttft"),
-        duration_us=declared_us("llm.duration"),
+        ttft_us=faults.ttft_us,
+        duration_us=faults.duration_us,
         allow_dynamic_tools=allow_dynamic_tools,
     )
     voice = StampedTTS(
@@ -139,13 +139,15 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         model.replies,
         seconds_per_letter=case.seconds_per_letter,
         ttfb=case.tts_ttfb,
-        ttfb_us=declared_us("tts.ttfb"),
+        ttfb_us=faults.ttfb_us,
         word_timestamps=case.tts_word_timestamps,
-        drop_word_events=declared_faults("tts.drop_word_events"),
-        reconnect_delay=_int_faults("tts.reconnect_delay"),
+        drop_word_events=faults.drop_word_events,
+        reconnect_delay=faults.reconnect_delay,
     )
     output = ClockedOutput(ledger, voice.table, late_us=0 if virtual else REAL_CLOCK_LATE_US)
-    return _Scripted(backend, origin, witness, left, user, stt, model, voice, output)
+    return _Scripted(
+        context.backend, faults, origin, witness, left, user, stt, model, voice, output
+    )
 
 
 def attach_summary_guard(assistant: FrameProcessor, witness: ToolWitness) -> None:
@@ -245,3 +247,85 @@ def _worker(
     )
     attach_pipeline_error(worker, s.witness, ledger, errors, reported)
     return worker, tap
+
+
+def finish_callback(
+    ended: asyncio.Future[Ended], ledger: Ledger
+) -> Callable[[asyncio.Future[Any]], None]:
+    """Done callback resolving ``ended`` when the runner task finishes."""
+
+    def finished(task: asyncio.Future[Any]) -> None:
+        if ended.done():
+            return
+        if task.cancelled():
+            ended.set_result(Ended(ledger.now_us(), "cancelled"))
+        elif task.exception() is not None:
+            ended.set_exception(task.exception())  # type: ignore[arg-type]
+        else:
+            ended.set_result(Ended(ledger.now_us(), "the pipeline ended"))
+
+    return finished
+
+
+def worker_ports(
+    *,
+    case: Case,
+    run: RunContext,
+    s: _Scripted,
+    worker: PipelineWorker,
+    tap: Tap,
+    header: dict[str, Any],
+    start: Callable[[], Awaitable[asyncio.Future[Ended]]],
+    disconnect: Callable[[], Awaitable[None]],
+    history: Callable[[], FinalHistory],
+    active_task: Callable[[], asyncio.Future[Any] | None],
+    rt_server: ScriptedRealtimeServer | None = None,
+) -> RunPorts:
+    """Assemble ``RunPorts`` shared across direct ``bot=`` and ``entrypoint=`` Pipecat runs."""
+
+    async def drain() -> None:
+        await worker.queue_frame(EndFrame())
+
+    async def close() -> None:
+        task = active_task()
+        if task is not None and not task.done():
+            await worker.cancel()
+            await asyncio.wait({task}, timeout=case.drain_timeout)
+            if not task.done():
+                cancel(task)
+                if not run.errors:
+                    run.errors.append(f"the pipeline did not stop within {case.drain_timeout:g} s")
+        run.stamp_errors = s.output.stamp_errors
+
+    tail: dict[str, Any] = {
+        "the pipeline holds the user's turn open": Observed(lambda: tap.user_speaking),
+        "the output is playing": Observed(lambda: s.output.playing),
+    }
+    if rt_server is not None:
+        input_sched: Any = rt_server.schedule
+        parties: dict[str, Any] = {
+            "the scripted user is still to speak": rt_server.schedule,
+            "the realtime model is answering": rt_server.activity,
+            **tail,
+        }
+    else:
+        input_sched = s.stt.script
+        parties = {
+            "the scripted user is still to speak": s.stt.script,
+            "the scripted user is speaking": s.user.activity,
+            "the model is answering": s.model.activity,
+            "the voice is synthesizing": s.voice.activity,
+            **tail,
+        }
+
+    return RunPorts(
+        config=lambda: header,
+        start=start,
+        input=input_sched,
+        parties=parties,
+        running=s.witness.running,
+        drain=drain,
+        disconnect=disconnect,
+        history=history,
+        close=close,
+    )

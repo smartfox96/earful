@@ -10,7 +10,6 @@ from collections.abc import Callable
 from contextlib import AsyncExitStack
 from typing import Any
 
-from pipecat.frames.frames import EndFrame
 from pipecat.pipeline.worker import PipelineWorker
 from pipecat.workers.runner import WorkerRunner
 
@@ -19,7 +18,6 @@ from ..core.timebase import to_us
 from ..scripted.ceilings import cancel
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
-from ..scripted.parties.activity import Observed
 from ..scripted.parties.realtime import ScriptedRealtimeServer
 from . import seams
 from .case import Case
@@ -34,7 +32,14 @@ from .container import (
 from .memory import Memory, summarize
 from .providers import SAMPLE_RATE
 from .realtime import PipecatRealtimeBridge
-from .worker import Tap, _Scripted, attach_pipeline_error, attach_summary_guard
+from .worker import (
+    Tap,
+    _Scripted,
+    attach_pipeline_error,
+    attach_summary_guard,
+    finish_callback,
+    worker_ports,
+)
 
 
 def _resolve_entrypoint(entrypoint: Callable[..., Any] | str) -> Callable[..., Any]:
@@ -107,10 +112,6 @@ async def start_entrypoint(
         runner: WorkerRunner, orig_run: Any, worker: Any = None, *, auto_end: bool = True
     ) -> None:
         pipeline_worker = _find_pipeline_worker(runner, worker)
-        early_eou = {
-            k: v for k, v in run.declared_faults("turn.early_eou").items() if v is not None
-        }
-        late_eou = {k: v for k, v in run.declared_faults("turn.late_eou").items() if v is not None}
         vp = virtualize_pipeline(
             pipeline_worker,
             user_input=s.user,
@@ -121,8 +122,8 @@ async def start_entrypoint(
             default_vad_start=case.vad_start_secs,
             default_vad_stop=case.vad_stop_secs,
             ledger=ledger,
-            early_eou=early_eou,
-            late_eou=late_eou,
+            early_eou=s.faults.early_eou,
+            late_eou=s.faults.late_eou,
         )
         tap = Tap(ledger)
         seams.append_to_pipeline(seams.worker_pipeline(pipeline_worker), tap)
@@ -136,27 +137,16 @@ async def start_entrypoint(
 
         rt_server: ScriptedRealtimeServer | None = None
         if vp.realtime_service is not None:
-
-            def _int_faults(of: str) -> dict[int, int]:
-                return {k: v for k, v in run.declared_faults(of).items() if v is not None}
-
             rt_server = ScriptedRealtimeServer(
                 ledger,
                 case.policy,
                 errors,
                 case.speeches,
                 run.origin,
+                faults=s.faults,
                 sample_rate=SAMPLE_RATE,
                 seconds_per_letter=case.seconds_per_letter,
                 tts_ttfb=case.tts_ttfb,
-                ttft_us=run.declared_us("llm.ttft"),
-                duration_us=run.declared_us("llm.duration"),
-                ttfb_us=run.declared_us("tts.ttfb"),
-                trailing_interim=_int_faults("stt.trailing_interim"),
-                revise=_int_faults("stt.revise"),
-                reconnect_delay=_int_faults("tts.reconnect_delay"),
-                early_eou=early_eou,
-                late_eou=late_eou,
                 vad_min_speech_us=to_us(vp.vad_start_secs),
                 vad_min_silence_us=to_us(vp.vad_stop_secs),
             )
@@ -239,23 +229,10 @@ async def start_entrypoint(
     header: dict[str, Any] = captured["header"]
     tap: Tap = captured["tap"]
 
-    def _finished(task: asyncio.Future[Any]) -> None:
-        if ended.done():
-            return
-        if task.cancelled():
-            ended.set_result(Ended(ledger.now_us(), "cancelled"))
-        elif task.exception() is not None:
-            ended.set_exception(task.exception())  # type: ignore[arg-type]
-        else:
-            ended.set_result(Ended(ledger.now_us(), "the pipeline ended"))
-
     async def start() -> asyncio.Future[Ended]:
-        entry_task.add_done_callback(_finished)
+        entry_task.add_done_callback(finish_callback(ended, ledger))
         proceed.set()
         return ended
-
-    async def drain() -> None:
-        await worker.queue_frame(EndFrame())
 
     async def disconnect() -> None:
         await transport.fire_disconnected()
@@ -271,46 +248,18 @@ async def start_entrypoint(
             "items": summarize(context.get_messages(), s.model.error_results, s.model.memory),
         }
 
-    async def close() -> None:
-        if not entry_task.done():
-            await worker.cancel()
-            await asyncio.wait({entry_task}, timeout=case.drain_timeout)
-            if not entry_task.done():
-                cancel(entry_task)
-                if not errors:
-                    errors.append(f"the pipeline did not stop within {case.drain_timeout:g} s")
-        run.stamp_errors = s.output.stamp_errors
-
-    rt_server_active: ScriptedRealtimeServer | None = captured.get("rt_server")
-    if rt_server_active is not None:
-        input_sched: Any = rt_server_active.schedule
-        parties: dict[str, Any] = {
-            "the scripted user is still to speak": rt_server_active.schedule,
-            "the realtime model is answering": rt_server_active.activity,
-            "the pipeline holds the user's turn open": Observed(lambda: tap.user_speaking),
-            "the output is playing": Observed(lambda: s.output.playing),
-        }
-    else:
-        input_sched = s.stt.script
-        parties = {
-            "the scripted user is still to speak": s.stt.script,
-            "the scripted user is speaking": s.user.activity,
-            "the model is answering": s.model.activity,
-            "the voice is synthesizing": s.voice.activity,
-            "the pipeline holds the user's turn open": Observed(lambda: tap.user_speaking),
-            "the output is playing": Observed(lambda: s.output.playing),
-        }
-
-    return RunPorts(
-        config=lambda: header,
+    return worker_ports(
+        case=case,
+        run=run,
+        s=s,
+        worker=worker,
+        tap=tap,
+        header=header,
         start=start,
-        input=input_sched,
-        parties=parties,
-        running=s.witness.running,
-        drain=drain,
         disconnect=disconnect,
         history=history,
-        close=close,
+        active_task=lambda: entry_task if not entry_task.done() else None,
+        rt_server=captured.get("rt_server"),
     )
 
 

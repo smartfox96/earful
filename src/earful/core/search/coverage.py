@@ -13,42 +13,14 @@ from ..checker import ContractFailure, check
 from ..checker.report import allowed
 from ..outcome import Decision, decide
 from ..predicate import Predicate, details_of
+from .describe import describe_exploration, format_seconds
 from .results import Break, NotJudged, Plan, Tried, Unread
 from .runner import Outcome, Runner
 from .space import Candidate, Placement
 from .windows import Spent, Window, _joined, window
 
-
-def _seconds(us: int) -> str:
-    return f"{us / 1_000_000:.3f} s"
-
-
 # A contract's outcomes in a case, in the order a search counts them.
 _OUTCOMES = ("pass", "fail", "not_exercised", "unobservable")
-
-_ENDS = {
-    "passes": "passes beyond it",
-    "blocked": "no case exists beyond it",
-    "reach": "still breaks where the search stopped",
-}
-
-
-def _end(end: str, unjudged: str | None) -> str:
-    if unjudged is None:
-        return _ENDS[end]
-    if unjudged.startswith(("invalid:", "refused:", "error:")):
-        return f"a run beyond it could not be judged, {unjudged}"
-    return unjudged  # what the rule's contract made of the run beyond it
-
-
-# What a search's runs were for, in the order its report lists them.
-_PURPOSES = {
-    "read": "to find where to put things",
-    "cases": "for the cases",
-    "measure": "to measure the failures",
-    "examples": "to read an example of each",
-    "other": "for other reads",
-}
 
 
 @dataclass
@@ -304,8 +276,10 @@ class Exploration:
         if candidate.variable is None or candidate.value_us is None:
             return candidate.base
         was = cases.value(self.case, candidate.variable)
-        written = f"as written {_seconds(was)}" if was is not None else "not declared as written"
-        moved = f"{candidate.variable} at {_seconds(candidate.value_us)} ({written})"
+        written = (
+            f"as written {format_seconds(was)}" if was is not None else "not declared as written"
+        )
+        moved = f"{candidate.variable} at {format_seconds(candidate.value_us)} ({written})"
         return f"{candidate.base} + {moved}" if candidate.base else moved
 
     def _placed(self, candidate: Candidate) -> str:
@@ -335,91 +309,7 @@ class Exploration:
     ) -> str:
         """What the search found, as text for a person. ``unjudged`` is what ``require`` asked
         of the case as given and did not get."""
-        found = self.breaks() if found is None else found
-        header = (self.runner.ledger(self.case) or [{"data": {}}])[0]["data"]
-        framework = header.get("framework", {})
-        on = f" on {framework.get('name')} {framework.get('version')}" if framework else ""
-        counts = self.summary()
-        of = f" of {counts['candidates'] + self.not_run}" if self.not_run else ""
-        decision = self.decision(found, unjudged or {}, allow or set())
-        lines = [
-            (
-                f"{header.get('case', 'the case')}{on}: {counts['candidates']}{of} cases tried, "
-                f"{counts['ran']} judged, {len(decision.broken)} contract rule(s) broken"
-            )
-        ]
-        if self.original.session_scope:
-            lines.append(self.original.session_scope)
-        made = self.runner.by_purpose
-        purposes = [f"{made[p]} {why}" for p, why in _PURPOSES.items() if made.get(p)]
-        lines.append(f"    {self.runs} run(s): {', '.join(purposes)}")
-        counted = self.by_contract()
-        if counted:
-            lines.append("    by contract: pass, fail, nothing to judge, evidence lost")
-            for contract, tally in counted.items():
-                lines.append(f"    {contract:<4}" + " ".join(f"{n:>5}" for n in tally.values()))
-        if not self.complete:
-            left = [f"{self.not_run} case(s) not run"] if self.not_run else []
-            left += [f"{self.unmeasured} failure(s) not measured"] if self.unmeasured else []
-            spent = f"incomplete: the budget of {self.max_runs} runs was spent with "
-            lines += ["", f"{spent}{' and '.join(left)}. Nothing is concluded about them"]
-        for one in found:
-            lines.append("")
-            where = (
-                f"in {one.candidates} case(s)"
-                if one.candidates
-                else "in the original case only (0 search candidates)"
-            )
-            lines.append(
-                f"{one.predicate}  {where}"
-                + (
-                    "  (at single instants only: same-instant order, not counted)"
-                    * one.instants_only
-                )
-            )
-            lines += [f"    {detail}" for detail in one.details]
-            lines.append(f"    changed: {one.what}")
-            others = [c for c in one.changed if c and c != one.what.partition(" at ")[0]]
-            if others:
-                lines.append(f"    also by changing: {'; '.join(others)}")
-            widths = [
-                f"    breaks with {w.variable}{f' under {w.under}' if w.under else ''}"
-                f" from {_seconds(w.lo_us)} ({_end(w.lo_end, w.lo_unjudged)})"
-                f" to {_seconds(w.hi_us)} ({_end(w.hi_end, w.hi_unjudged)})"
-                for w in one.windows
-            ]
-            lines += list(dict.fromkeys(widths))
-            if one.unmeasured:
-                more = f"{one.unmeasured} more value(s)"
-                lines.append(f"    breaks at {more}, which were not measured")
-        skipped = self.not_judged()
-        if skipped:
-            cut = sum(group.cases for group in skipped)
-            result = ""
-            if self.nothing_judged:
-                result = ", which leaves the search with no result"
-            elif self.errored:
-                result = f"; the search fails, since {self.errored} raised"
-            lines += ["", f"not judged: {cut} of {counts['candidates']} cases{result}"]
-            for group in skipped:
-                lines.append(f"    {group.cases} {group.why}: {group.reason}")
-                lines.append(f"        such as {group.example}")
-        elif not self.tried and not self.not_run:
-            lines += ["", "no case was tried, which leaves the search with no result"]
-        if self.unread:
-            fails = "; the search fails" if self.unreadable else ""
-            said = (
-                f"not read: {len(self.unread)} run(s) made to find where to put things could "
-                f"not be judged, so the cases they would place were not tried{fails}"
-            )
-            lines += ["", said]
-            lines += [
-                f"    {one.run}: {one.outcome.why_not}: {one.outcome.reason}" for one in self.unread
-            ]
-        if unjudged:
-            lines += ["", "required, with no pass or fail in the case as given:"]
-            lines += [f"    {contract} {why}" for contract, why in unjudged.items()]
-        return "\n".join(lines)
+        return describe_exploration(self, found, unjudged, allow=allow)
 
     def unjudged(self, require: Iterable[str] | str) -> dict[str, str]:
         """Each contract in ``require`` that the case as given has no pass or fail for, and why."""

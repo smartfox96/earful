@@ -2,15 +2,14 @@
 after every moment the system under test changes state, and check each run."""
 
 from .coverage import Break, Exploration, NotJudged, Plan, Tried, Unread
+from .faults import Faulted, faulted_versions
 from .placer import (
     DEFAULT_VARIABLES,
     WAIT_US,
     WORKERS_VARIABLE,
-    Faulted,
     check_arguments,
     default_workers,
     explore,
-    faulted_versions,
 )
 from .runner import CaseRefused, Each, Event, Outcome, Run, Runner, attempt, evaluate, judged
 from .space import (

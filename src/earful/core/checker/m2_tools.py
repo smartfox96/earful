@@ -6,10 +6,11 @@ import json
 import re
 from typing import Any
 
+from .m2_context import TOOL_ITEMS as _TOOL_ITEMS
+from .m2_context import M2Context
 from .report import Finding
-from .view import ToolInvocation, View
+from .view import Shown, Speech, ToolInvocation, View
 
-_TOOL_ITEMS = {"function_call": "call", "function_call_output": "result"}
 _TRUNC_SUFFIX = re.compile(
     r"(?:\s*(?:\.\.\.|…))?\s*(?:\[truncated\]|\(truncated\)|<truncated>)\s*$|(?:\s*(?:\.\.\.|…))+\s*$",
     re.IGNORECASE,
@@ -17,8 +18,8 @@ _TRUNC_SUFFIX = re.compile(
 
 
 def fresh_handoff(
-    view: View, shown: Any, delivered: list[Any]
-) -> tuple[list[Any], bool, int | None]:
+    view: View, shown: Shown, delivered: list[Speech]
+) -> tuple[list[Speech], bool, int | None]:
     """If a receiving agent started a fresh context after a handoff or agent switch,
     scope delivered turns."""
     if not delivered:
@@ -122,7 +123,7 @@ def _tool_output_matches(view: View, shown: dict[str, Any], expected: str) -> bo
 
 def _tool_call(
     view: View,
-    context: Any,
+    context: M2Context,
     tool: ToolInvocation,
     call_id: str,
     later_turn: bool,
@@ -204,7 +205,7 @@ def _tool_call(
     return False
 
 
-def _owes_a_handoff(view: View, context: Any, tool: ToolInvocation) -> bool:
+def _owes_a_handoff(view: View, context: M2Context, tool: ToolInvocation) -> bool:
     done = tool.outcome
     if context.event["kind"] == "history.final" or done is None or not done["data"].get("handoff"):
         return True
@@ -216,7 +217,7 @@ def _owes_a_handoff(view: View, context: Any, tool: ToolInvocation) -> bool:
     return bool(done["data"]["expects_reply"]) and context.event["seq"] == min(later, default=None)
 
 
-def tool_calls(view: View, context: Any, by_request: dict[int, Any]) -> int:
+def tool_calls(view: View, context: M2Context, by_request: dict[int, M2Context]) -> int:
     """Rule d: every tool call that returned is shown once, with its result. Counts stand-ins."""
     stand_ins = 0
     for tool in view.tools.values():
@@ -238,7 +239,7 @@ def tool_calls(view: View, context: Any, by_request: dict[int, Any]) -> int:
     return stand_ins
 
 
-def _unlinked(view: View, context: Any, tool: ToolInvocation) -> None:
+def _unlinked(view: View, context: M2Context, tool: ToolInvocation) -> None:
     asked = [
         call_id
         for call_id, call in view.asked.items()
@@ -251,7 +252,7 @@ def _unlinked(view: View, context: Any, tool: ToolInvocation) -> None:
         context.unknown.append(("tool-unwitnessed", why))
 
 
-def _synthetic_call_ids(view: View, context: Any) -> set[str]:
+def _synthetic_call_ids(view: View, context: M2Context) -> set[str]:
     """Call IDs appearing in ``context`` as ``function_call`` items that the model never made."""
     seq = context.event["seq"]
     out: set[str] = set()
@@ -265,7 +266,7 @@ def _synthetic_call_ids(view: View, context: Any) -> set[str]:
     return out
 
 
-def unrun_results(view: View, context: Any) -> int:
+def unrun_results(view: View, context: M2Context) -> int:
     """Rule d: a result for a call no tool had received. Counts the calls the framework refused."""
     refused = 0
     event = context.event
@@ -324,7 +325,7 @@ def _same_arguments(shown: str, asked: str) -> bool:
         return False
 
 
-def as_asked(view: View, context: Any) -> None:
+def as_asked(view: View, context: M2Context) -> None:
     """Rule f: a call item or a result item is of a call the model made, as it made it;
     uncorrelated synthetic tool calls require ``allow_synthetic_tools`` or ``context_op``."""
     event = context.event

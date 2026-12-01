@@ -7,25 +7,20 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
-from pipecat.frames.frames import (
-    EndFrame,
-)
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.workers.runner import WorkerRunner
 
 from ..core import backend as backends
-from ..scripted.ceilings import cancel
 from ..scripted.kernel.pending import is_application_callback
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
-from ..scripted.parties.activity import Observed
 from . import entrypoint as entrypoints
 from . import pipeline as pipelines
 from . import seams
 from .case import Case
 from .memory import summarize
 from .scaffold import scaffold
-from .worker import _built, _Scripted, _scripted, _worker
+from .worker import _built, _Scripted, _scripted, _worker, finish_callback, worker_ports
 
 
 def _history(
@@ -89,53 +84,24 @@ async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
         ended: asyncio.Future[Ended] = loop.create_future()
         running: list[asyncio.Future[None]] = []
 
-        def finished(task: asyncio.Future[None]) -> None:
-            if ended.done():
-                return
-            if task.cancelled():
-                ended.set_result(Ended(ledger.now_us(), "cancelled"))
-            elif task.exception() is not None:
-                ended.set_exception(task.exception())  # type: ignore[arg-type]
-            else:
-                ended.set_result(Ended(ledger.now_us(), "the pipeline ended"))
-
         async def start() -> asyncio.Future[Ended]:
             await runner.add_workers(worker)
             running.append(asyncio.ensure_future(runner.run()))
-            running[0].add_done_callback(finished)
+            running[0].add_done_callback(finish_callback(ended, ledger))
             return ended
 
-        async def drain() -> None:
-            await worker.queue_frame(EndFrame())
-
-        async def close() -> None:
-            if running and not ended.done():
-                await worker.cancel()
-                await asyncio.wait(running, timeout=case.drain_timeout)
-                if not running[0].done():
-                    cancel(running[0])
-                    if not errors:
-                        errors.append(f"the pipeline did not stop within {case.drain_timeout:g} s")
-            run.stamp_errors = s.output.stamp_errors
-
         with seams.invoke_handlers(_wrap_handler):
-            yield RunPorts(
-                config=lambda: header,
+            yield worker_ports(
+                case=case,
+                run=run,
+                s=s,
+                worker=worker,
+                tap=tap,
+                header=header,
                 start=start,
-                input=s.stt.script,
-                parties={
-                    "the scripted user is still to speak": s.stt.script,
-                    "the scripted user is speaking": s.user.activity,
-                    "the model is answering": s.model.activity,
-                    "the voice is synthesizing": s.voice.activity,
-                    "the pipeline holds the user's turn open": Observed(lambda: tap.user_speaking),
-                    "the output is playing": Observed(lambda: s.output.playing),
-                },
-                running=s.witness.running,
-                drain=drain,
                 disconnect=worker.cancel,
                 history=lambda: _history(case, plan, context, s, errors),
-                close=close,
+                active_task=lambda: running[0] if running and not ended.done() else None,
             )
     finally:
         backends.uninstall(token)

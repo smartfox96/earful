@@ -10,7 +10,8 @@ from typing import Any
 from . import case as cases
 from .case import Variable
 from .search import DELAY_LIMIT_US, Window
-from .shrink import _moved_times, _up_to, applied, ddmin, differences, settled
+from .shrink import _up_to, applied, ddmin, differences, settled
+from .shrink_diff import moved_times as _moved_times
 
 
 def _keeping(case: cases.Case, name: str, keep: Sequence[int]) -> cases.Case:
