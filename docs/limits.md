@@ -233,7 +233,6 @@ Earful is right. A test holds this list to them.
 
 | Application | Earful reports | A correct result |
 | --- | --- | --- |
-| [A tool that awaits `session.aclose()`](../tests/shapes/livekit/hangs_up_with_aclose.py) | From livekit-agents 1.6 the run is invalid: the close waits for the tool, and the tool for the close. On 1.5 L1 fails milestone 3 | None fails |
 | [A greeting from recorded audio: `session.say` with the text and its audio frames](../tests/shapes/livekit/recorded_greeting.py) | The run is invalid: the audio reached the sink altered | None fails |
 | [A voice activity detector that needs 0.35 s of speech before it reports any](../tests/shapes/livekit/slow_voice_detection.py) | L2 fails rule a | L2 passes |
 
@@ -241,8 +240,6 @@ Earful is right. A test holds this list to them.
 
 | Application | Earful reports | A correct result |
 | --- | --- | --- |
-| [A function Pipecat cancels at its timeout, after which the model tries once more and apologises](../tests/shapes/pipecat/booking_service_times_out.py) | A3 fails | None fails |
-| [A user who speaks up inside the last 40 ms of a reply, with a voice that says when each word starts](../tests/shapes/pipecat/stops_in_the_last_word.py) | M1 fails rule 5 | M1 passes |
 | [A bot that registers a function it does not offer its model, which the scripted model calls](../tests/shapes/pipecat/unadvertised_function.py) | No contract fails | The run is invalid and names the function |
 
 ### A scenario changed in a way that should not matter

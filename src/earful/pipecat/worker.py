@@ -144,7 +144,12 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         drop_word_events=faults.drop_word_events,
         reconnect_delay=faults.reconnect_delay,
     )
-    output = ClockedOutput(ledger, voice.table, late_us=0 if virtual else REAL_CLOCK_LATE_US)
+    output = ClockedOutput(
+        ledger,
+        voice.table,
+        late_us=0 if virtual else REAL_CLOCK_LATE_US,
+        is_utterance_open=voice.is_utterance_open,
+    )
     return _Scripted(
         context.backend, faults, origin, witness, left, user, stt, model, voice, output
     )

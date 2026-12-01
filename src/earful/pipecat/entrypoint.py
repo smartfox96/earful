@@ -245,7 +245,12 @@ async def start_entrypoint(
         s.voice.close_all()
         return {
             "read_from": "LLMContext.get_messages",
-            "items": summarize(context.get_messages(), s.model.error_results, s.model.memory),
+            "items": summarize(
+                context.get_messages(),
+                s.model.error_results,
+                s.model.memory,
+                cancelled_calls=s.model.cancelled_calls | s.witness.cancelled_call_ids,
+            ),
         }
 
     return worker_ports(

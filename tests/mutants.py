@@ -5146,7 +5146,7 @@ MUTANTS = [
     Mutant(
         "pipecat: a handler that declines a follow-up is recorded as expecting one",
         "src/earful/pipecat/tools.py",
-        "expects_reply=properties is None or properties.run_llm is not False,",
+        "expects_reply=seams.tool_expects_reply(result, properties),",
         "expects_reply=True,",
         first="forwards_intermediate_callbacks",
     ),
@@ -5181,8 +5181,8 @@ MUTANTS = [
     Mutant(
         "pipecat: the model treats framework refusals as successful results",
         "src/earful/pipecat/memory.py",
-        '"is_error": call_id in error_results and error_results[call_id] == text,',
-        '"is_error": False,',
+        "(call_id in error_results and error_results[call_id] == text)",
+        "False",
         first="recognizes_a_framework_refusal",
     ),
     Mutant(
@@ -7165,5 +7165,40 @@ MUTANTS = [
         '            duration_us=dict(declared_us("llm.duration")),\n',
         "            duration_us={},\n",
         first="declared_delay_takes_the_place_of_what_the_code_asks_for",
+    ),
+    Mutant(
+        "pipecat: result_callback(None) is recorded as expecting a reply",
+        "src/earful/pipecat/seams.py",
+        "    if result is None:\n        return False\n",
+        "    if False:\n        return False\n",
+        first="pipecat_silent_tool_result_callback_none_passes_l1",
+    ),
+    Mutant(
+        "pipecat: cancelled tool calls are not marked is_error",
+        "src/earful/pipecat/memory.py",
+        "                or (call_id is not None and call_id in cancelled_calls)\n",
+        "                or False\n",
+        first="pipecat_cancelled_tool_timeout_is_marked_is_error",
+    ),
+    Mutant(
+        "pipecat: cancelled async tool payloads are not marked is_error",
+        "src/earful/pipecat/memory.py",
+        "                or seams.is_cancelled_async_payload(deferred)\n",
+        "                or False\n",
+        first="pipecat_summarize_marks_cancelled_async_payload_as_error",
+    ),
+    Mutant(
+        "pipecat: a clear inside the last chunk marks a completed utterance interrupted",
+        "src/earful/pipecat/sink.py",
+        "        if interrupted and after_clear and cut is None and segment.heard == segment.pushed:\n",
+        "        if False:\n",
+        first="test_shape",
+    ),
+    Mutant(
+        "livekit: a tool awaiting session.aclose() is not refused",
+        "src/earful/livekit/config.py",
+        "            if tool_id is None:\n                return await orig_aclose(*args, **kwargs)\n",
+        "            if True:\n                return await orig_aclose(*args, **kwargs)\n",
+        first="test_shape",
     ),
 ]

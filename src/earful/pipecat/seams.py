@@ -10,6 +10,7 @@ from unittest.mock import patch
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.worker import PipelineWorker
+from pipecat.processors.aggregators import async_tool_messages
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.processors.frameworks.rtvi.processor import RTVIProcessor
 from pipecat.services.llm_service import LLMService
@@ -394,3 +395,28 @@ def declared_functions(reader: Any) -> list[str]:
         for name in getattr(reader, "_functions", {})
         if name is not None and name not in cancel
     ]
+
+
+def tool_expects_reply(result: Any, properties: Any) -> bool:
+    """Whether Pipecat runs the LLM after ``result_callback(result, properties=properties)``."""
+    if result is None:
+        return False
+    if properties is not None:
+        return getattr(properties, "run_llm", None) is not False
+    return True
+
+
+_CANCELLED_ASYNC = async_tool_messages.parse_message(
+    async_tool_messages.build_cancelled_message("")
+)
+
+
+def is_cancelled_async_payload(deferred: Any) -> bool:
+    """Whether a parsed async-tool payload represents a cancelled async function call."""
+    if deferred is None or _CANCELLED_ASYNC is None:
+        return False
+    return bool(
+        getattr(deferred, "kind", None) == _CANCELLED_ASYNC.kind
+        and getattr(deferred, "result", None) == _CANCELLED_ASYNC.result
+        and getattr(deferred, "description", None) == _CANCELLED_ASYNC.description
+    )

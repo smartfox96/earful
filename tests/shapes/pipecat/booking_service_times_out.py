@@ -52,5 +52,3 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# The cancelled call is shown to the model as a success, and it announces the booking.
-DEFECT = judged(A3="rule")

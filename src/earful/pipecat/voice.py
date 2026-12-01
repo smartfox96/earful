@@ -93,6 +93,10 @@ class StampedTTS(TTSService):
             return None, None
         return self._bound.get(context_id), self._own.get(context_id)
 
+    def is_utterance_open(self, utterance: int) -> bool:
+        """Whether ``utterance`` still has an open synthesis context."""
+        return any(one.number == utterance for one in self._open.values())
+
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
         # Pipecat hands over one sentence at a time. A reply's sentences are one utterance,
         # as a reply's stream is one in the LiveKit adapter, even where Pipecat ends an

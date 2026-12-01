@@ -9,6 +9,7 @@ from typing import Any
 from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.frames.frames import (
     Frame,
+    FunctionCallCancelFrame,
     LLMFullResponseStartFrame,
     StartFrame,
     TranscriptionFrame,
@@ -227,6 +228,11 @@ class PipecatRealtimeBridge:
                 and SPEECH not in frame.metadata
             ):
                 frame.metadata[SPEECH] = self._last_speech
+            elif (
+                isinstance(frame, FunctionCallCancelFrame)
+                and direction is FrameDirection.DOWNSTREAM
+            ):
+                self._witness.cancelled_call_ids.add(frame.tool_call_id)
             await orig_push(frame, direction)
 
         self.service.process_frame = process_frame

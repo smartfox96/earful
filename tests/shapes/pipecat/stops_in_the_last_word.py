@@ -30,5 +30,3 @@ def case() -> Case:
 
 
 SHOULD = judged(M1="pass")
-# A clear inside the last chunk marks the fully played reply interrupted.
-DEFECT = judged(M1="rule 5")

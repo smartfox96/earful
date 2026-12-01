@@ -45,7 +45,12 @@ def _history(
         errors.append(f"the pipeline changed its turn strategies during the run: {changed}")
     return {
         "read_from": "LLMContext.get_messages",
-        "items": summarize(context.get_messages(), s.model.error_results, s.model.memory),
+        "items": summarize(
+            context.get_messages(),
+            s.model.error_results,
+            s.model.memory,
+            cancelled_calls=s.model.cancelled_calls | s.witness.cancelled_call_ids,
+        ),
     }
 
 

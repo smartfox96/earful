@@ -136,3 +136,28 @@ async def test_base_object_events_and_openai_realtime_hooks():
     assert isinstance(seams.realtime_turn_detection_disabled(rt), bool)
     assert callable(getattr(rt, "_receive_task_handler", None))
     seams.attach_realtime_transport(rt, handle, handle)
+
+
+def test_tool_expects_reply_and_cancelled_async_payload_seams():
+    from pipecat.frames.frames import FunctionCallResultProperties
+    from pipecat.processors.aggregators import async_tool_messages
+
+    assert seams.tool_expects_reply(None, None) is False
+    assert seams.tool_expects_reply(None, FunctionCallResultProperties(run_llm=True)) is False
+    assert seams.tool_expects_reply({"ok": True}, None) is True
+    assert (
+        seams.tool_expects_reply({"ok": True}, FunctionCallResultProperties(run_llm=True)) is True
+    )
+    assert (
+        seams.tool_expects_reply({"ok": True}, FunctionCallResultProperties(run_llm=False)) is False
+    )
+
+    cancelled = async_tool_messages.parse_message(
+        async_tool_messages.build_cancelled_message("call_1")
+    )
+    final_ok = async_tool_messages.parse_message(
+        async_tool_messages.build_final_result_message("call_1", '{"ok": true}')
+    )
+    assert seams.is_cancelled_async_payload(cancelled) is True
+    assert seams.is_cancelled_async_payload(final_ok) is False
+    assert seams.is_cancelled_async_payload(None) is False

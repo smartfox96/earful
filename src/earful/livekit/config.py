@@ -8,7 +8,7 @@ from typing import Any
 import livekit.agents as lk
 from livekit.agents.utils import is_given
 
-from ..core.backend import Effect
+from ..core.backend import Effect, current_tool
 from ..core.ledger import Ledger
 from ..core.timebase import to_us
 from ..scripted.header import declarations
@@ -86,30 +86,47 @@ def watch_session_options(
 ) -> None:
     """Record runtime ``session.update_options`` changes and refuse unsupported modes."""
     orig_update = seams.field(session, "update_options")
-    if not callable(orig_update):
-        return
-    active = _effective_session(session)
+    if callable(orig_update):
+        active = _effective_session(session)
 
-    def _update_options(*args: Any, **kwargs: Any) -> Any:
-        td = kwargs.get("turn_detection", seams.NOT_GIVEN)
-        if is_given(td) and (
-            td == "manual" or (not allow_provider_substitution and td not in (None, "vad"))
-        ):
+        def _update_options(*args: Any, **kwargs: Any) -> Any:
+            td = kwargs.get("turn_detection", seams.NOT_GIVEN)
+            if is_given(td) and (
+                td == "manual" or (not allow_provider_substitution and td not in (None, "vad"))
+            ):
+                if witness.refusal is None:
+                    witness.refusal = (
+                        f"session.update_options(turn_detection={td!r}): Earful scripts the VAD, "
+                        "and runs only the framework's default on it (None or 'vad')"
+                    )
+                return None
+            result = orig_update(*args, **kwargs)
+            now = _effective_session(session)
+            changed = {k: v for k, v in now.items() if active.get(k) != v}
+            active.update(now)
+            if changed and ledger.events:
+                ledger.append("application", "app.config_changed", what="options", session=changed)
+            return result
+
+        setattr(session, "update_options", _update_options)  # noqa: B010 - instance wrapper
+
+    orig_aclose = seams.field(session, "aclose")
+    if callable(orig_aclose):
+
+        async def _aclose(*args: Any, **kwargs: Any) -> Any:
+            tool_id = current_tool.get()
+            if tool_id is None:
+                return await orig_aclose(*args, **kwargs)
+            tool_name = witness.name_of(tool_id) or f"tool #{tool_id}"
             if witness.refusal is None:
                 witness.refusal = (
-                    f"session.update_options(turn_detection={td!r}): Earful scripts the VAD, "
-                    "and runs only the framework's default on it (None or 'vad')"
+                    f"tool {tool_name!r} awaited session.aclose(), which interrupts speech and "
+                    "deadlocks waiting for the tool itself to finish; call session.shutdown() "
+                    "instead"
                 )
-            return None
-        result = orig_update(*args, **kwargs)
-        now = _effective_session(session)
-        changed = {k: v for k, v in now.items() if active.get(k) != v}
-        active.update(now)
-        if changed and ledger.events:
-            ledger.append("application", "app.config_changed", what="options", session=changed)
-        return result
+            raise RuntimeError(witness.refusal)
 
-    setattr(session, "update_options", _update_options)  # noqa: B010 - instance wrapper
+        setattr(session, "aclose", _aclose)  # noqa: B010 - instance wrapper
 
 
 def _effects(case: Case, tools_found: dict[str, Effect | None]) -> dict[str, Effect]:

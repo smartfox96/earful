@@ -13,6 +13,7 @@ from pipecat.services.llm_service import FunctionCallParams
 
 from ..core.backend import Effect, current_tool
 from ..core.ledger import Ledger, json_value, without_addresses
+from . import seams
 
 
 class ToolWitness:
@@ -28,6 +29,7 @@ class ToolWitness:
         self.exceptions: list[Exception] = []
         self.refusal: str | None = None
         self.names: set[str] = set()
+        self.cancelled_call_ids: set[str] = set()
 
     def running(self) -> list[str]:
         """The names of the functions still running, in the order they were called."""
@@ -76,7 +78,7 @@ class ToolWitness:
                     text=json.dumps(result, ensure_ascii=False)
                     if result is not None
                     else "COMPLETED",
-                    expects_reply=properties is None or properties.run_llm is not False,
+                    expects_reply=seams.tool_expects_reply(result, properties),
                 )
             await report(result, properties=properties)
 
@@ -90,6 +92,7 @@ class ToolWitness:
                 await callback(await declared.make(dict(params.arguments)))
         except asyncio.CancelledError:
             if not told:
+                self.cancelled_call_ids.add(params.tool_call_id)
                 self._ledger.append("world", "tool.cancelled", tool=tool, name=params.function_name)
             raise
         except SystemExit as exc:

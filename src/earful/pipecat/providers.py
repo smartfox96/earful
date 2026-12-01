@@ -9,6 +9,7 @@ from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import (
     Frame,
+    FunctionCallCancelFrame,
     FunctionCallFromLLM,
     FunctionCallResultFrame,
     LLMContextFrame,
@@ -47,6 +48,7 @@ class ScriptedLLM(LLMService):
         allow_dynamic_tools: bool = False,
     ) -> None:
         self.error_results: dict[str, str] = {}
+        self.cancelled_calls: set[str] = set()
         self.memory: Memory | None = None
         super().__init__(
             settings=LLMSettings(
@@ -188,6 +190,8 @@ class ScriptedLLM(LLMService):
             and (frame.error or not self.has_function(frame.function_name))
         ):
             self.error_results[frame.tool_call_id] = json.dumps(frame.result, ensure_ascii=False)
+        elif isinstance(frame, FunctionCallCancelFrame) and direction is FrameDirection.DOWNSTREAM:
+            self.cancelled_calls.add(frame.tool_call_id)
         await super().push_frame(frame, direction)
 
     def _unfit(self, tool: ToolCall, context: LLMContext) -> str | None:
@@ -214,7 +218,12 @@ class ScriptedLLM(LLMService):
         messages = list(context.get_messages())
         if system_instruction:
             messages = [{"role": "system", "content": system_instruction}, *messages]
-        items = summarize(messages, self.error_results, None)
+        items = summarize(
+            messages,
+            self.error_results,
+            None,
+            cancelled_calls=self.cancelled_calls | self._witness.cancelled_call_ids,
+        )
         self._ledger.append(
             "llm",
             "llm.request",
@@ -245,7 +254,10 @@ class ScriptedLLM(LLMService):
     async def _generate(self, context: LLMContext, call: int) -> None:
         is_side = self.memory is not None and not self.memory.is_primary_context(context)
         items = summarize(
-            context.get_messages(), self.error_results, None if is_side else self.memory
+            context.get_messages(),
+            self.error_results,
+            None if is_side else self.memory,
+            cancelled_calls=self.cancelled_calls | self._witness.cancelled_call_ids,
         )
         extra: dict[str, Any] = {"side": True} if is_side else {}
         self._ledger.append(
