@@ -60,4 +60,3 @@ def case() -> Case:
 
 
 SHOULD = judged(A2="pass")
-DEFECT = judged(M1="unobservable")

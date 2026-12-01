@@ -107,6 +107,12 @@ def _tool_call(
         return False
     if not returned and not calls and not outputs:
         return False
+    if event["kind"] == "llm.request" and not calls and not outputs:
+        asked = view.request_of.get(call_id)
+        asked_agent = view.agent_of(asked.request) if asked is not None else None
+        ctx_agent = view.agent_of(event)
+        if asked_agent is not None and ctx_agent is not None and asked_agent != ctx_agent:
+            return False
     context.used += [tool.called, done]
     seqs = tuple(e["seq"] for e in (tool.called, done, event) if e is not None)
     name = f"{tool.name} ({call_id})"

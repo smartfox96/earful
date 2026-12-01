@@ -28,6 +28,20 @@ class Handles:
         self.seen: list[Any] = []
         self.items: dict[str, tuple[int, int]] = {}
         self.sources: dict[int, str] = {}
+        self._agent_labels: dict[int, str] = {}
+        self._agent_counts: dict[str, int] = {}
+        self._agents: list[Any] = []
+
+    def agent_label(self, agent: Any) -> str:
+        """Stable label for an agent instance, disambiguating multiple instances of one class."""
+        key = id(agent)
+        if key not in self._agent_labels:
+            self._agents.append(agent)  # kept so its id is never reused for another agent
+            cls_name = type(agent).__name__
+            count = self._agent_counts.get(cls_name, 0) + 1
+            self._agent_counts[cls_name] = count
+            self._agent_labels[key] = cls_name if count == 1 else f"{cls_name}#{count}"
+        return self._agent_labels[key]
 
     def number(self, handle: Any) -> int:
         if id(handle) not in self._numbers:
@@ -70,12 +84,12 @@ def serving(handles: Handles, *, voice: bool) -> tuple[int, int] | None:
     return None if handle is None else (handles.number(handle), seams.steps(handle))
 
 
-def watch_agent(agent: Any, raised: Raised) -> None:
+def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> None:
     """Bind reply/voice node context vars and capture exceptions escaping agent override hooks."""
     if seams.is_agent_watched(agent):
         return
     seams.mark_agent_watched(agent)
-    agent_name = type(agent).__name__
+    agent_name = handles.agent_label(agent) if handles is not None else type(agent).__name__
 
     orig_llm = seams.agent_hook(agent, "llm_node")
     if callable(orig_llm):

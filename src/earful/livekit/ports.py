@@ -156,7 +156,7 @@ async def _session(
 
     def _on_next_agent(next_agent: lk.Agent) -> None:
         tools.witness_agent_tools_sync(next_agent)
-        watch_agent(next_agent, context.raised)
+        watch_agent(next_agent, context.raised, handles)
 
     seams.watch_activity_updates(session, _on_next_agent)
     scenario = _header(case, found, starting_history(agent.chat_ctx.items))
@@ -192,11 +192,11 @@ async def _session(
         )
         session.on("close", on_close)
         watch_session_events(session, context.raised)
-        watch_agent(agent, context.raised)
+        watch_agent(agent, context.raised, handles)
         prev_update = session.update_agent
 
         def _watch_handoff(next_agent: lk.Agent) -> None:
-            watch_agent(next_agent, context.raised)
+            watch_agent(next_agent, context.raised, handles)
             prev_update(next_agent)
 
         setattr(session, "update_agent", _watch_handoff)  # noqa: B010 - instance wrapper
