@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "earful.ledger/2"
-SCHEMA_MINOR = 0  # the newest revision (docs/ledger.md, Versioning)
+SCHEMA_MINOR = 1  # the newest revision (docs/ledger.md, Versioning)
 LAST_READER = {"earful.ledger/1": "0.3.3"}  # the last Earful release that reads each older format
 
 # Who observed the event. The checker treats these as independent witnesses.

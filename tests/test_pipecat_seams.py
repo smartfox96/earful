@@ -161,3 +161,30 @@ def test_tool_expects_reply_and_cancelled_async_payload_seams():
     assert seams.is_cancelled_async_payload(cancelled) is True
     assert seams.is_cancelled_async_payload(final_ok) is False
     assert seams.is_cancelled_async_payload(None) is False
+
+
+def test_offered_tool_specs_tool_choice_and_token_usage_seams():
+    plain_ctx = LLMContext()
+    assert seams.offered_tool_specs(plain_ctx) is None
+    assert seams.context_tool_choice(plain_ctx) is None
+
+    fn_schema = FunctionSchema(
+        name="lookup",
+        description="Look up.",
+        properties={"query": {"type": "string"}},
+        required=["query"],
+    )
+    ctx_with_tools = LLMContext(
+        tools=ToolsSchema(standard_tools=[fn_schema]),
+        tool_choice="required",
+    )
+    specs = seams.offered_tool_specs(ctx_with_tools)
+    assert specs is not None and "lookup" in specs
+    assert specs["lookup"].properties == frozenset({"query"})
+    assert specs["lookup"].required == frozenset({"query"})
+    assert seams.context_tool_choice(ctx_with_tools) == "required"
+
+    usage = seams.token_usage(10, 5)
+    assert usage.prompt_tokens == 10
+    assert usage.completion_tokens == 5
+    assert usage.total_tokens == 15

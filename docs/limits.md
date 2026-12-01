@@ -238,9 +238,7 @@ Earful is right. A test holds this list to them.
 
 ### Pipecat applications
 
-| Application | Earful reports | A correct result |
-| --- | --- | --- |
-| [A bot that registers a function it does not offer its model, which the scripted model calls](../tests/shapes/pipecat/unadvertised_function.py) | No contract fails | The run is invalid and names the function |
+None.
 
 ### A scenario changed in a way that should not matter
 
@@ -256,7 +254,7 @@ verdict unchanged across the shape corpus on both LiveKit and Pipecat.
 | An exception in application code is recorded | Holds | Holds |
 | A closed session ends the run | Holds | Holds |
 | A stuck pipeline hits the ceiling | Holds | Holds |
-| `tool_choice` is honoured | Holds | A call the request did not allow is judged as any other |
+| `tool_choice` is honoured | Holds | Holds |
 | Two runs give one ledger | Holds | Holds |
 | The user is still heard after the active agent changes | Holds | Holds |
 | A reply's voice and memory carry its id | Holds | Holds |

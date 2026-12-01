@@ -120,6 +120,9 @@ FAULT_KINDS = ("backend.error", "backend.timeout", "backend.drop")
 PROVIDER_FAULT_KINDS = (
     "stt.trailing_interim",
     "stt.revise",
+    "llm.stall",
+    "llm.cancelled_stream",
+    "llm.tool_only",
     "tts.drop_word_events",
     "tts.reconnect_delay",
     "turn.early_eou",

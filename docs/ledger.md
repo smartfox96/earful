@@ -275,7 +275,7 @@ optional diagnostic note.
 | Kind | Fields | When |
 | --- | --- | --- |
 | `llm.request` | `call`, `handle`, `step`, `agent`, `items`. Optional: `side`, `requested_seq` | The framework asks for a completion. `items` is the context exactly as presented, in order |
-| `llm.response` | `call`, `text`, `tool_calls`, `claims`, `ttft_us`, `duration_us` | The model decides its answer, before streaming it |
+| `llm.response` | `call`, `text`, `tool_calls`, `claims`, `ttft_us`, `duration_us`. Optional: `usage` (`input_tokens`, `output_tokens`) | The model decides its answer, before streaming it |
 | `memory.committed` | `item` | An assistant message committed to conversation memory through the framework's public commit hook |
 | `realtime.truncated` | `item_id`, `audio_end_ms`, `call`, `utterance` | A realtime speech-to-speech session truncated an interrupted assistant item |
 
@@ -516,7 +516,7 @@ differ only in when the session closes.
 
 ## Versioning
 
-`earful.ledger/2` is the ledger format (`schema_minor` 0). An optional field can be added
+`earful.ledger/2` is the ledger format (`schema_minor` 1). An optional field can be added
 to it without a new major version: readers ignore fields they do not know, and a field
 that is absent means what it meant before the field existed. Such an addition raises
 `schema_minor` once a release has shipped without it. A new kind, a new required field, a

@@ -42,6 +42,7 @@ async def stream_openai_events(
                 "status": "in_progress",
             },
         }
+        stalled = False
         if resp.word_chunks:
             yield {
                 "event_id": server.next_event_id(),
@@ -90,6 +91,13 @@ async def stream_openai_events(
                         "content_index": 0,
                         "delta": f"{prefix}{word}",
                     }
+                if idx == 0 and resp.stall_us is not None:
+                    server.record_fault("llm.stall", resp.call, resp.stall_us)
+                    await sleep_until(now_us(), resp.stall_us)
+                    stalled = True
+        if not stalled and resp.stall_us is not None:
+            server.record_fault("llm.stall", resp.call, resp.stall_us)
+            await sleep_until(now_us(), resp.stall_us)
         for out_idx, tc in enumerate(resp.tool_calls, start=1 if resp.word_chunks else 0):
             fc_id = f"rt_fc_{tc.call_id}"
             yield {
@@ -113,15 +121,20 @@ async def stream_openai_events(
                 "call_id": tc.call_id or "",
                 "arguments": tc.arguments,
             }
-        if resp.duration_us > 0:
-            await sleep_until(t0, resp.duration_us)
+        if not resp.incomplete and resp.duration_us > 0:
+            await sleep_until(t0, resp.duration_us + (resp.stall_us or 0))
         yield {
             "event_id": server.next_event_id(),
             "type": "response.done",
             "response": {
                 "id": resp.response_id,
                 "object": "realtime.response",
-                "status": "completed",
+                "status": "incomplete" if resp.incomplete else "completed",
+                "usage": {
+                    "total_tokens": resp.usage["input_tokens"] + resp.usage["output_tokens"],
+                    "input_tokens": resp.usage["input_tokens"],
+                    "output_tokens": resp.usage["output_tokens"],
+                },
             },
         }
 

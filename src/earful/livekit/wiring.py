@@ -76,6 +76,7 @@ def build_kit(case: Case, context: RunContext) -> SessionKit:
         harness_errors,
         ttft_us=faults.ttft_us,
         duration_us=faults.duration_us,
+        faults=faults,
         handles=handles,
         delivered=stt.delivered,
     )

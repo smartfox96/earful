@@ -25,6 +25,9 @@ class FaultPlan:
     late_eou: dict[int, int] = field(default_factory=dict)
     trailing_interim: dict[int, int] = field(default_factory=dict)
     revise: dict[int, int] = field(default_factory=dict)
+    llm_stall: dict[int, int] = field(default_factory=dict)
+    llm_cancelled_stream: dict[int, int | None] = field(default_factory=dict)
+    llm_tool_only: frozenset[int] = field(default_factory=frozenset)
     drop_word_events: dict[int, int | None] = field(default_factory=dict)
     reconnect_delay: dict[int, int] = field(default_factory=dict)
 
@@ -47,6 +50,9 @@ class FaultPlan:
             late_eou=_int_faults(declared_faults("turn.late_eou")),
             trailing_interim=_int_faults(declared_faults("stt.trailing_interim")),
             revise=_int_faults(declared_faults("stt.revise")),
+            llm_stall=_int_faults(declared_faults("llm.stall")),
+            llm_cancelled_stream=dict(declared_faults("llm.cancelled_stream")),
+            llm_tool_only=frozenset(declared_faults("llm.tool_only")),
             drop_word_events=dict(declared_faults("tts.drop_word_events")),
             reconnect_delay=_int_faults(declared_faults("tts.reconnect_delay")),
         )

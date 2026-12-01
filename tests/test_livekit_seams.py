@@ -124,3 +124,23 @@ def test_chat_item_summaries_and_realtime_helpers():
     assert tr.transcript == "hi" and tr.is_final is True
     assert seams.is_realtime_model("openai/gpt-4o-realtime-preview") is True
     assert seams.is_realtime_model("openai/gpt-4o-mini") is False
+
+
+def test_option_normalization_tool_specs_and_usage_seams():
+    assert seams.normalize_option(seams.NOT_GIVEN) is None
+    assert seams.normalize_option("required") == "required"
+
+    @lk.function_tool
+    async def check_hours(day: str, tz: str = "UTC") -> str:
+        """Check hours."""
+        return f"{day} {tz}"
+
+    specs = seams.offered_tool_specs([check_hours])
+    assert "check_hours" in specs
+    assert specs["check_hours"].properties == frozenset({"day", "tz"})
+    assert specs["check_hours"].required == frozenset({"day"})
+
+    usage = seams.completion_usage(12, 7)
+    assert usage.prompt_tokens == 12
+    assert usage.completion_tokens == 7
+    assert usage.total_tokens == 19

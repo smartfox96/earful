@@ -1078,6 +1078,9 @@
                   "backend.drop",
                   "stt.trailing_interim",
                   "stt.revise",
+                  "llm.stall",
+                  "llm.cancelled_stream",
+                  "llm.tool_only",
                   "tts.drop_word_events",
                   "tts.reconnect_delay",
                   "turn.early_eou",
@@ -2030,6 +2033,23 @@
         "duration_us": {
           "$ref": "#/$defs/microseconds",
           "description": "Total generation time, as scripted."
+        },
+        "usage": {
+          "description": "Deterministic token counts for this model call. Since schema_minor 1.",
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "input_tokens",
+            "output_tokens"
+          ],
+          "properties": {
+            "input_tokens": {
+              "$ref": "#/$defs/count"
+            },
+            "output_tokens": {
+              "$ref": "#/$defs/count"
+            }
+          }
         }
       }
     },
@@ -2624,6 +2644,9 @@
           "enum": [
             "stt.trailing_interim",
             "stt.revise",
+            "llm.stall",
+            "llm.cancelled_stream",
+            "llm.tool_only",
             "tts.drop_word_events",
             "tts.reconnect_delay",
             "turn.early_eou",

@@ -151,7 +151,12 @@ async def start_entrypoint(
                 vad_min_silence_us=to_us(vp.vad_stop_secs),
             )
             bridge = PipecatRealtimeBridge(
-                vp.realtime_service, rt_server, run.origin, run.disconnected, s.witness
+                vp.realtime_service,
+                rt_server,
+                run.origin,
+                run.disconnected,
+                s.witness,
+                context=vp.context,
             )
             bridge.install()
             bridge.witness_tools(seams.advertised_tools(vp.context))

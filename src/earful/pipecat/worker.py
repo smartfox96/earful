@@ -132,6 +132,7 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         witness,
         ttft_us=faults.ttft_us,
         duration_us=faults.duration_us,
+        faults=faults,
         allow_dynamic_tools=allow_dynamic_tools,
     )
     voice = StampedTTS(

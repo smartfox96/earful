@@ -31,14 +31,16 @@ def fault_scope(kind: str) -> str:
     """Which occurrence counter ``kind`` shares: at most one fault per (scope, nth)."""
     if kind.startswith("backend."):
         return "backend"
+    if kind.startswith("llm."):
+        return "llm"
     if kind.startswith("turn."):
         return "turn"
     return kind
 
 
 def wrong_wait(kind: str, wait: float | None) -> bool:
-    if kind == "backend.error":
+    if kind in ("backend.error", "llm.tool_only"):
         return wait is not None
-    if kind == "tts.drop_word_events":
+    if kind in ("tts.drop_word_events", "llm.cancelled_stream"):
         return False
     return wait is None

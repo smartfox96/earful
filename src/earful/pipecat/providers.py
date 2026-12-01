@@ -6,7 +6,6 @@ import json
 from typing import Any
 
 from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
-from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import (
     Frame,
     FunctionCallCancelFrame,
@@ -23,9 +22,17 @@ from pipecat.services.llm_service import LLMService
 from pipecat.services.settings import LLMSettings
 
 from ..core.ledger import Ledger
-from ..scripted.model import Policy, Replies, ToolCall, misfit
+from ..scripted.model import Policy, Replies
 from ..scripted.parties.activity import Activity
-from ..scripted.parties.model import claim_spans, fragments, identified_calls, reply_for
+from ..scripted.parties.faults import FaultPlan
+from ..scripted.parties.model import (
+    claim_spans,
+    fragments,
+    identified_calls,
+    prepare_reply,
+    reply_for,
+    validate_tool_calls,
+)
 from . import seams
 from .memory import CALL, IN_PROGRESS, Memory, summarize
 from .tools import ToolWitness
@@ -45,6 +52,7 @@ class ScriptedLLM(LLMService):
         *,
         ttft_us: dict[int, int],
         duration_us: dict[int, int],
+        faults: FaultPlan | None = None,
         allow_dynamic_tools: bool = False,
     ) -> None:
         self.error_results: dict[str, str] = {}
@@ -68,6 +76,7 @@ class ScriptedLLM(LLMService):
         )
         self._ledger, self._policy, self._errors, self._witness = ledger, policy, errors, witness
         self._ttft_us, self._duration_us = ttft_us, duration_us
+        self._faults = faults
         self._allow_dynamic_tools = allow_dynamic_tools
         self._call_ids: set[str] = set()
         self._calls = 0
@@ -194,18 +203,6 @@ class ScriptedLLM(LLMService):
             self.cancelled_calls.add(frame.tool_call_id)
         await super().push_frame(frame, direction)
 
-    def _unfit(self, tool: ToolCall, context: LLMContext) -> str | None:
-        """What is wrong with a scripted call that no registered function can take, or None."""
-        if not self.has_function(tool.name):
-            return (
-                f"the scripted model called {tool.name!r}, which the bot has not registered; "
-                f"it has {sorted(self._witness.names)}"
-            )
-        # A function the context does not advertise declares no parameters to check against.
-        advertised = context.tools.standard_tools if isinstance(context.tools, ToolsSchema) else []
-        declared = next((schema for schema in advertised if schema.name == tool.name), None)
-        return None if declared is None else misfit(tool, declared.properties, declared.required)
-
     async def run_inference(
         self,
         context: LLMContext,
@@ -236,6 +233,16 @@ class ScriptedLLM(LLMService):
         )
         reply = reply_for(self._policy, items, self._errors, call)
         claims = claim_spans(reply, call)
+        prepared = prepare_reply(
+            call,
+            reply,
+            [],
+            claims,
+            items,
+            ttft=self._ttft_us,
+            durations=self._duration_us,
+            faults=self._faults,
+        )
         chunks: list[str] = []
         with self.activity.working():
             async for text in fragments(
@@ -247,8 +254,14 @@ class ScriptedLLM(LLMService):
                 self._ttft_us,
                 self._duration_us,
                 self.replies,
+                items=items,
+                faults=self._faults,
+                prepared=prepared,
             ):
                 chunks.append(text)
+        await self.start_llm_usage_metrics(
+            seams.token_usage(prepared.usage["input_tokens"], prepared.usage["output_tokens"])
+        )
         return "".join(chunks)
 
     async def _generate(self, context: LLMContext, call: int) -> None:
@@ -271,13 +284,27 @@ class ScriptedLLM(LLMService):
             **extra,
         )
         reply = reply_for(self._policy, items, self._errors, call)
-        tool_calls = []
-        for tool in identified_calls(call, reply.tool_calls, self._call_ids, self._errors):
-            tool_calls.append(tool)
-            wrong = self._unfit(tool, context)
-            if wrong is not None:
-                self._errors.append(f"call {call}: {wrong}")
+        tool_calls = list(identified_calls(call, reply.tool_calls, self._call_ids, self._errors))
+        for wrong in validate_tool_calls(
+            tool_calls,
+            registered=self._witness.names,
+            has_catchall="*" in self._witness.names,
+            offered=seams.offered_tool_specs(context),
+            offer_owner="context",
+            tool_choice=seams.context_tool_choice(context),
+        ):
+            self._errors.append(f"call {call}: {wrong}")
         claims = claim_spans(reply, call)
+        prepared = prepare_reply(
+            call,
+            reply,
+            tool_calls,
+            claims,
+            items,
+            ttft=self._ttft_us,
+            durations=self._duration_us,
+            faults=self._faults,
+        )
         async for text in fragments(
             self._ledger,
             call,
@@ -287,9 +314,15 @@ class ScriptedLLM(LLMService):
             self._ttft_us,
             self._duration_us,
             self.replies,
+            items=items,
+            faults=self._faults,
+            prepared=prepared,
         ):
             await self.push_frame(LLMTextFrame(text))
-        if tool_calls:
+        await self.start_llm_usage_metrics(
+            seams.token_usage(prepared.usage["input_tokens"], prepared.usage["output_tokens"])
+        )
+        if prepared.tool_calls:
             await self.run_function_calls(
                 [
                     FunctionCallFromLLM(
@@ -298,7 +331,7 @@ class ScriptedLLM(LLMService):
                         arguments=json.loads(t.arguments),
                         context=context,
                     )
-                    for t in tool_calls
+                    for t in prepared.tool_calls
                 ]
             )
 

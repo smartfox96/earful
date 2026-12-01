@@ -12,9 +12,18 @@ from livekit.agents import utils
 
 from ..core.ledger import Ledger
 from ..core.timebase import to_seconds, to_us
-from ..scripted.model import Claim, Policy, Replies, Reply, ToolCall, misfit
+from ..scripted.model import Claim, Policy, Replies, Reply, ToolCall
 from ..scripted.parties.activity import Activity
-from ..scripted.parties.model import claim_spans, fragments, identified_calls, reply_for
+from ..scripted.parties.faults import FaultPlan
+from ..scripted.parties.model import (
+    _unserved,
+    claim_spans,
+    fragments,
+    identified_calls,
+    prepare_reply,
+    reply_for,
+    validate_tool_calls,
+)
 from ..scripted.parties.voice import Synthesis as _Synthesis
 from ..scripted.provider_errors import (
     record_errors_in,
@@ -48,6 +57,7 @@ class ScriptedLLM(lk_llm.LLM[NoReturn]):
         *,
         ttft_us: dict[int, int] | None = None,
         duration_us: dict[int, int] | None = None,
+        faults: FaultPlan | None = None,
         handles: Handles | None = None,
         delivered: list[tuple[int, str]] | None = None,
     ) -> None:
@@ -57,6 +67,7 @@ class ScriptedLLM(lk_llm.LLM[NoReturn]):
         self._errors = errors
         # Model call (from 1) -> a delay the scenario declared, in place of the reply's own.
         self._ttft_us, self._duration_us = dict(ttft_us or {}), dict(duration_us or {})
+        self._faults = faults
         self._calls = 0
         self._call_ids: set[str] = set()
         self.activity = Activity()
@@ -79,55 +90,13 @@ class ScriptedLLM(lk_llm.LLM[NoReturn]):
         stream = _ScriptedLLMStream(
             self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options
         )
-        stream.asked = (tool_choice, parallel_tool_calls)
+        stream.asked = (
+            seams.normalize_option(tool_choice),
+            seams.normalize_option(parallel_tool_calls),
+        )
         stream.served = served
         stream.agent = node_agent() if served is not None else None
         return stream
-
-
-def _unfit(tools: list[Any], calls: tuple[ToolCall, ...]) -> list[str]:
-    """What is wrong with each scripted call that the tools offered for it cannot take."""
-    kinds = (lk_llm.FunctionTool, lk_llm.RawFunctionTool)
-    offered = {tool.info.name: tool for tool in tools if isinstance(tool, kinds)}
-    out: list[str | None] = []
-    for call in calls:
-        tool = offered.get(call.name)
-        if tool is None:
-            out.append(
-                f"the scripted model called {call.name!r}, which the agent does not offer; "
-                f"it offers {sorted(offered)}"
-            )
-        elif isinstance(tool, lk_llm.FunctionTool):  # a raw tool's schema is its author's own
-            schema = lk_llm.utils.build_legacy_openai_schema(tool, internally_tagged=True)
-            taken = schema["parameters"]
-            out.append(misfit(call, taken.get("properties", {}), taken.get("required", ())))
-    return [wrong for wrong in out if wrong is not None]
-
-
-def _unserved(tool_choice: Any, parallel: Any, calls: tuple[ToolCall, ...]) -> str | None:
-    """How the scripted reply breaks what the request allowed, which a real model keeps to."""
-    names = [call.name for call in calls]
-    if tool_choice == "none" and names:
-        return (
-            f"the request allowed no tool call (tool_choice='none'), and the scripted model "
-            f"called {names}. livekit-agents asks so once max_tool_steps rounds of tool calls "
-            "have run, and while the session closes: script a reply without a call for that "
-            "request"
-        )
-    if tool_choice == "required" and not names:
-        return (
-            "the request required a tool call (tool_choice='required'), and the scripted "
-            "model made none"
-        )
-    if isinstance(tool_choice, dict):
-        wanted = tool_choice.get("function", {}).get("name")
-        if not names or any(name != wanted for name in names):
-            return (
-                f"the request asked for a call of {wanted!r}, and the scripted model called {names}"
-            )
-    if parallel is False and len(names) > 1:
-        return f"the request allowed one tool call at a time, and the scripted model called {names}"
-    return None
 
 
 class _ScriptedLLMStream(lk_llm.LLMStream):
@@ -175,13 +144,35 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
         if missed:
             model._errors.append(f"call {call}: the model is offered {missed} without the witness")
         reply = reply_for(model._policy, items, model._errors, call)
-        model._errors += [f"call {call}: {wrong}" for wrong in _unfit(self.tools, reply.tool_calls)]
-        unserved = _unserved(*self.asked, reply.tool_calls)
-        if unserved is not None:
-            model._errors.append(f"call {call}: {unserved}")
+        model._errors += [
+            f"call {call}: {wrong}"
+            for wrong in validate_tool_calls(
+                reply.tool_calls,
+                offered=seams.offered_tool_specs(self.tools),
+                offer_owner="agent",
+                tool_choice=self.asked[0],
+                parallel_tool_calls=self.asked[1],
+            )
+        ]
         claims = claim_spans(reply, call, model._errors)
         tool_calls = list(identified_calls(call, reply.tool_calls, model._call_ids, model._errors))
+        prepared = prepare_reply(
+            call,
+            reply,
+            tool_calls,
+            claims,
+            items,
+            ttft=model._ttft_us,
+            durations=model._duration_us,
+            faults=model._faults,
+        )
+        usage = seams.completion_usage(
+            prepared.usage["input_tokens"], prepared.usage["output_tokens"]
+        )
+        total_chunks = len(prepared.chunks)
+        emitted_usage = False
         with model.activity.working():
+            idx = 0
             async for text in fragments(
                 model._ledger,
                 call,
@@ -191,20 +182,31 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
                 model._ttft_us,
                 model._duration_us,
                 model.replies,
+                items=items,
+                faults=model._faults,
+                prepared=prepared,
             ):
-                self._chunk(call, content=text, is_side=is_side)
+                idx += 1
+                attach_usage = usage if (not prepared.tool_calls and idx == total_chunks) else None
+                if attach_usage is not None:
+                    emitted_usage = True
+                self._chunk(call, content=text, is_side=is_side, usage=attach_usage)
         extra = {} if is_side else {EXTRA: call}
-        if tool_calls:
+        if prepared.tool_calls:
+            emitted_usage = True
             self._chunk(
                 call,
                 tool_calls=[
                     lk_llm.FunctionToolCall(
                         name=t.name, arguments=t.arguments, call_id=t.call_id or "", extra=extra
                     )
-                    for t in tool_calls
+                    for t in prepared.tool_calls
                 ],
                 is_side=is_side,
+                usage=usage,
             )
+        if not emitted_usage:
+            self._chunk(call, content="", is_side=is_side, usage=usage)
 
     def _chunk(
         self,
@@ -213,6 +215,7 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
         content: str | None = None,
         tool_calls: Any = None,
         is_side: bool = False,
+        usage: Any = None,
     ) -> None:
         # The framework copies a chunk's extra data onto the message it stores for the reply.
         delta = lk_llm.ChoiceDelta(
@@ -221,7 +224,9 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
             tool_calls=tool_calls or [],
             extra={} if is_side else {EXTRA: call},
         )
-        seams.send_event(self, lk_llm.ChatChunk(id=f"scripted-llm-{call}", delta=delta))
+        seams.send_event(
+            self, lk_llm.ChatChunk(id=f"scripted-llm-{call}", delta=delta, usage=usage)
+        )
 
 
 class StampedTTS(lk_tts.TTS[NoReturn]):
@@ -438,6 +443,7 @@ __all__ = [
     "ToolCall",
     "UserSpeech",
     "WorldOrigin",
+    "_unserved",
     "letters",
     "record_errors_in",
     "scripted",

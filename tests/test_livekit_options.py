@@ -321,3 +321,62 @@ def test_mid_run_update_options_with_manual_turn_detection_is_refused_in_entrypo
     )
     with pytest.raises(ValueError, match="turn_detection='manual'"):
         run_case(case)
+
+
+def test_livekit_llm_faults_and_usage():
+    from earful.livekit import Fault, tool_returned
+
+    base = _case(
+        agent=lambda: lk.Agent(instructions="t", tools=[look_up_hours]),
+        policy=ScriptedModel()
+        .when(tool_returned(), say="Five pm.")
+        .otherwise(say="Let me check.", call=("look_up_hours", {"day": "Friday"})),
+    )
+
+    # llm.tool_only strips text and still runs the tool
+    res_to = run_case(
+        Case(
+            name="lk_llm_tool_only",
+            agent=base.agent,
+            speeches=base.speeches,
+            policy=base.policy,
+            faults=[Fault("llm.tool_only", 1)],
+        )
+    )
+    resps = [e["data"] for e in res_to.events if e["kind"] == "llm.response"]
+    assert resps[0]["text"] == "" and len(resps[0]["tool_calls"]) == 1
+    assert resps[0]["usage"]["input_tokens"] > 0 and resps[0]["usage"]["output_tokens"] > 0
+    assert any(
+        e["kind"] == "provider.fault_injected" and e["data"]["of"] == "llm.tool_only"
+        for e in res_to.events
+    )
+
+    # llm.cancelled_stream drops tool calls and truncates text
+    res_cancel = run_case(
+        Case(
+            name="lk_llm_cancelled",
+            agent=base.agent,
+            speeches=base.speeches,
+            policy=base.policy,
+            faults=[Fault("llm.cancelled_stream", 1)],
+        )
+    )
+    resp_c = next(e["data"] for e in res_cancel.events if e["kind"] == "llm.response")
+    assert resp_c["text"] == "Let" and resp_c["tool_calls"] == []
+    assert not any(e["kind"] == "tool.called" for e in res_cancel.events)
+
+    # llm.stall delays stream and injects provider.fault_injected
+    res_stall = run_case(
+        Case(
+            name="lk_llm_stall",
+            agent=lambda: lk.Agent(instructions="t"),
+            speeches=base.speeches,
+            policy=ScriptedModel().otherwise(say="Good morning."),
+            faults=[Fault("llm.stall", 1, 0.4)],
+        )
+    )
+    assert any(
+        e["kind"] == "provider.fault_injected"
+        and e["data"] == {"of": "llm.stall", "nth": 1, "us": 400_000}
+        for e in res_stall.events
+    )

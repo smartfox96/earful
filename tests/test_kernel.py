@@ -274,3 +274,133 @@ def test_a_transcript_goes_to_each_recognizer_that_heard_its_speech_end_and_none
         ("b", 0, True, 1_200_000),
     ]
     assert finished and ended_us == 3_200_000  # the timetable runs to the last deadline
+
+
+def test_validate_tool_calls_realtime_dict_and_usage_and_llm_faults():
+    from earful.core import case_rules
+    from earful.scripted.parties.faults import FaultPlan
+    from earful.scripted.parties.model import (
+        Claim,
+        ToolCall,
+        ToolSpec,
+        claim_spans,
+        estimate_usage,
+        prepare_reply,
+        validate_tool_calls,
+    )
+
+    assert case_rules.fault_scope("llm.stall") == "llm"
+    assert case_rules.fault_scope("llm.cancelled_stream") == "llm"
+    assert case_rules.fault_scope("llm.tool_only") == "llm"
+    assert case_rules.wrong_wait("llm.stall", None) is True
+    assert case_rules.wrong_wait("llm.stall", 50_000) is False
+    assert case_rules.wrong_wait("llm.cancelled_stream", None) is False
+    assert case_rules.wrong_wait("llm.cancelled_stream", 50_000) is False
+    assert case_rules.wrong_wait("llm.tool_only", None) is False
+    assert case_rules.wrong_wait("llm.tool_only", 10_000) is True
+
+    specs = {"book": ToolSpec("book", frozenset({"guests"}), frozenset({"guests"}))}
+    assert (
+        validate_tool_calls(
+            [ToolCall("book", '{"guests": 2}')],
+            offered=specs,
+            tool_choice={"type": "function", "name": "book"},
+        )
+        == []
+    )
+    bad_rt = validate_tool_calls(
+        [ToolCall("other", "{}")],
+        offered={"other": ToolSpec("other", frozenset())},
+        tool_choice={"type": "function", "name": "book"},
+    )
+    assert bad_rt and "asked for a call of 'book'" in bad_rt[0]
+
+    items = [{"type": "message", "role": "user", "text": "Book a table for two please."}]
+    usage = estimate_usage(items, "Sure, booking now.", [ToolCall("book", '{"guests": 2}')])
+    assert usage["input_tokens"] > 0 and usage["output_tokens"] > 0
+
+    reply = Reply(
+        text="Your table is booked now.",
+        tool_calls=(ToolCall("book", '{"guests": 2}', "c1"),),
+        claims=(Claim("book-table", 0, 4),),
+        ttft=0.1,
+        duration=0.4,
+    )
+    claims = claim_spans(reply, 1)
+
+    # llm.tool_only strips text and claims while keeping tool calls
+    tool_only = prepare_reply(
+        1,
+        reply,
+        list(reply.tool_calls),
+        claims,
+        items,
+        ttft={},
+        durations={},
+        faults=FaultPlan(llm_tool_only=frozenset({1})),
+    )
+    assert tool_only.text == "" and tool_only.claims == [] and len(tool_only.tool_calls) == 1
+    assert tool_only.fault_injected == ("llm.tool_only", 1, None)
+
+    # llm.cancelled_stream with us=0 emits empty text and drops tool calls
+    cancelled_zero = prepare_reply(
+        1,
+        reply,
+        list(reply.tool_calls),
+        claims,
+        items,
+        ttft={},
+        durations={},
+        faults=FaultPlan(llm_cancelled_stream={1: 0}),
+    )
+    assert (
+        cancelled_zero.text == ""
+        and cancelled_zero.tool_calls == []
+        and cancelled_zero.claims == []
+        and cancelled_zero.incomplete is True
+    )
+
+    # llm.cancelled_stream with us=None emits first fragment only and clips claims
+    cancelled_first = prepare_reply(
+        1,
+        reply,
+        list(reply.tool_calls),
+        claims,
+        items,
+        ttft={},
+        durations={},
+        faults=FaultPlan(llm_cancelled_stream={1: None}),
+    )
+    assert cancelled_first.text == "You" and cancelled_first.tool_calls == []
+    assert cancelled_first.claims == [{"intent": "book-table", "first_word": 0, "last_word": 0}]
+
+    # llm.stall delays remaining fragments after chunk 0 and records provider.fault_injected
+    async def run_stall():
+        ledger = Ledger(now_us, run="run-0000000000000000")
+        ledger.append("harness", "run.start", scenario={})
+        replies = Replies()
+        seen = []
+        async for chunk in fragments(
+            ledger,
+            1,
+            Reply(text="Hello world", ttft=0.1, duration=0.3),
+            [],
+            [],
+            {},
+            {},
+            replies,
+            items=items,
+            faults=FaultPlan(llm_stall={1: 500_000}),
+        ):
+            seen.append((chunk, now_us()))
+        return seen, ledger.events
+
+    seen, evs = run_virtual(run_stall)
+    assert "".join(c for c, _ in seen) == "Hello world"
+    assert seen[0][1] == 100_000
+    assert seen[1][1] >= 600_000
+    resp_ev = next(e for e in evs if e["kind"] == "llm.response")
+    assert resp_ev["data"]["duration_us"] == 300_000
+    assert resp_ev["data"]["usage"]["output_tokens"] > 0
+    inj = next(e for e in evs if e["kind"] == "provider.fault_injected")
+    assert inj["source"] == "world" and inj["data"] == {"of": "llm.stall", "nth": 1, "us": 500_000}

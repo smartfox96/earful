@@ -1246,3 +1246,34 @@ def test_pipecat_summarize_marks_cancelled_async_payload_as_error():
     items = summarize(messages, {}, None)
     (out,) = [item for item in items if item["type"] == "function_call_output"]
     assert out["call_id"] == "c1" and out["is_error"] is True
+
+
+def test_pipecat_llm_faults_and_token_usage():
+    # llm.tool_only strips text and executes the tool
+    built = booking()
+    built.policy = (
+        pc.ScriptedModel()
+        .when(pc.tool_succeeded(), say="Done.", claims=["table"])
+        .otherwise(say="One moment.", call=("book", {"seats": 4}))
+    )
+    built.faults = [pc.Fault("llm.tool_only", 1)]
+    res = pc.run(built)
+    res.assert_contracts()
+    resps = events(res, "llm.response")
+    assert resps[0]["text"] == "" and len(resps[0]["tool_calls"]) == 1
+    assert resps[0]["usage"]["input_tokens"] > 0 and resps[0]["usage"]["output_tokens"] > 0
+    inj = events(res, "provider.fault_injected")
+    assert {"of": "llm.tool_only", "nth": 1, "us": None} in inj
+
+    # llm.cancelled_stream drops tool calls and truncates text
+    cancelled = replace(built, faults=[pc.Fault("llm.cancelled_stream", 1)])
+    res_c = pc.run(cancelled)
+    resp_c = events(res_c, "llm.response")[0]
+    assert resp_c["text"] == "One" and resp_c["tool_calls"] == []
+    assert events(res_c, "tool.called") == []
+
+    # llm.stall records provider.fault_injected and preserves scripted duration_us
+    stalled = replace(greeting(), faults=[pc.Fault("llm.stall", 1, 0.4)])
+    res_s = pc.run(stalled)
+    assert {"of": "llm.stall", "nth": 1, "us": 400_000} in events(res_s, "provider.fault_injected")
+    assert events(res_s, "llm.response")[0]["duration_us"] == 300_000

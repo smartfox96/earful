@@ -27,7 +27,6 @@ from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
     SpeechTimeoutUserTurnStopStrategy,
 )
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
-from shapes.corpus import judged
 from shapes.pipecat import booking
 
 from earful.pipecat import (
@@ -211,8 +210,7 @@ SCENARIOS = {
     conformance.RAISE_RECORDED: Scenario(application_raises),
     conformance.CLOSED_ENDS: Scenario(closes_early),
     conformance.STUCK_CEILING: Scenario(stuck),
-    # The scripted model's call is carried out, and the run passes.
-    conformance.TOOL_CHOICE: Scenario(tool_choice_none, defect=judged()),
+    conformance.TOOL_CHOICE: Scenario(tool_choice_none),
     conformance.ONE_LEDGER: Scenario(booking.case),
     conformance.HEARD: Scenario(changes_agent),
     conformance.REPLY_LINEAGE: Scenario(booking.case),

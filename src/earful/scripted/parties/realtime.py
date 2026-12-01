@@ -15,7 +15,7 @@ from ..timing import WorldOrigin, sleep_until
 from ..voice import SHORTEST, StampTable
 from .activity import Activity, Schedule
 from .faults import FaultPlan
-from .model import claim_spans, identified_calls, reply_for
+from .model import claim_spans, identified_calls, prepare_reply, reply_for
 from .realtime_history import AssistantItem, RealtimeHistory
 from .realtime_wire import CHUNK_MS, dump_event, stream_openai_events
 from .stt import Transcript, transcripts
@@ -40,6 +40,9 @@ class RealtimeResponse:
     ttft_us: int
     duration_us: int
     ttfb_us: int
+    usage: dict[str, int]
+    stall_us: int | None = None
+    incomplete: bool = False
 
 
 @dataclass
@@ -84,6 +87,7 @@ class ScriptedRealtimeServer:
         vad_min_silence_us: int = 500_000,
     ) -> None:
         plan = faults or FaultPlan()
+        self._faults = plan
         self._ledger = ledger
         self._policy = policy
         self._errors = errors
@@ -268,24 +272,35 @@ class ScriptedRealtimeServer:
             for wrong in validate_calls(tool_calls):
                 self._errors.append(f"call {call}: {wrong}")
 
-        ttft_us = self._ttft_override.get(call, to_us(reply.ttft))
-        duration_us = self._duration_override.get(call, to_us(reply.duration))
+        eff = prepare_reply(
+            call,
+            reply,
+            tool_calls,
+            claims,
+            items,
+            ttft=self._ttft_override,
+            durations=self._duration_override,
+            faults=self._faults,
+        )
+        if eff.fault_injected is not None:
+            self.record_fault(*eff.fault_injected)
         self._ledger.append(
             "llm",
             "llm.response",
             call=call,
-            text=reply.text,
+            text=eff.text,
             tool_calls=[
                 {"name": t.name, "arguments": t.arguments, "call_id": t.call_id or ""}
-                for t in tool_calls
+                for t in eff.tool_calls
             ],
-            claims=claims,
-            ttft_us=ttft_us,
-            duration_us=duration_us,
+            claims=eff.claims,
+            ttft_us=eff.ttft_us,
+            duration_us=eff.duration_us,
+            usage=eff.usage,
         )
-        self.replies.texts[call] = reply.text
+        self.replies.texts[call] = eff.text
         self.replies.tool_calls.update(
-            (t.call_id, call) for t in tool_calls if t.call_id is not None
+            (t.call_id, call) for t in eff.tool_calls if t.call_id is not None
         )
 
         item_id = f"rt_msg_{call}"
@@ -294,7 +309,7 @@ class ScriptedRealtimeServer:
         word_chunks: list[tuple[str, bytes, int]] = []
         ttfb_us = self._ttfb_us
 
-        words = reply.text.split()
+        words = eff.text.split()
         if words:
             self._utterances += 1
             utterance = self._utterances
@@ -324,7 +339,7 @@ class ScriptedRealtimeServer:
                     item_id=item_id,
                     call=call,
                     utterance=utterance,
-                    full_text=reply.text,
+                    full_text=eff.text,
                     words=words,
                     word_end_ms=word_end_ms,
                 )
@@ -334,12 +349,12 @@ class ScriptedRealtimeServer:
                     "type": "message",
                     "id": item_id,
                     "role": "assistant",
-                    "text": reply.text,
+                    "text": eff.text,
                     "interrupted": False,
-                    "parts": [{"call": call, "utterance": None, "from": 0, "to": len(reply.text)}],
+                    "parts": [{"call": call, "utterance": None, "from": 0, "to": len(eff.text)}],
                 }
             )
-        for tc in tool_calls:
+        for tc in eff.tool_calls:
             self.upsert_item(
                 {
                     "type": "function_call",
@@ -354,12 +369,15 @@ class ScriptedRealtimeServer:
             response_id=response_id,
             item_id=item_id,
             utterance=utterance,
-            text=reply.text,
+            text=eff.text,
             word_chunks=word_chunks,
-            tool_calls=tool_calls,
-            ttft_us=ttft_us,
-            duration_us=duration_us,
+            tool_calls=eff.tool_calls,
+            ttft_us=eff.ttft_us,
+            duration_us=eff.duration_us,
             ttfb_us=ttfb_us,
+            usage=eff.usage,
+            stall_us=eff.stall_us,
+            incomplete=eff.incomplete,
         )
 
     def stream_openai_events(
