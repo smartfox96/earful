@@ -16,39 +16,27 @@ from ..core.backend import Effect
 from ..core.search import CaseRefused
 from ..core.timebase import to_us
 from ..scripted.ceilings import cancel
-from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
+from ..scripted.kernel.ports import Ended, RunPorts
 from ..scripted.kernel.run import RunContext
-from ..scripted.parties.activity import Observed
 from ..scripted.parties.realtime import ScriptedRealtimeServer
 from . import seams, tools
 from .case import Case
 from .config import _header, watch_session_options
-from .container import (
+from .container import VirtualEnv, VirtualJobContext
+from .memory import Memory, watch_agent, watch_session_events
+from .providers import starting_history
+from .realtime import ScriptedRealtimeModel
+from .seams import TranscriptSynchronizer
+from .substitution import (
     ScriptedTurnDetector,
-    VirtualEnv,
-    VirtualJobContext,
     describe_provider,
     substitute_agent_providers,
+    substitute_session_kwargs,
 )
-from .memory import Handles, Memory, watch_agent, watch_session_events
-from .providers import ScriptedLLM, StampedTTS, starting_history
-from .realtime import ScriptedRealtimeModel
-from .seams import TranscriptSynchronizer, io
-from .user import Microphone, ScriptedSTT, ScriptedVAD
+from .wiring import NullTextOutput, build_kit, session_ports
 from .witness import _tap
 
 _ROOM_START_KWARGS = ("room", "room_options", "room_input_options", "room_output_options")
-
-
-class _NullTextOutput(io.TextOutput):
-    def __init__(self) -> None:
-        super().__init__(label="EarfulNullText", next_in_chain=None)
-
-    async def capture_text(self, text: str) -> None:
-        pass
-
-    def flush(self) -> None:
-        pass
 
 
 def _resolve_entrypoint(entrypoint: Callable[[Any], Any] | str) -> Callable[[Any], Any]:
@@ -76,54 +64,11 @@ async def start_entrypoint(
     ``AgentSession.start()``, then return ``RunPorts`` ready for ``run.start`` and driving."""
     assert case.entrypoint is not None
     entry_fn = _resolve_entrypoint(case.entrypoint)
-    ledger, harness_errors = context.ledger, context.errors
-    declared_us, declared_faults = context.declared_us, context.declared_faults
-    world_origin = context.origin
-
-    def _int_faults(of: str) -> dict[int, int]:
-        return {k: v for k, v in declared_faults(of).items() if v is not None}
-
-    early_eou, late_eou = _int_faults("turn.early_eou"), _int_faults("turn.late_eou")
-    vad = ScriptedVAD(
-        ledger,
-        case.speeches,
-        world_origin,
-        min_speech_duration=case.vad_min_speech,
-        min_silence_duration=case.vad_min_silence,
-        early_eou=early_eou,
-        late_eou=late_eou,
+    ledger, harness_errors, world_origin = context.ledger, context.errors, context.origin
+    kit = build_kit(case, context)
+    turn_detector = ScriptedTurnDetector(
+        ledger=ledger, early_eou=kit.faults.early_eou, late_eou=kit.faults.late_eou
     )
-    stt = ScriptedSTT(
-        ledger,
-        case.speeches,
-        world_origin,
-        trailing_interim=_int_faults("stt.trailing_interim"),
-        revise=_int_faults("stt.revise"),
-    )
-    handles = Handles()
-    model = ScriptedLLM(
-        ledger,
-        case.policy,
-        harness_errors,
-        ttft_us=declared_us("llm.ttft"),
-        duration_us=declared_us("llm.duration"),
-        handles=handles,
-        delivered=stt.delivered,
-    )
-    tts = StampedTTS(
-        ledger,
-        model.replies,
-        handles=handles,
-        seconds_per_letter=case.seconds_per_letter,
-        ttfb=case.tts_ttfb,
-        ttfb_us=declared_us("tts.ttfb"),
-        drop_word_events=declared_faults("tts.drop_word_events"),
-        reconnect_delay=_int_faults("tts.reconnect_delay"),
-    )
-    turn_detector = ScriptedTurnDetector(ledger=ledger, early_eou=early_eou, late_eou=late_eou)
-    microphone = Microphone(case.speeches, world_origin)
-    sink = case.sink(ledger, tts.table, can_pause=case.sink_can_pause)
-    sync = TranscriptSynchronizer(next_in_chain_audio=sink, next_in_chain_text=_NullTextOutput())
 
     substituted: dict[str, str] = {}
     found_tools: dict[str, Effect | None] = {}
@@ -135,7 +80,7 @@ async def start_entrypoint(
     started_done = asyncio.Event()
 
     def _finish_closed(reason: str) -> None:
-        microphone.close()
+        kit.microphone.close()
         if not closed.done():
             closed.set_result(Ended(ledger.now_us(), reason))
 
@@ -154,7 +99,7 @@ async def start_entrypoint(
         checked.append(agent)
         substitute_agent_providers(agent, substituted, turn_detector)
         found_tools.update(tools.witness_agent_tools_sync(agent))
-        watch_agent(agent, context.raised, handles)
+        watch_agent(agent, context.raised, kit.handles)
 
     def _on_init(session: Any, orig_init: Any, *args: Any, **kwargs: Any) -> None:
         raw_llm = kwargs.get("llm", seams.NOT_GIVEN)
@@ -170,24 +115,17 @@ async def start_entrypoint(
                 harness_errors,
                 case.speeches,
                 world_origin,
+                faults=kit.faults,
                 seconds_per_letter=case.seconds_per_letter,
                 tts_ttfb=case.tts_ttfb,
-                ttft_us=declared_us("llm.ttft"),
-                duration_us=declared_us("llm.duration"),
-                ttfb_us=declared_us("tts.ttfb"),
-                trailing_interim=_int_faults("stt.trailing_interim"),
-                revise=_int_faults("stt.revise"),
-                reconnect_delay=_int_faults("tts.reconnect_delay"),
-                early_eou=early_eou,
-                late_eou=late_eou,
                 vad_min_speech_us=to_us(case.vad_min_speech),
                 vad_min_silence_us=to_us(case.vad_min_silence),
             )
-            rt_memory = Memory(rt_server.replies, handles, rt_server.delivered)
-            rt_model = ScriptedRealtimeModel(rt_server, world_origin, rt_memory, handles)
+            rt_memory = Memory(rt_server.replies, kit.handles, rt_server.delivered)
+            rt_model = ScriptedRealtimeModel(rt_server, world_origin, rt_memory, kit.handles)
             rt_sink = case.sink(ledger, rt_server.table, can_pause=case.sink_can_pause)
             rt_sync = TranscriptSynchronizer(
-                next_in_chain_audio=rt_sink, next_in_chain_text=_NullTextOutput()
+                next_in_chain_audio=rt_sink, next_in_chain_text=NullTextOutput()
             )
             captured["rt_server"] = rt_server
             captured["rt_memory"] = rt_memory
@@ -213,85 +151,23 @@ async def start_entrypoint(
             kwargs["tts"] = None
             kwargs["aec_warmup_duration"] = None
             orig_init(session, *args, **kwargs)
-            session.input.audio = microphone
+            session.input.audio = kit.microphone
             session.output.audio = rt_sync.audio_output
             session.output.transcription = rt_sync.text_output
             watch_session_events(session, context.raised)
             captured["session"] = session
             return
 
-        if "llm" in kwargs and is_given(kwargs["llm"]) and kwargs["llm"] is not None:
-            substituted["llm"] = describe_provider(kwargs["llm"])
-        for opt in ("stt", "tts", "vad"):
-            if opt in kwargs and is_given(kwargs[opt]) and kwargs[opt] is not None:
-                substituted[opt] = describe_provider(kwargs[opt])
-
-        # Handle turn_detection passed top-level or inside turn_handling.
-        th = kwargs.get("turn_handling")
-        if isinstance(th, dict):
-            th = dict(th)
-            td = th.get("turn_detection", seams.NOT_GIVEN)
-            if (
-                is_given(td)
-                and td not in (None, "vad")
-                and not isinstance(td, ScriptedTurnDetector)
-            ):
-                substituted["turn_detection"] = describe_provider(td)
-                th["turn_detection"] = turn_detector
-            elif not is_given(td):
-                th["turn_detection"] = None
-            interruption = th.get("interruption")
-            if isinstance(interruption, dict):
-                if interruption.get("mode") not in (None, "vad"):
-                    th["interruption"] = {**interruption, "mode": "vad"}
-            elif interruption is None:
-                th["interruption"] = lk.InterruptionOptions(mode="vad")
-            kwargs["turn_handling"] = th
-        else:
-            td = kwargs.pop("turn_detection", seams.NOT_GIVEN)
-            if (
-                is_given(td)
-                and td not in (None, "vad")
-                and not isinstance(td, ScriptedTurnDetector)
-            ):
-                substituted["turn_detection"] = describe_provider(td)
-                resolved_td: Any = turn_detector
-            else:
-                resolved_td = None if not is_given(td) else td
-            th_opts: dict[str, Any] = {
-                "turn_detection": resolved_td,
-                "interruption": lk.InterruptionOptions(
-                    enabled=kwargs.pop("allow_interruptions", True),
-                    mode="vad",
-                    min_duration=kwargs.pop(
-                        "min_interruption_duration", case.min_interruption_duration
-                    ),
-                    false_interruption_timeout=kwargs.pop(
-                        "false_interruption_timeout", case.false_interruption_timeout
-                    ),
-                ),
-            }
-            if "min_endpointing_delay" in kwargs or "max_endpointing_delay" in kwargs:
-                th_opts["endpointing"] = lk.EndpointingOptions(
-                    min_delay=kwargs.pop("min_endpointing_delay", case.min_endpointing_delay),
-                    max_delay=kwargs.pop("max_endpointing_delay", case.max_endpointing_delay),
-                )
-            if "preemptive_generation" in kwargs:
-                pg = kwargs.pop("preemptive_generation")
-                th_opts["preemptive_generation"] = (
-                    pg if isinstance(pg, dict) else {"enabled": bool(pg)}
-                )
-            kwargs["turn_handling"] = th_opts
-
-        kwargs["vad"] = vad
-        kwargs["stt"] = stt
-        kwargs["llm"] = model
-        kwargs["tts"] = tts
+        substitute_session_kwargs(case, kwargs, substituted, turn_detector)
+        kwargs["vad"] = kit.vad
+        kwargs["stt"] = kit.stt
+        kwargs["llm"] = kit.model
+        kwargs["tts"] = kit.tts
         kwargs["aec_warmup_duration"] = None
         orig_init(session, *args, **kwargs)
-        session.input.audio = microphone
-        session.output.audio = sync.audio_output
-        session.output.transcription = sync.text_output
+        session.input.audio = kit.microphone
+        session.output.audio = kit.sync.audio_output
+        session.output.transcription = kit.sync.text_output
         watch_session_events(session, context.raised)
         captured["session"] = session
 
@@ -302,20 +178,20 @@ async def start_entrypoint(
         captured["agent"] = agent
         substitute_agent_providers(agent, substituted, turn_detector)
         if any(k == "turn_detection" or k.endswith(".turn_detection") for k in substituted):
-            vad.clear_turn_faults()
+            kit.vad.clear_turn_faults()
         checked.append(agent)
         found_tools.update(tools.witness_session_tools(session))
         found_tools.update(await tools.witness_agent_tools(agent))
         seams.watch_activity_updates(session, _prepare_agent)
         ready.set()
         await proceed.wait()
-        active_memory: Memory = captured.get("rt_memory", model.memory)
+        active_memory: Memory = captured.get("rt_memory", kit.model.memory)
         _tap(
             session,
             ledger,
             harness_errors,
             checked=checked,
-            handles=handles,
+            handles=kit.handles,
             memory=active_memory,
             raised=context.raised,
             allow_provider_substitution=True,
@@ -324,7 +200,7 @@ async def start_entrypoint(
         )
         session.on("close", lambda ev: _finish_closed(seams.close_reason(ev.reason)))
         watch_session_options(session, ledger, witness, allow_provider_substitution=True)
-        watch_agent(agent, context.raised, handles)
+        watch_agent(agent, context.raised, kit.handles)
         active_memory.seed(list(agent.chat_ctx.items))
         clean_kwargs = {k: v for k, v in kwargs.items() if k not in _ROOM_START_KWARGS}
         try:
@@ -384,12 +260,7 @@ async def start_entrypoint(
             entry_exc_captured = True
             context.raised.capture(exc, where="entrypoint")
 
-    rt_server: ScriptedRealtimeServer | None = captured.get("rt_server")
-    active_memory: Memory = captured.get("rt_memory", model.memory)
-    active_sink = captured.get("rt_sink", sink)
-    active_sync = captured.get("rt_sync", sync)
-
-    async def start() -> asyncio.Future[Ended]:
+    async def on_start() -> None:
         proceed.set()
         started_task: asyncio.Task[bool] = asyncio.create_task(started_done.wait())
         await asyncio.wait(
@@ -399,87 +270,30 @@ async def start_entrypoint(
         )
         cancel(started_task)
         _capture_entry_exception()
-        if rt_server is None:
-            stt.begin()
-        microphone.open()
-        return closed
 
-    async def drain() -> None:
-        session.shutdown(drain=True)
-
-    async def close_session(after: str) -> None:
-        closing = asyncio.ensure_future(session.aclose())
-        finished, _ = await asyncio.wait({closing}, timeout=case.drain_timeout)
-        if not finished:
-            stuck = await witness.cancel_running(case.drain_timeout)
-            if stuck and not harness_errors:
-                harness_errors.append(f"tool {', '.join(stuck)} did not stop when cancelled")
-            finished, _ = await asyncio.wait({closing}, timeout=case.drain_timeout)
-        if finished:
-            closing.result()
-        else:
-            cancel(closing)
-            if not harness_errors:
-                harness_errors.append(
-                    f"the session did not close within {case.drain_timeout:g} s{after}"
-                )
-
-    async def disconnect() -> None:
-        microphone.close()
-        await close_session(" of the hangup")
-
-    def history() -> FinalHistory:
-        return {
-            "read_from": "AgentSession.history",
-            "items": active_memory.items(list(session.history.items)),
-        }
-
-    async def close() -> None:
-        microphone.close()
-        stt.end()
-        if not closed.done():
-            await close_session("")
+    async def teardown_entrypoint() -> None:
         await vctx.run_shutdown_callbacks()
         if not entry_task.done():
             cancel(entry_task)
             await asyncio.gather(entry_task, return_exceptions=True)
         else:
             _capture_entry_exception()
-        await active_sync.aclose()
-        if active_sync is not sync:
-            await sync.aclose()
-        context.stamp_errors, context.underruns = active_sink.stamp_errors, active_sink.underruns
-        if model.refusal is not None and witness.refusal is None:
-            witness.refusal = model.refusal
 
-    if rt_server is not None:
-        input_sched: Any = rt_server.schedule
-        parties: dict[str, Any] = {
-            "the scripted user is still to speak": rt_server.schedule,
-            "the realtime model is answering": rt_server.activity,
-            "the session is thinking or speaking": Observed(
-                lambda: session.agent_state in ("thinking", "speaking")
-            ),
-        }
-    else:
-        input_sched = stt.script
-        parties = {
-            "the scripted user is still to speak": stt.script,
-            "the model is answering": model.activity,
-            "the voice is synthesizing": tts.activity,
-            "the session is thinking or speaking": Observed(
-                lambda: session.agent_state in ("thinking", "speaking")
-            ),
-        }
-
-    return RunPorts(
-        config=lambda: scenario,
-        start=start,
-        input=input_sched,
-        parties=parties,
-        running=witness.running,
-        drain=drain,
-        disconnect=disconnect,
-        history=history,
-        close=close,
+    return session_ports(
+        case=case,
+        context=context,
+        kit=kit,
+        session=session,
+        witness=witness,
+        scenario=scenario,
+        closed=closed,
+        on_start=on_start,
+        after_close_session=teardown_entrypoint,
+        rt_server=captured.get("rt_server"),
+        memory=captured.get("rt_memory"),
+        sink=captured.get("rt_sink"),
+        sync=captured.get("rt_sync"),
     )
+
+
+__all__ = ["start_entrypoint"]

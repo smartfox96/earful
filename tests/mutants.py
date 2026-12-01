@@ -495,7 +495,7 @@ MUTANTS = [
     ),
     Mutant(
         "shrink: an edited repetition takes an unchanged speech",
-        "src/earful/core/shrink.py",
+        "src/earful/core/shrink_diff.py",
         'if i is not None and author["speeches"][i] == speech:',
         "if False:",
         first="matching_repeated_words_preserves",
@@ -1788,7 +1788,7 @@ MUTANTS = [
     ),
     Mutant(
         "shrink: nearest is the first",
-        "src/earful/core/shrink.py",
+        "src/earful/core/shrink_diff.py",
         "    return min(found, key=distance)\n",
         "    return found[0]\n",
         first="test_the_case_to_reduce_is_the_one_nearest_the_authors",
@@ -2045,7 +2045,7 @@ MUTANTS = [
     ),
     Mutant(
         "search: no timeout that commits later",
-        "src/earful/core/search/placer.py",
+        "src/earful/core/search/faults.py",
         '                out += [Faulted(f"{of} {nth}, commit later", nth, slower)] if slower else []\n',
         "                pass\n",
         first="test_a_search_adds_each_fault_to_each_write_the_run_made",
@@ -2142,7 +2142,7 @@ MUTANTS = [
     ),
     Mutant(
         "shrink: a fault is not a difference",
-        "src/earful/core/shrink.py",
+        "src/earful/core/shrink_diff.py",
         "        if ours_faults.get(fkey) != theirs_faults.get(fkey):\n",
         "        if False:\n",
         first="test_a_fault_is_a_difference_and_a_reduction_keeps_it_only_if_the_failure_needs_it",
@@ -2158,7 +2158,7 @@ MUTANTS = [
     ),
     Mutant(
         "shrink: a moved wait has no window",
-        "src/earful/core/shrink.py",
+        "src/earful/core/shrink_diff.py",
         '    out += [\n        Variable(cases.WAIT, f["nth"])\n        for f in case["faults"]\n        if f["of"].startswith("backend.") and f["us"] is not None and waits.get(f["nth"]) != f["us"]\n    ]\n',
         "    out += []\n",
         first="test_a_fault_is_a_difference_and_a_reduction_keeps_it_only_if_the_failure_needs_it",
@@ -2324,7 +2324,7 @@ MUTANTS = [
     ),
     Mutant(
         "search: no timeout that commits first",
-        "src/earful/core/search/placer.py",
+        "src/earful/core/search/faults.py",
         '                out += [Faulted(f"{of} {nth}, commit first", nth, patient)] if patient else []\n',
         "                pass\n",
         first="test_a_search_adds_each_fault_to_each_write_the_run_made",
@@ -2338,7 +2338,7 @@ MUTANTS = [
     ),
     Mutant(
         "search: a slow write is called commit first",
-        "src/earful/core/search/placer.py",
+        "src/earful/core/search/faults.py",
         "            elif latency < wait_us:\n",
         "            elif True:\n",
         first="test_a_search_adds_each_fault_to_each_write_the_run_made",
@@ -2365,7 +2365,7 @@ MUTANTS = [
     ),
     Mutant(
         "harness: the session is not closed at the hangup",
-        "src/earful/livekit/ports.py",
+        "src/earful/livekit/wiring.py",
         "    closing = asyncio.ensure_future(session.aclose())\n",
         "    closing = asyncio.ensure_future(asyncio.sleep(0))\n",
         first="test_m1_fails_when_the_output_plays_on_after_the_user_has_left",
@@ -2389,11 +2389,9 @@ MUTANTS = [
     ),
     Mutant(
         "harness: the history is read before the session has closed",
-        "src/earful/livekit/ports.py",
-        (
-            "done, _ = await asyncio.wait({closing}, timeout=case.drain_timeout)\n        if not done:"
-        ),
-        ("done = True\n        if not done:"),
+        "src/earful/livekit/wiring.py",
+        "done, _ = await asyncio.wait({closing}, timeout=case.drain_timeout)\n    if not done:",
+        "done = True\n    if not done:",
         first="test_l1_owes_nothing_to_a_user_who_hung_up_before_it_was_due",
     ),
     Mutant(
@@ -2556,7 +2554,7 @@ MUTANTS = [
     ),
     Mutant(
         "shrink: a hangup is not a difference",
-        "src/earful/core/shrink.py",
+        "src/earful/core/shrink_diff.py",
         '    if author["hangup_us"] != found["hangup_us"]:\n',
         "    if False:\n",
         first="test_a_hangup_is_a_difference_and_a_reduction_keeps_it_only_if_the_failure_needs_it",
@@ -2570,20 +2568,16 @@ MUTANTS = [
     ),
     Mutant(
         "shrink: a moved hangup is not settled",
-        "src/earful/core/shrink.py",
-        (
-            '    if case["hangup_us"] is not None and (\n'
-            '        author is None or author["hangup_us"] != case["hangup_us"]\n'
-            "    ):\n"
-        ),
+        "src/earful/core/shrink_diff.py",
+        '    if case["hangup_us"] is not None and (\n        author is None or author["hangup_us"] != case["hangup_us"]\n    ):\n',
         "    if False:\n",
         first="test_a_hangup_is_a_difference_and_a_reduction_keeps_it_only_if_the_failure_needs_it",
     ),
     Mutant(
         "shrink: a difference in the hangup is not applied",
-        "src/earful/core/shrink.py",
-        ('        elif target[0] == "hangup":\n            out["hangup_us"] = to\n'),
-        ('        elif target[0] == "hangup":\n            pass\n'),
+        "src/earful/core/shrink_diff.py",
+        '        elif target[0] == "hangup":\n            out["hangup_us"] = to\n',
+        '        elif target[0] == "hangup":\n            pass\n',
         first="test_a_hangup_is_a_difference_and_a_reduction_keeps_it_only_if_the_failure_needs_it",
     ),
     Mutant(
@@ -2605,9 +2599,9 @@ MUTANTS = [
     ),
     Mutant(
         "harness: a close that raises is swallowed",
-        "src/earful/livekit/ports.py",
-        "            closing.result()",
-        "            pass",
+        "src/earful/livekit/wiring.py",
+        "        closing.result()",
+        "        pass",
         first="a_close_that_raises_at_the_hangup",
     ),
     # The runner's ledgers and the clock patch.
@@ -3704,9 +3698,9 @@ MUTANTS = [
     ),
     Mutant(
         "search: a search that fails because a case raised does not say so",
-        "src/earful/core/search/coverage.py",
-        "            elif self.errored:\n",
-        "            elif False:\n",
+        "src/earful/core/search/describe.py",
+        "        elif exploration.errored:\n",
+        "        elif False:\n",
         first="what_cannot_be_run_is_counted_and_said",
     ),
     Mutant(
@@ -3739,16 +3733,16 @@ MUTANTS = [
     ),
     Mutant(
         "search: a search cut short by its budget does not say so",
-        "src/earful/core/search/coverage.py",
-        "        if not self.complete:\n            left = ",
-        "        if False:\n            left = ",
+        "src/earful/core/search/describe.py",
+        "    if not exploration.complete:\n        left = ",
+        "    if False:\n        left = ",
         first="stops_at_its_budget",
     ),
     Mutant(
         "search: a search cut short counts the cases it ran as all there were",
-        "src/earful/core/search/coverage.py",
-        '        of = f" of {counts[\'candidates\'] + self.not_run}" if self.not_run else ""\n',
-        '        of = ""\n',
+        "src/earful/core/search/describe.py",
+        '    of = f" of {counts[\'candidates\'] + exploration.not_run}" if exploration.not_run else ""\n',
+        '    of = ""\n',
         first="stops_at_its_budget",
     ),
     Mutant(
@@ -3942,9 +3936,9 @@ MUTANTS = [
     ),
     Mutant(
         "search: the values that were not measured go unsaid",
-        "src/earful/core/search/coverage.py",
-        "            if one.unmeasured:\n",
-        "            if False:\n",
+        "src/earful/core/search/describe.py",
+        "        if one.unmeasured:\n",
+        "        if False:\n",
         first="windows_beyond_three",
     ),
     Mutant(
@@ -4703,21 +4697,21 @@ MUTANTS = [
     ),
     Mutant(
         "pipecat: each sentence starts a new utterance",
-        "src/earful/pipecat/providers.py",
+        "src/earful/pipecat/voice.py",
         "        one = self._open.get(key)\n",
         "        one = None\n",
         first="plays_a_whole_reply_as_one_utterance",
     ),
     Mutant(
         "pipecat: a reply is a new utterance each time its audio context ends",
-        "src/earful/pipecat/providers.py",
+        "src/earful/pipecat/voice.py",
         '        key = f"call {call}" if call is not None else context_id\n',
         "        key = context_id\n",
         first="spoken_across_two_audio_contexts",
     ),
     Mutant(
         "pipecat: a reply waits for its first audio again in each audio context",
-        "src/earful/pipecat/providers.py",
+        "src/earful/pipecat/voice.py",
         "        first = one is None  # the utterance waits for its first audio once\n",
         "        first = one is None or context_id not in one.contexts\n",
         first="waits_for_its_first_audio_once",
@@ -5158,8 +5152,8 @@ MUTANTS = [
     ),
     Mutant(
         "pipecat: a pending turn is mistaken for an idle pipeline",
-        "src/earful/pipecat/ports.py",
-        '                "the pipeline holds the user\'s turn open": Observed(lambda: tap.user_speaking),\n',
+        "src/earful/pipecat/worker.py",
+        '        "the pipeline holds the user\'s turn open": Observed(lambda: tap.user_speaking),\n',
         "",
         first="final_turn_the_pipeline_holds_open",
     ),
@@ -5369,14 +5363,14 @@ MUTANTS = [
     ),
     Mutant(
         "shrink: what a speech retires is no difference",
-        "src/earful/core/shrink.py",
+        "src/earful/core/shrink_diff.py",
         '        for name in ("stt_delay_us", "expects_reply", "backchannel", "retires"):\n',
         '        for name in ("stt_delay_us", "expects_reply", "backchannel"):\n',
         first="test_the_differences_between_two_cases_turn_one_into_the_other",
     ),
     Mutant(
         "shrink: a setting the found case does not have is left in as null",
-        "src/earful/core/shrink.py",
+        "src/earful/core/shrink_diff.py",
         '            out["settings"].pop(target[1], None) if to is None else out["settings"].__setitem__(\n',
         '            out["settings"].__setitem__(\n',
         first="test_the_differences_between_two_cases_turn_one_into_the_other",
@@ -5623,9 +5617,9 @@ MUTANTS = [
     ),
     Mutant(
         "search: the runs made to find where to put things that were not read are not said",
-        "src/earful/core/search/coverage.py",
-        "        if self.unread:\n",
-        "        if False:\n",
+        "src/earful/core/search/describe.py",
+        "    if exploration.unread:\n",
+        "    if False:\n",
         first="find_where_to_put_a_speech",
     ),
     Mutant(
@@ -5665,7 +5659,7 @@ MUTANTS = [
     ),
     Mutant(
         "window: the text does not say why an end is at a run that could not be judged",
-        "src/earful/core/search/coverage.py",
+        "src/earful/core/search/describe.py",
         '        return f"a run beyond it could not be judged, {unjudged}"\n',
         "        return _ENDS[end]\n",
         first="could_not_be_judged_says_why",
@@ -5994,9 +5988,9 @@ MUTANTS = [
     ),
     Mutant(
         "search: no counts by contract",
-        "src/earful/core/search/coverage.py",
-        "        if counted:\n",
-        "        if False:\n",
+        "src/earful/core/search/describe.py",
+        "    if counted:\n",
+        "    if False:\n",
         first="requires_a_contract_of_the_case",
     ),
     Mutant(
@@ -6204,7 +6198,7 @@ MUTANTS = [
     ),
     Mutant(
         "search: the other changes that break a rule are joined with commas",
-        "src/earful/core/search/coverage.py",
+        "src/earful/core/search/describe.py",
         "{'; '.join(others)}",
         "{', '.join(others)}",
         first="search_finds_the_break_keeps_it",
@@ -6901,7 +6895,7 @@ MUTANTS = [
     ),
     Mutant(
         "livekit container: ScriptedTurnDetector ignores late_eou fault",
-        "src/earful/livekit/container.py",
+        "src/earful/livekit/substitution.py",
         "        if self._calls in self._late:\n",
         "        if False:\n",
         first="livekit_provider_faults_and_upstream_issue_shapes",
@@ -6915,14 +6909,14 @@ MUTANTS = [
     ),
     Mutant(
         "livekit container: substitute_agent_providers skips agent-level provider overrides",
-        "src/earful/livekit/container.py",
+        "src/earful/livekit/substitution.py",
         '    for option in ("stt", "vad", "llm", "tts"):\n',
         "    for option in ():\n",
         first="starter_entrypoint_substitutes_providers_and_turn_detector_and_greets",
     ),
     Mutant(
         "livekit container: describe_provider omits model name",
-        "src/earful/livekit/container.py",
+        "src/earful/livekit/substitution.py",
         '    return f"{name}({model})" if model else name\n',
         "    return name\n",
         first="livekit_realtime_multi_turn_and_tool_effects_are_deterministic",
@@ -6971,22 +6965,22 @@ MUTANTS = [
     ),
     Mutant(
         "realtime: truncate keeps all words regardless of audio_end_ms",
-        "src/earful/scripted/parties/realtime.py",
+        "src/earful/scripted/parties/realtime_history.py",
         "            if end_ms > prev_ms:\n                kept.append(word)\n",
         "            if True:\n                kept.append(word)\n",
         first="livekit_realtime_barge_in_truncation_and_reconnect_fault",
     ),
     Mutant(
         "realtime: truncate drops all words on interruption",
-        "src/earful/scripted/parties/realtime.py",
+        "src/earful/scripted/parties/realtime_history.py",
         "            if end_ms > prev_ms:\n                kept.append(word)\n",
         "            if False:\n                kept.append(word)\n",
         first="livekit_realtime_barge_in_truncation_and_reconnect_fault",
     ),
     Mutant(
         "realtime: truncate does not record realtime.truncated",
-        "src/earful/scripted/parties/realtime.py",
-        '        self._ledger.append(\n            "llm",\n            "realtime.truncated",\n            item_id=item_id,\n            audio_end_ms=end_ms,\n            call=call,\n            utterance=utterance,\n        )\n',
+        "src/earful/scripted/parties/realtime_history.py",
+        '        self.ledger.append(\n            "llm",\n            "realtime.truncated",\n            item_id=item_id,\n            audio_end_ms=end_ms,\n            call=call,\n            utterance=utterance,\n        )\n',
         "        pass\n",
         first="pipecat_realtime_barge_in_truncation_and_reconnect_fault",
     ),
@@ -7157,5 +7151,19 @@ MUTANTS = [
         '            last_other = prev_other[-1]\n            boundaries.append(int(last_other.event["seq"]))\n',
         '            last_other = prev_other[-1]\n            boundaries.append(int(last_other.event["seq"]))\n            if not shown.holds.present:\n                boundaries.append(int(shown.event["seq"]))\n',
         first="fresh_handoff_via_update_agent",
+    ),
+    Mutant(
+        "FaultPlan: reconnect_delay faults are dropped",
+        "src/earful/scripted/parties/faults.py",
+        '            reconnect_delay=_int_faults(declared_faults("tts.reconnect_delay")),\n',
+        "            reconnect_delay={},\n",
+        first="barge_in_truncation_and_reconnect_fault",
+    ),
+    Mutant(
+        "FaultPlan: declared llm.duration overrides are dropped",
+        "src/earful/scripted/parties/faults.py",
+        '            duration_us=dict(declared_us("llm.duration")),\n',
+        "            duration_us={},\n",
+        first="declared_delay_takes_the_place_of_what_the_code_asks_for",
     ),
 ]

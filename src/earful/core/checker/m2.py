@@ -3,42 +3,13 @@ governed by the declared ``ContextPolicy``."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-
 from . import m2_tools
 from . import policy as policies
-from .memory import Holds, Item
+from .m2_context import TOOL_ITEMS as _TOOL_ITEMS
+from .m2_context import M2Context as _Context
 from .records import plain
 from .report import ContractResult, Finding, result, verdict
 from .view import Event, Speech, View
-
-_TOOL_ITEMS = {"function_call": "call", "function_call_output": "result"}
-
-
-@dataclass
-class _Context:
-    """A model context or the final history, and what the rules find in it."""
-
-    label: str
-    event: Event
-    items: list[Item]
-    delivered: list[Speech]  # the transcripts delivered before it was requested
-    holds: Holds
-    findings: list[Finding] = field(default_factory=list)
-    unknown: list[tuple[str, str]] = field(default_factory=list)  # code, why not compared
-    used: list[Event | None] = field(default_factory=list)
-    window_cutoff_seq: int | None = None
-
-    @property
-    def present(self) -> set[int]:
-        return self.holds.present
-
-    def places(self, kind: str, call_id: str) -> list[int]:
-        return [
-            index
-            for index, item in enumerate(self.items)
-            if item["type"] == kind and item["call_id"] == call_id
-        ]
 
 
 def _system_injections(view: View, context: _Context) -> None:

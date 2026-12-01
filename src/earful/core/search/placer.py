@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 import random
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .. import case as cases
 from ..case import Variable
 from .coverage import Exploration, Plan, Tried, Unread
+from .faults import Faulted, faulted_versions
 from .runner import Each, Event, Outcome, Run, Runner
 
 if TYPE_CHECKING:
@@ -27,7 +27,6 @@ from .space import (
     candidates,
     delay_handles,
     hangup_handle,
-    provider_fault_specs,
     speech_handles,
     transitions,
 )
@@ -85,51 +84,6 @@ def check_arguments(
     if unknown:
         raise ValueError(f"unknown faults {unknown}; choose from {list(cases.ALL_FAULT_KINDS)}")
     return kinds, fault_kinds
-
-
-@dataclass(frozen=True)
-class Faulted:
-    """A case with a fault added to one occurrence of its run."""
-
-    label: str  # what was added, such as "backend.timeout 1, commit first"
-    nth: int  # the occurrence
-    case: cases.Case
-    as_written: bool = False  # a timeout whose write keeps the latency the run gave it
-    backend: bool = True
-
-
-def faulted_versions(
-    case: cases.Case, events: list[Event], kinds: Iterable[str], wait_us: int, after: int = 0
-) -> list[Faulted]:
-    """``case`` with each of ``kinds`` added to each matching occurrence in ``events``."""
-    out: list[Faulted] = []
-    kinds = tuple(kinds)
-    backend_kinds = tuple(k for k in kinds if k.startswith("backend."))
-    provider_kinds = tuple(k for k in kinds if not k.startswith("backend."))
-    for request in (e["data"] for e in events if e["kind"] == "effect.requested"):
-        nth, latency = request["request"], request["latency_us"]
-        for of in backend_kinds if nth > after else ():
-            with_one = cases.with_fault(case, of, nth, None if of == "backend.error" else wait_us)
-            if with_one is None:
-                continue  # the write already has a fault
-            if of != "backend.timeout":
-                out.append(Faulted(f"{of} {nth}", nth, with_one))
-            elif latency < wait_us:
-                slower = cases.with_value(
-                    with_one, Variable("backend.latency", nth), wait_us + 1_000_000
-                )
-                out.append(Faulted(f"{of} {nth}, commit first", nth, with_one, as_written=True))
-                out += [Faulted(f"{of} {nth}, commit later", nth, slower)] if slower else []
-            else:
-                patient = cases.with_value(with_one, Variable(cases.WAIT, nth), latency + 1_000_000)
-                out.append(Faulted(f"{of} {nth}, commit later", nth, with_one, as_written=True))
-                out += [Faulted(f"{of} {nth}, commit first", nth, patient)] if patient else []
-    if after == 0 and provider_kinds:
-        for of, nth, us in provider_fault_specs(case, events, provider_kinds):
-            with_one = cases.with_fault(case, of, nth, us)
-            if with_one is not None:
-                out.append(Faulted(f"{of} {nth}", nth, with_one, backend=False))
-    return out
 
 
 def explore(

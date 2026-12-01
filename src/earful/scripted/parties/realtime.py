@@ -14,24 +14,16 @@ from ..model import Claim, Policy, Replies, ToolCall
 from ..timing import WorldOrigin, sleep_until
 from ..voice import SHORTEST, StampTable
 from .activity import Activity, Schedule
+from .faults import FaultPlan
 from .model import claim_spans, identified_calls, reply_for
-from .realtime_wire import CHUNK_MS, dump_event, openai_item_to_ledger, stream_openai_events
+from .realtime_history import AssistantItem, RealtimeHistory
+from .realtime_wire import CHUNK_MS, dump_event, stream_openai_events
 from .stt import Transcript, transcripts
 from .user import UserSpeech, _check_speeches
 from .vad import Detection, detections
 from .voice import Synthesis
 
 SAMPLE_RATE = 24_000
-
-
-@dataclass
-class _AssistantItem:
-    item_id: str
-    call: int
-    utterance: int | None
-    full_text: str
-    words: list[str]
-    word_end_ms: list[int]
 
 
 @dataclass
@@ -76,6 +68,7 @@ class ScriptedRealtimeServer:
         speeches: list[UserSpeech],
         origin: WorldOrigin,
         *,
+        faults: FaultPlan | None = None,
         sample_rate: int = SAMPLE_RATE,
         seconds_per_letter: float = 0.06,
         tts_ttfb: float = 0.2,
@@ -90,6 +83,7 @@ class ScriptedRealtimeServer:
         vad_min_speech_us: int = 50_000,
         vad_min_silence_us: int = 500_000,
     ) -> None:
+        plan = faults or FaultPlan()
         self._ledger = ledger
         self._policy = policy
         self._errors = errors
@@ -100,14 +94,18 @@ class ScriptedRealtimeServer:
         if (sample_rate * self._letter_us + 500_000) // 1_000_000 < SHORTEST:
             raise ValueError(f"seconds_per_letter is shorter than {SHORTEST} audio samples")
         self._ttfb_us = to_us(tts_ttfb)
-        self._ttft_override = dict(ttft_us or {})
-        self._duration_override = dict(duration_us or {})
-        self._ttfb_override = dict(ttfb_us or {})
-        self._trailing = dict(trailing_interim or {})
-        self._revise = dict(revise or {})
-        self._reconnect_delay = dict(reconnect_delay or {})
-        self._early_eou = dict(early_eou or {})
-        self._late_eou = dict(late_eou or {})
+        self._ttft_override = dict(ttft_us if ttft_us is not None else plan.ttft_us)
+        self._duration_override = dict(duration_us if duration_us is not None else plan.duration_us)
+        self._ttfb_override = dict(ttfb_us if ttfb_us is not None else plan.ttfb_us)
+        self._trailing = dict(
+            trailing_interim if trailing_interim is not None else plan.trailing_interim
+        )
+        self._revise = dict(revise if revise is not None else plan.revise)
+        self._reconnect_delay = dict(
+            reconnect_delay if reconnect_delay is not None else plan.reconnect_delay
+        )
+        self._early_eou = dict(early_eou if early_eou is not None else plan.early_eou)
+        self._late_eou = dict(late_eou if late_eou is not None else plan.late_eou)
         self._vad_min_speech_us = vad_min_speech_us
         self._vad_min_silence_us = vad_min_silence_us
 
@@ -118,19 +116,16 @@ class ScriptedRealtimeServer:
         if not self._speeches:
             self.schedule.finish()
         self.replies = Replies()
-        self.delivered: list[tuple[int, str]] = []
-        self._recorded_finals: set[int] = set()
+        self._history = RealtimeHistory(ledger)
+        self.delivered = self._history.delivered
+        self.truncations = self._history.truncations
         self._recorded_faults: set[tuple[str, int]] = set()
         self._calls = 0
         self._utterances = 0
         self._event_seq = 0
         self._call_ids: set[str] = set()
-        self._items: list[dict[str, Any]] = []
-        self._assistant_meta: dict[str, _AssistantItem] = {}
-        self._user_speech_by_id: dict[str, list[int]] = {}
         self._needs_reconnect = False
         self._reconnects = 0
-        self.truncations: list[tuple[str, int]] = []
 
     def next_event_id(self) -> str:
         self._event_seq += 1
@@ -222,122 +217,24 @@ class ScriptedRealtimeServer:
     def record_user_speech(
         self, speech_index: int, transcript: str, *, item_id: str | None = None
     ) -> str:
-        iid = item_id or f"rt_user_{speech_index}"
-        if speech_index not in self._recorded_finals:
-            self._recorded_finals.add(speech_index)
-            self.delivered.append((speech_index, transcript))
-            self._ledger.append(
-                "world", "user.transcript_final", speech=speech_index, text=transcript
-            )
-        self._user_speech_by_id[iid] = [speech_index]
-        self.upsert_item(
-            {
-                "type": "message",
-                "id": iid,
-                "role": "user",
-                "text": transcript,
-                "interrupted": False,
-                "speeches": [speech_index],
-            }
-        )
-        return iid
+        return self._history.record_user_speech(speech_index, transcript, item_id=item_id)
 
     def upsert_item(self, item: dict[str, Any]) -> None:
-        item_copy = copy.deepcopy(item)
-        iid = item_copy.get("id")
-        if iid is not None:
-            for idx, existing in enumerate(self._items):
-                if existing.get("id") == iid:
-                    # Preserve observed lineage when the framework updates an existing item.
-                    if "parts" in existing and "parts" not in item_copy:
-                        item_copy["parts"] = existing["parts"]
-                    if "speeches" in existing and "speeches" not in item_copy:
-                        item_copy["speeches"] = existing["speeches"]
-                    self._items[idx] = item_copy
-                    return
-        self._items.append(item_copy)
+        self._history.upsert_item(item)
 
     def sync_items(
         self, items: list[dict[str, Any]], *, removed_ids: set[str] | None = None
     ) -> None:
-        if removed_ids:
-            self._items = [it for it in self._items if it.get("id") not in removed_ids]
-        by_call_id = {
-            it["call_id"]: idx
-            for idx, it in enumerate(self._items)
-            if it.get("type") == "function_call" and it.get("call_id")
-        }
-        for raw in items:
-            item = copy.deepcopy(raw)
-            iid = item.get("id")
-            if (
-                item.get("type") == "message"
-                and item.get("role") == "user"
-                and iid in self._user_speech_by_id
-                and not item.get("speeches")
-            ):
-                item["speeches"] = list(self._user_speech_by_id[iid])
-            if (
-                item.get("type") == "function_call"
-                and item.get("call_id") in by_call_id
-                and all(existing.get("id") != iid for existing in self._items)
-            ):
-                self._items[by_call_id[item["call_id"]]] = item
-                continue
-            self.upsert_item(item)
+        self._history.sync_items(items, removed_ids=removed_ids)
 
     def upsert_openai_item(self, item: dict[str, Any]) -> None:
-        """Convert an OpenAI Realtime ``conversation.item.create`` payload into server history."""
-        entry = openai_item_to_ledger(item, self._items, self._user_speech_by_id)
-        if entry is None:
-            return
-        if entry.get("type") == "message" and entry.get("role") == "user":
-            speeches = entry.get("speeches") or []
-            if speeches and any(
-                it.get("type") == "message"
-                and it.get("role") == "user"
-                and it.get("speeches") == speeches
-                for it in self._items
-            ):
-                return
-        self.upsert_item(entry)
+        self._history.upsert_openai_item(item)
 
     def truncate(self, item_id: str, audio_end_ms: int) -> str | None:
-        """Record ``realtime.truncated`` and trim server-held assistant text to ``audio_end_ms``."""
-        end_ms = max(0, int(audio_end_ms))
-        meta = self._assistant_meta.get(item_id)
-        call = meta.call if meta is not None else None
-        utterance = meta.utterance if meta is not None else None
-        self.truncations.append((item_id, end_ms))
-        self._ledger.append(
-            "llm",
-            "realtime.truncated",
-            item_id=item_id,
-            audio_end_ms=end_ms,
-            call=call,
-            utterance=utterance,
-        )
-        if meta is None:
-            return None
-        # Keep every word that started before audio_end_ms (accurate word boundary trim).
-        kept: list[str] = []
-        prev_ms = 0
-        for word, w_end in zip(meta.words, meta.word_end_ms):
-            if end_ms > prev_ms:
-                kept.append(word)
-            prev_ms = w_end
-        trimmed = " ".join(kept)
-        for item in self._items:
-            if item.get("id") == item_id:
-                item["text"] = trimmed
-                item["interrupted"] = True
-                if item.get("parts"):
-                    item["parts"][0]["to"] = len(trimmed)
-                break
-        return trimmed
+        return self._history.truncate(item_id, audio_end_ms)
 
     def history_items(self) -> list[dict[str, Any]]:
-        return copy.deepcopy(self._items)
+        return self._history.items()
 
     def prepare_response(
         self,
@@ -352,7 +249,9 @@ class ScriptedRealtimeServer:
         and return stamped PCM audio + transcript + tool calls."""
         self._calls += 1
         call = self._calls
-        items = copy.deepcopy(items_override if items_override is not None else self._items)
+        items = (
+            copy.deepcopy(items_override) if items_override is not None else self.history_items()
+        )
         self._ledger.append(
             "llm",
             "llm.request",
@@ -420,13 +319,15 @@ class ScriptedRealtimeServer:
                 word_end_ms.append(end_ms)
                 word_chunks.append((word, pcm, end_ms))
             synth.finish()
-            self._assistant_meta[item_id] = _AssistantItem(
-                item_id=item_id,
-                call=call,
-                utterance=utterance,
-                full_text=reply.text,
-                words=words,
-                word_end_ms=word_end_ms,
+            self._history.note_assistant_item(
+                AssistantItem(
+                    item_id=item_id,
+                    call=call,
+                    utterance=utterance,
+                    full_text=reply.text,
+                    words=words,
+                    word_end_ms=word_end_ms,
+                )
             )
             self.upsert_item(
                 {
