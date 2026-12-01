@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -20,13 +21,13 @@ from earful.pipecat import Case, ContextPolicy, Reply, ToolCall, UserSpeech, exp
 
 
 def test_pipecat_greets_with_user_message_passes_when_synthetic_turns_declared():
-    strict = run_case(greets_with_a_user_message.case())
+    strict = run_case(
+        dataclasses.replace(greets_with_a_user_message.case(), context_policy=ContextPolicy())
+    )
     assert strict.report.outcome("M2") == UNOBSERVABLE
     assert strict.report.lost() == ["M2/undeclared-context-transform"]
 
-    declared = greets_with_a_user_message.case()
-    declared.context_policy = ContextPolicy(allow_synthetic_turns=True)
-    result = run_case(declared)
+    result = run_case(greets_with_a_user_message.case())
     assert any(e["kind"] == "memory.committed" for e in result.events)
     assert result.report.outcome("M2") == PASS
     assert result.report.outcome("M1") == PASS

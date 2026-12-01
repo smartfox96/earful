@@ -331,13 +331,17 @@ reply at every 50 ms, for four sentences, and reports the drift:
 | 1.8.12 | 0.09 | menu | 218 | 158 | 0 | 0.63 s |
 | 1.8.12 | 0.09 | long words | 194 | 189 | 0.27 s | 0.27 s |
 
-1.6.5 gives the same figures as 1.8.12. The framework's memory of an interrupted reply
-is exact at most interruption points and otherwise within about 0.7 s of what was played,
-in either direction, depending on the sentence and on how fast the voice speaks. Counted
-in words that is anywhere from four words behind to two ahead, so the tolerance is in
-audio time. With one second each way an ordinary interruption passes. A reply remembered
-in full after two seconds of playout fails, and so does one that is not remembered at
-all. A scenario that needs exact agreement sets both tolerances to 0.
+1.6.5 gives the same figures as 1.8.12. With the 0.4 s model stream (`duration=0.4`) used in
+that sweep, the framework's memory of an interrupted reply is exact at most interruption
+points and otherwise within about 0.7 s of what was played, in either direction, depending
+on the sentence and on how fast the voice speaks. When a model streams slower than the voice
+speaks (for example over 4 to 8 s), LiveKit's `TranscriptSynchronizer` character-rate
+estimate can lag up to about 1.3 s behind `StampedTTS` playout; scenarios that exercise slow
+streams widen `behind_us` accordingly. Counted in words that is anywhere from four words
+behind to two ahead, so the tolerance is in audio time. With one second each way an ordinary
+interruption passes. A reply remembered in full after two seconds of playout fails, and so
+does one that is not remembered at all. A scenario that needs exact agreement sets both
+tolerances to 0.
 
 The scripted voice gives each word audio in proportion to its letters. A voice that gives
 every word the same length is unlike any real one, and makes the framework's estimate look
@@ -512,10 +516,12 @@ Each is a choice with a reasonable alternative, recorded with its reason.
    decision pass. Failures that depend on Earful's model of the threshold are marked
    `reference_in_doubt`.
 6. **M1's tolerance is audio time, with a default.** Over four sentences and three
-   speaking rates, the framework's memory is from four words behind to two ahead of what
-   was played, and always within about 0.7 s. Exact agreement fails ordinary
-   interruptions on every release, and a tolerance in words is too loose for short words
-   and too tight for long ones. The measured drift is reported on every instance.
+   speaking rates with a 0.4 s model stream, the framework's memory is from four words
+   behind to two ahead of what was played, and within about 0.7 s (slower model streams
+   that pace below speech speed can widen character-rate lag to about 1.3 s, where scenarios
+   widen `behind_us`). Exact agreement fails ordinary interruptions on every release, and a
+   tolerance in words is too loose for short words and too tight for long ones. The measured
+   drift is reported on every instance.
 7. **M1's deliberate break is an output that starts late.** A misreported playback
    position breaks nothing: the framework does not use the position an output reports to
    decide what it remembers. It runs its own estimate from the moment the output says

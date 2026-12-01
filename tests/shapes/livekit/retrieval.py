@@ -6,7 +6,7 @@ from __future__ import annotations
 import livekit.agents as lk
 from livekit.agents import llm
 
-from earful.livekit import Case, ScriptedModel, UserSpeech
+from earful.livekit import Case, ContextPolicy, ScriptedModel, UserSpeech
 from shapes.corpus import judged
 
 
@@ -27,8 +27,8 @@ def case() -> Case:
         agent=AccountAgent,
         speeches=[UserSpeech(start=0.5, end=1.5, transcript="What is my balance?")],
         policy=ScriptedModel().otherwise(say="Your balance is twenty dollars."),
+        context_policy=ContextPolicy(allow_synthetic_turns=True),
     )
 
 
 SHOULD = judged(M1="pass", M2="pass", L1="pass")
-DEFECT = judged(M1="unobservable", M2="unobservable")

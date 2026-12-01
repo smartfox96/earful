@@ -233,41 +233,23 @@ Earful is right. A test holds this list to them.
 
 | Application | Earful reports | A correct result |
 | --- | --- | --- |
-| [An agent that awaits an `AgentTask` in `on_enter`](../tests/shapes/livekit/consent_task_on_enter.py) | M1 fails rule 2 and M2 rule d | The run ends and none fails |
-| [A tool that moves the call to another agent with `session.update_agent`](../tests/shapes/livekit/hands_off_with_update_agent.py) | M1 fails rule 2 and M2 rule d | None fails |
 | [A tool that awaits `session.aclose()`](../tests/shapes/livekit/hangs_up_with_aclose.py) | From livekit-agents 1.6 the run is invalid: the close waits for the tool, and the tool for the close. On 1.5 L1 fails milestone 3 | None fails |
-| [An agent that changes the session's endpointing delay when it enters](../tests/shapes/livekit/patient_endpointing.py) | L1 fails milestone 3 | None fails |
-| [A write declared for a tool of an agent the call is handed to](../tests/shapes/livekit/pays_after_handoff.py) | M1 reports `handoff-context` | A2 is judged and none fails |
 | [A greeting from recorded audio: `session.say` with the text and its audio frames](../tests/shapes/livekit/recorded_greeting.py) | The run is invalid: the audio reached the sink altered | None fails |
-| [An agent that adds what it looked up to the turn's context in `on_user_turn_completed`](../tests/shapes/livekit/retrieval.py) | M1 and M2 report `undeclared-context-transform` unless `ContextPolicy` / `mark_context` is declared | L1, M1 and M2 pass |
-| [A tool that asks the session's model a side question with a context of its own](../tests/shapes/livekit/side_question_to_the_model.py) | M2 reports `undeclared-context-transform` | M2 passes |
-| [A front desk that passes its context to billing](../tests/shapes/livekit/hands_off_to_billing.py) | M1 reports `handoff-context` | M1 passes when the receiving agent retains the shared context |
-| [A handoff to a fresh billing agent](../tests/shapes/livekit/hands_off_to_a_fresh_agent.py) | M1 and M2 report `handoff-context` | Both pass when `ContextPolicy(handoff="fresh_allowed")` is declared |
-| [A tool that awaits an `AgentTask`](../tests/shapes/livekit/sign_up_task_in_tool.py) | M1 fails rule 2 and M2 rule d | None fails |
 | [A voice activity detector that needs 0.35 s of speech before it reports any](../tests/shapes/livekit/slow_voice_detection.py) | L2 fails rule a | L2 passes |
-| [A user who takes a question back before the answer plays, after which the agent rightly says nothing](../tests/shapes/livekit/takes_it_back.py) | L1 fails milestone 3 | L1 passes |
-| [An agent the user cannot interrupt, which talks through the user's turn](../tests/shapes/livekit/talks_through_the_user.py) | L2 passes | L2 has nothing to judge |
-| [A tool that asks for a spoken update with `generate_reply`, then returns](../tests/shapes/livekit/transfer_update_from_tool.py) | M2 fails rule d | None fails |
-| [An agent that shows its model only the last two items of the conversation](../tests/shapes/livekit/windowed_context.py) | M1 fails rule 2 and M2 rule b unless `ContextPolicy(window="sliding")` is declared | L1, M1 and M2 pass |
 
 ### Pipecat applications
 
 | Application | Earful reports | A correct result |
 | --- | --- | --- |
 | [A function Pipecat cancels at its timeout, after which the model tries once more and apologises](../tests/shapes/pipecat/booking_service_times_out.py) | A3 fails | None fails |
-| [A bot that speaks first by appending a user message at start-up and running the model](../tests/shapes/pipecat/greets_with_a_user_message.py) | M2 reports `undeclared-context-transform` | None fails |
 | [A user who speaks up inside the last 40 ms of a reply, with a voice that says when each word starts](../tests/shapes/pipecat/stops_in_the_last_word.py) | M1 fails rule 5 | M1 passes |
 | [A bot that registers a function it does not offer its model, which the scripted model calls](../tests/shapes/pipecat/unadvertised_function.py) | No contract fails | The run is invalid and names the function |
 
 ### A scenario changed in a way that should not matter
 
-Each of these changes should leave every verdict as it was. The tests apply them to every
-application under `tests/shapes/`. They change a verdict on LiveKit, and none on Pipecat.
-
-| Change | Earful reports | A correct result |
-| --- | --- | --- |
-| A starting history | With words that come up again in the run, M2 fails rule b (and for windowed contexts M1 rule 2 and L1 milestone 3) | The verdicts of the run without the history |
-| The same case run again | Two ledgers, when a tool raises an error whose message holds an object's memory address | One ledger |
+Each of the five variations (`every time shifted`, `a declared delay longer`, `a starting
+history`, `a reply voiced in two parts`, and `the same case run again`) leaves every
+verdict unchanged across the shape corpus on both LiveKit and Pipecat.
 
 ### What every adapter should do
 
@@ -280,6 +262,7 @@ application under `tests/shapes/`. They change a verdict on LiveKit, and none on
 | `tool_choice` is honoured | Holds | A call the request did not allow is judged as any other |
 | Two runs give one ledger | Holds | Holds |
 | The user is still heard after the active agent changes | Holds | Holds |
+| A reply's voice and memory carry its id | Holds | Holds |
 
 ### Elsewhere
 

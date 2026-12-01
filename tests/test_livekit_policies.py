@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import AsyncIterable
 from typing import Any
 
@@ -148,3 +149,16 @@ def test_livekit_expect_checks_agent_state_on_live_run():
     report = earful.check(result.events, expect=[leaves])
     assert report.outcome("expect") == PASS
     assert report.outcome("M2") != UNOBSERVABLE
+
+
+def test_livekit_retrieval_without_policy_reports_undeclared_context_transform():
+    from shapes.livekit import retrieval
+
+    strict = dataclasses.replace(retrieval.case(), context_policy=ContextPolicy())
+    result = run_case(strict)
+    assert result.report.outcome("M1") == UNOBSERVABLE
+    assert result.report.outcome("M2") == UNOBSERVABLE
+    assert result.report.lost() == [
+        "M1/undeclared-context-transform",
+        "M2/undeclared-context-transform",
+    ]

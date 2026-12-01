@@ -19,7 +19,7 @@ from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
 )
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
-from earful.pipecat import Case, Ends, ScriptedModel, UserSpeech, user_said
+from earful.pipecat import Case, ContextPolicy, Ends, ScriptedModel, UserSpeech, user_said
 from shapes.corpus import judged
 
 INTRODUCE = "Please introduce yourself to the user."
@@ -66,9 +66,8 @@ def case() -> Case:
         .when(user_said("table"), say="Of course, for two.")
         .otherwise(say="Welcome to the restaurant. How can I help?"),
         pipeline=pipeline,
+        context_policy=ContextPolicy(allow_synthetic_turns=True),
     )
 
 
 SHOULD = judged()
-# The added user message is uncorrelated and undeclared under strict ContextPolicy().
-DEFECT = judged(M2="unobservable")

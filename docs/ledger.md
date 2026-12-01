@@ -272,15 +272,19 @@ optional diagnostic note.
 
 | Kind | Fields | When |
 | --- | --- | --- |
-| `llm.request` | `call`, `handle`, `step`, `agent`, `items` | The framework asks for a completion. `items` is the context exactly as presented, in order |
+| `llm.request` | `call`, `handle`, `step`, `agent`, `items`. Optional: `side`, `requested_seq` | The framework asks for a completion. `items` is the context exactly as presented, in order |
 | `llm.response` | `call`, `text`, `tool_calls`, `claims`, `ttft_us`, `duration_us` | The model decides its answer, before streaming it |
 | `memory.committed` | `item` | An assistant message committed to conversation memory through the framework's public commit hook |
 | `realtime.truncated` | `item_id`, `audio_end_ms`, `call`, `utterance` | A realtime speech-to-speech session truncated an interrupted assistant item |
 
 On `llm.request`, `handle` is the speech handle ordinal this call serves (from 1, or null
 outside a speech handle), `step` is the step within that handle (from 1, set whenever
-`handle` is set), and `agent` is the active agent class name (or null when no agent is
-active).
+`handle` is set), and `agent` is the active agent instance label (class name for the first
+instance, suffixed `#2`, `#3`, ... for distinct instances of the same class, or null when no
+agent is active). When absent, `side` is false; `side: true` marks an out-of-band model call
+outside the session's conversation reply pipeline (such as a helper call on a scratch
+context). `requested_seq`, when present, records the ledger sequence number at which the
+serving speech handle was created during an in-flight tool call.
 
 Each entry of `tool_calls` has `name`, `arguments` (the argument text exactly as the model
 produced it) and `call_id`.
@@ -380,9 +384,14 @@ timeout and no outcome was lost, or had not committed when the scenario ended.
 | Kind | Fields | When |
 | --- | --- | --- |
 | `app.raised` | `where`, `error`, `message` | An exception escaped application code outside a witnessed tool, recorded once after cleanup |
+| `app.config_changed` | `what`, `session` | The application changed session configuration at runtime (for example via `session.update_options`) |
 
-`where` names the hook, handler or task the exception escaped from, `error` is the
-exception type name (or null if unavailable), and `message` is its message text.
+On `app.raised`, `where` names the hook, handler or task the exception escaped from, `error`
+is the exception type name (or null if unavailable), and `message` is its message text. On
+`app.config_changed`, `what` is `"options"` and `session` holds the changed session option
+values (`min_endpointing_delay_us`, `max_endpointing_delay_us`,
+`min_interruption_duration_us`, `false_interruption_timeout_us`, `allow_interruptions`,
+`preemptive_generation`), which the checker resolves by time.
 
 ### framework
 

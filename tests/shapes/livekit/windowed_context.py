@@ -8,7 +8,7 @@ from typing import Any
 
 import livekit.agents as lk
 
-from earful.livekit import Case, ScriptedModel, UserSpeech, user_said
+from earful.livekit import Case, ContextPolicy, ScriptedModel, UserSpeech, user_said
 from shapes.corpus import judged
 
 
@@ -36,14 +36,9 @@ def case() -> Case:
         .when(user_said("Three"), say="Third answer.")
         .when(user_said("Two"), say="Second answer.")
         .otherwise(say="First answer."),
+        context_policy=ContextPolicy(window="sliding", min_kept_turns=1),
     )
 
 
-from invariants import HISTORY
-
 # The window is the application's choice: it is no memory the framework lost.
 SHOULD = judged(M1="pass", M2="pass", L1="pass")
-DEFECT = judged(M1="rule 2", M2="rule b")
-DEFECT_VARIED = {
-    HISTORY: judged(M1="rule 2", M2="rule b", L1="milestone 3"),
-}
