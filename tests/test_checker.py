@@ -1556,7 +1556,7 @@ def test_l2_a_reply_that_plays_on_after_a_later_gap_was_not_asked_to_pause(barge
     7.3 s to 7.4 s, while the user says "Thanks."."""
     events = declare(_spoke_again(barge, 7_100_000), L2={"interruptions_allowed": False})
     report = check(_gap(events, 7_300_000, 100_000, segment=2))
-    assert report.valid and report.outcome("L2") == PASS
+    assert report.valid and report.outcome("L2") == NOT_EXERCISED
 
 
 def _late_pause(events, by_us):

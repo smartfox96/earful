@@ -24,6 +24,20 @@ def check(view: View, policy: policies.L2) -> ContractResult:
             for p in view.playouts.values()
         )
 
+    def waiting_in_flight(opened: int, closed: int, active_segment: int | None) -> bool:
+        """Whether a separate reply was waiting to start while the user held the floor."""
+        for p in view.playouts.values():
+            if not any(u.event["data"]["started_us"] < closed for u in p.parts):
+                continue
+            if p.settled is not None and p.settled["t_us"] <= opened:
+                continue
+            if active_segment is not None and any(s.number == active_segment for s in p.segments):
+                continue
+            if p.first_audible_us is not None and p.first_audible_us <= opened:
+                continue
+            return True
+        return False
+
     for position, speech in enumerate(ordered):
         if speech.noise or speech.backchannel:
             continue
@@ -110,7 +124,15 @@ def check(view: View, policy: policies.L2) -> ContractResult:
 
         # With no reply to stop or to hold back there is nothing to judge, unless one started.
         missing = []
-        if run is None and not in_flight(opened, closed):
+        if not policy.interruptions_allowed:
+            active_seg = run[1].number if run is not None else None
+            if not findings and not waiting_in_flight(opened, closed, active_seg):
+                why = (
+                    "interruptions are disabled and no new reply was waiting to play while "
+                    "the user held the floor"
+                )
+                missing = [("no-reply-under-way", why)]
+        elif run is None and not in_flight(opened, closed):
             if point is None:
                 short = "the speech ended before it could interrupt, and no reply was in flight"
                 missing = [("no-interruption-point", short)]

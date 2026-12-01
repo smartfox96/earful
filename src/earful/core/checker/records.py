@@ -81,7 +81,11 @@ def unseeded(
                 i
                 for i in range(at, len(out))
                 if key(out[i]) == key(item)
-                and (not item.get("id") or out[i].get("id") == item["id"])
+                and (
+                    out[i].get("id") == item["id"]
+                    if item.get("id")
+                    else not out[i].get("speeches") and not out[i].get("parts")
+                )
             ),
             None,
         )

@@ -95,3 +95,32 @@ def test_pipecat_side_calls_via_run_inference_and_scratch_context():
     assert result.report.outcome("M1") == PASS
     assert result.report.outcome("M2") == PASS
     assert result.report.outcome("L1") == PASS
+
+
+def test_pipecat_tool_raised_with_object_address_has_deterministic_hash():
+    class Guest:
+        pass
+
+    def bot(llm: LLMService) -> LLMContext:
+        async def find_table(params: FunctionCallParams) -> None:
+            raise LookupError(f"no table for {Guest()}")
+
+        llm.register_function("find_table", find_table)
+        return LLMContext([{"role": "system", "content": "You seat guests."}])
+
+    def policy(items: list[dict[str, Any]]) -> Reply:
+        if any(i["type"] == "function_call_output" for i in items):
+            return Reply(text="Sorry, there is none.")
+        return Reply(text="One moment.", tool_calls=(ToolCall("find_table", "{}", "c1"),))
+
+    case = Case(
+        name="pipecat_raises_object_in_message",
+        bot=bot,
+        speeches=[UserSpeech(start=0.5, end=1.5, transcript="Please find a table.")],
+        policy=policy,
+    )
+    first = run_case(case)
+    second = run_case(case)
+    assert first.hash == second.hash
+    raised = [e for e in first.events if e["kind"] == "tool.raised"]
+    assert len(raised) == 1 and "0x#" in raised[0]["data"]["message"]

@@ -27,4 +27,3 @@ def case() -> Case:
 # The framework keeps the user's audio from its recognizer while a reply it may not interrupt
 # plays, so "Stop." is never transcribed and leaves no turn.
 SHOULD = judged(L2="not_exercised")
-DEFECT = judged(L2="pass")  # said to be silent while it spoke

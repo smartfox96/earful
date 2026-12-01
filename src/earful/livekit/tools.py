@@ -14,7 +14,7 @@ import livekit.agents as lk
 from livekit.agents import llm as lk_llm
 
 from ..core.backend import Arguments, Effect, current_tool
-from ..core.ledger import Ledger, json_value
+from ..core.ledger import Ledger, json_value, without_addresses
 from ..scripted.ceilings import cancel
 from . import seams
 
@@ -146,7 +146,7 @@ class ToolWitness:
             tool=tool,
             name=name,
             error=type(exc).__name__,
-            message=str(exc),
+            message=without_addresses(str(exc)),
             expects_reply=expects_reply(exc),
         )
 

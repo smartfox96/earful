@@ -26,4 +26,3 @@ def case() -> Case:
 
 
 SHOULD = judged(L1="pass")
-DEFECT = judged(L1="milestone 3")  # the taken-back turn is still owed a reply

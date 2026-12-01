@@ -9,7 +9,7 @@ pytest.importorskip("livekit.agents")
 
 import livekit.agents as lk
 
-from earful.core.checker import FAIL, PASS
+from earful.core.checker import FAIL, NOT_EXERCISED
 from earful.livekit import options
 from earful.livekit.cases import CASES
 from earful.livekit.harness import Case, run_case
@@ -104,7 +104,7 @@ def test_a_case_that_turns_interruptions_off_is_run_without_them():
     assert _session(result)["extra_options"] == {"allow_interruptions": False}
     assert result.report.outcome("L2") == FAIL  # the agent talks on over "Stop."
     case.contracts = {"L2": {"interruptions_allowed": False}}
-    assert run_case(case).report.outcome("L2") == PASS
+    assert run_case(case).report.outcome("L2") == NOT_EXERCISED
 
 
 def test_a_case_that_turns_preemptive_generation_off_asks_the_model_at_the_turn_end():
