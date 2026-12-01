@@ -39,6 +39,7 @@ def _base_ledger(
     assistant_replies: list[str] | None = None,
     committed: bool = True,
     stalled: bool = False,
+    stall_us: int = 5_000_000,
     extra_fw: list[tuple[int, str, dict[str, Any]]] | None = None,
     inject_on_last_request: list[dict[str, Any]] | None = None,
     drop_speech_indices_on_last: set[int] | None = None,
@@ -256,7 +257,7 @@ def _base_ledger(
             items=req_items,
         )
         if stalled and is_last:
-            t += 5_000_000
+            t += stall_us
             break
         reply_text = replies[i]
         t += 100_000
@@ -541,13 +542,17 @@ def test_l1_passes_for_direct_utterance_without_model_call():
     assert report.outcome("L1") == PASS
 
 
-def test_l1_fails_stalled_as_valid_run_not_invalid():
-    events = _base_ledger(stalled=True)
+@pytest.mark.parametrize("stall_us", [5_000_000, 1_000_000])  # ends after the deadline, before it
+def test_l1_fails_stalled_as_valid_run_not_invalid(stall_us):
+    events = _base_ledger(stalled=True, stall_us=stall_us)
     assert validate(events) == []
     report = check(events)
     assert report.valid
     assert report.outcome("L1") == FAIL
     assert "L1/stalled" in report.broken()
+    (turn,) = [v for v in report.results["L1"].verdicts if v.instance == {"speech": 1}]
+    assert turn.outcome == FAIL
+    assert [f.rule for f in turn.findings] == ["stalled"]
 
 
 # --- 3. Adversarial Matrix for ContextPolicy-Governed M1/M2 ---

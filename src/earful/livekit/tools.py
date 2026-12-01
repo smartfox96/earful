@@ -347,17 +347,9 @@ async def witness_agent_tools(agent: lk.Agent) -> dict[str, Effect | None]:
 
 
 def witness_session_tools(session: lk.AgentSession[Any]) -> dict[str, Effect | None]:
-    """The same for the tools the session gives every agent, and for each agent the
-    session is handed over to from here on."""
+    """The same for the tools the session gives every agent."""
     originals = list(session.tools)
     session.tools[:] = [witness_tool(t) for t in originals]
-    update_agent = session.update_agent
-
-    def witnessed_update(agent: lk.Agent) -> None:
-        witness_agent_tools_sync(agent)
-        update_agent(agent)
-
-    setattr(session, "update_agent", witnessed_update)  # noqa: B010 - an instance's own copy
     return _tool_effects(originals)
 
 

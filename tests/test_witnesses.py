@@ -276,8 +276,9 @@ def test_a_close_that_raises_at_the_hangup_is_the_runs_error(monkeypatch):
     monkeypatch.setattr(lk.AgentSession, "aclose", raises_once)
     case = CASES["barge_in_mid_word"]()
     case.speeches, case.hangup = case.speeches[:1], 5.0
-    with pytest.raises(RuntimeError, match="the close failed"):
+    with pytest.raises(RuntimeError, match="the close failed") as raised:
         run_case(case)
+    assert type(raised.value) is RuntimeError and calls == [1]  # the close's own error, at once
 
 
 def test_a_fault_that_is_no_fault_is_refused():

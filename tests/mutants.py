@@ -2034,7 +2034,7 @@ MUTANTS = [
         "src/earful/core/checker/l1.py",
         '                e.timed_out["data"]["after_us"]\n                if e.timed_out\n                else e.requested["data"]["latency_us"]\n',
         '                e.requested["data"]["latency_us"]\n',
-        first="test_with_an_idempotency_key_sent_the_second_booking_is_gone",
+        first="a_write_the_caller_gave_up_on_adds_the_wait",
     ),
     Mutant(
         "view: any outcome is a commit",
@@ -4931,13 +4931,6 @@ MUTANTS = [
         "    session.tools[:] = [witness_tool(t) for t in originals]\n",
         "",
         first="session_gives_every_agent",
-    ),
-    Mutant(
-        "tools: the witness stays behind at a handoff",
-        "src/earful/livekit/tools.py",
-        '    setattr(session, "update_agent", witnessed_update)  # noqa: B010 - an instance\'s own copy\n',
-        "",
-        first="follow_a_handoff",
     ),
     Mutant(
         "tools: a tool offered to the model without the witness passes",

@@ -2172,6 +2172,21 @@ def test_l1_follows_as_many_rounds_of_tool_calls_as_max_steps_and_no_more(
     assert _steps(turn) == [(AUDIO, 12_377_647, deadline)]
 
 
+def test_l1_a_write_the_caller_gave_up_on_adds_the_wait_and_not_the_writes_latency(affected):
+    """The booking of the second turn takes 2 s, and its caller gives up after 0.5 s."""
+    events = _never_voiced(_nothing_to_spare(affected), call=2, segment=2)
+    requested = of(events, "effect.requested", 1)
+    requested["data"]["latency_us"] = 2_000_000
+    of(events, "effect.committed", 1)["t_us"] = requested["t_us"] + 2_000_000
+    gave_up = copy.deepcopy(of(events, "effect.committed", 1))
+    gave_up["kind"], gave_up["t_us"] = "effect.timed_out", requested["t_us"] + 500_000
+    gave_up["data"] = {k: requested["data"][k] for k in ("request", "intent", "key")}
+    gave_up["data"]["after_us"] = 500_000
+    events = _by_time([*events, gave_up])
+    assert check(events).valid
+    assert _steps(_second_turn(events)) == [(AUDIO, 12_377_647, 12_660_000 + 500_000)]
+
+
 @pytest.mark.parametrize("slack_us, late_us", [(5_077_647, 0), (5_077_646, 1)])
 def test_l1_a_reply_generated_again_is_budgeted_from_the_chain_as_it_stood_then(
     affected, slack_us, late_us

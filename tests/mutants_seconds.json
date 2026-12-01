@@ -630,7 +630,6 @@
  "pipecat: the input can hang past the scenario deadline": 2.5,
  "pipecat: the sink counts the cancelled chunk in full": 2.0,
  "tools: a tool the session gives every agent is not witnessed": 2.9,
- "tools: the witness stays behind at a handoff": 3.8,
  "tools: a tool offered to the model without the witness passes": 2.9,
  "session: the environment chooses how interruptions are detected": 2.9,
  "vad: a segment under way at a handoff is reported to the ledger twice": 3.0,
