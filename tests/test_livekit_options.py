@@ -298,3 +298,26 @@ def test_mid_run_update_options_with_manual_turn_detection_is_refused():
 
     with pytest.raises(ValueError, match="turn_detection='manual'"):
         run_case(_case(agent=ManualTurns))
+
+
+def test_mid_run_update_options_with_manual_turn_detection_is_refused_in_entrypoint():
+    class ManualTurns(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="t")
+
+        async def on_enter(self) -> None:
+            self.session.update_options(turn_detection="manual")
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        session: lk.AgentSession[None] = lk.AgentSession()
+        await session.start(ManualTurns(), room=ctx.room)
+
+    case = Case(
+        name="entrypoint_manual_turn_update",
+        entrypoint=entrypoint,
+        speeches=[UserSpeech(0.5, 1.5, "Hello.")],
+        policy=ScriptedModel().otherwise(say="Hi."),
+    )
+    with pytest.raises(ValueError, match="turn_detection='manual'"):
+        run_case(case)

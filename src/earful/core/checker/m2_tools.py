@@ -16,6 +16,62 @@ _TRUNC_SUFFIX = re.compile(
 )
 
 
+def fresh_handoff(
+    view: View, shown: Any, delivered: list[Any]
+) -> tuple[list[Any], bool, int | None]:
+    """If a receiving agent started a fresh context after a handoff or agent switch,
+    scope delivered turns."""
+    if not delivered:
+        return delivered, False, None
+    boundaries: list[int] = [int(b["seq"]) for b in view.handoffs if b["seq"] < shown.event["seq"]]
+    ctx_agent = view.agent_of(shown.event) if shown.event["kind"] == "llm.request" else None
+    if ctx_agent is not None:
+        prev_other = [
+            c
+            for c in view.contexts
+            if c.call is not None
+            and c.event["seq"] < shown.event["seq"]
+            and view.agent_of(c.event) not in (None, ctx_agent)
+        ]
+        if prev_other:
+            last_other = prev_other[-1]
+            boundaries.append(int(last_other.event["seq"]))
+            for tool in view.tools.values():
+                if (
+                    tool.call_id is not None
+                    and tool.outcome is not None
+                    and tool.outcome["seq"] < shown.event["seq"]
+                ):
+                    asked = view.request_of.get(tool.call_id)
+                    if asked is not None and asked.call == last_other.call:
+                        boundaries.append(int(tool.outcome["seq"]))
+            first_same = next(
+                (
+                    c
+                    for c in view.contexts
+                    if c.call is not None
+                    and last_other.event["seq"] < c.event["seq"] <= shown.event["seq"]
+                    and view.agent_of(c.event) == ctx_agent
+                ),
+                None,
+            )
+            if first_same is not None and not first_same.holds.present:
+                boundaries.append(int(first_same.event["seq"]))
+    if not boundaries:
+        return delivered, False, None
+    present = shown.holds.present
+    for boundary in sorted(set(boundaries), reverse=True):
+        earlier = {s.index for s in delivered if s.delivery["seq"] < boundary}
+        later = [s for s in delivered if s.delivery["seq"] > boundary]
+        if (
+            earlier
+            and not (earlier & present)
+            and (not present or present <= {s.index for s in later})
+        ):
+            return later, True, boundary
+    return delivered, False, None
+
+
 def _strip_truncation(text: str) -> str:
     return _TRUNC_SUFFIX.sub("", text.rstrip()).rstrip()
 
@@ -182,7 +238,7 @@ def tool_calls(view: View, context: Any, by_request: dict[int, Any]) -> int:
             _unlinked(view, context, tool)
             continue
         asked = view.request_of.get(tool.call_id)
-        asked_in = by_request[asked.request["seq"]] if asked is not None else None
+        asked_in = by_request.get(asked.request["seq"]) if asked is not None else None
         later_turn = asked_in is not None and bool(context.present - asked_in.present)
         owed = _owes_a_handoff(view, context, tool)
         after_close = (

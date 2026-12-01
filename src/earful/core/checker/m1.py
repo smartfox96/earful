@@ -42,9 +42,17 @@ def _judged_in(view: View, item: Spoken, playout: Playout) -> tuple[list[Shown],
     after = playout.settled["seq"]
     selected_commits = [c for c in commits if c.event["seq"] > after]
     following = [c for c in calls if c.event["seq"] > after]
-    if following:
-        return selected_commits + following, []
     hist = [c for c in history if c.event["seq"] > after]
+    if following:
+        item_agent = view.agent_of(item.born)
+        if (
+            item_agent is not None
+            and hist
+            and any(view.agent_of(c.event) not in (None, item_agent) for c in following)
+            and not any(view.agent_of(c.event) == item_agent for c in following)
+        ):
+            return selected_commits + following + hist, ["judged_on_final_history"]
+        return selected_commits + following, []
     if hist:
         return selected_commits + hist, ["judged_on_final_history"]
     return selected_commits, []

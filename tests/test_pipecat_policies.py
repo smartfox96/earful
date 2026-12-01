@@ -71,7 +71,7 @@ def test_pipecat_side_calls_via_run_inference_and_scratch_context():
         if any("Classify" in (i.get("text") or "") for i in items):
             return Reply(text="LARGE")
         if any("Scratch frame check" in (i.get("text") or "") for i in items):
-            return Reply(text="")
+            return Reply(text="Checking availability.")
         if any(i["type"] == "function_call_output" for i in items):
             return Reply(text="Your table is booked.")
         return Reply(
@@ -92,6 +92,14 @@ def test_pipecat_side_calls_via_run_inference_and_scratch_context():
         e for e in result.events if e["kind"] == "llm.request" and e["data"].get("side") is True
     ]
     assert len(side_reqs) == 2
+    voiced_side = [
+        e
+        for e in result.events
+        if e["kind"] == "tts.synthesized"
+        and e["data"]["call"] == side_reqs[1]["data"]["call"]
+        and "Checking" in e["data"]["text"]
+    ]
+    assert len(voiced_side) == 1
     assert result.report.valid
     assert result.report.outcome("M1") == PASS
     assert result.report.outcome("M2") == PASS

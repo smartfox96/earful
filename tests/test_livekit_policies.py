@@ -162,3 +162,142 @@ def test_livekit_retrieval_without_policy_reports_undeclared_context_transform()
         "M1/undeclared-context-transform",
         "M2/undeclared-context-transform",
     ]
+
+
+def test_m1_cross_agent_drop_from_commit_and_final_history_fails_rule_2():
+    import copy
+
+    from shapes.livekit import hands_off_with_update_agent
+
+    result = run_case(hands_off_with_update_agent.case())
+    assert result.report.outcome("M1") == PASS
+
+    tampered = []
+    for event in copy.deepcopy(result.events):
+        if event["kind"] == "memory.committed":
+            parts = event["data"]["item"].get("parts", ())
+            if any(p.get("call") == 2 for p in parts):
+                continue
+        if event["kind"] == "history.final":
+            event["data"]["items"] = [
+                item
+                for item in event["data"]["items"]
+                if not any(p.get("call") == 2 for p in item.get("parts", ()))
+            ]
+        tampered.append(event)
+    for seq, event in enumerate(tampered):
+        event["seq"] = seq
+
+    report = earful.check(tampered)
+    assert report.valid
+    assert report.outcome("M1") == FAIL
+    assert "M1/rule 2" in report.broken()
+
+
+def test_fresh_handoff_via_update_agent_respects_context_policy():
+    from earful.livekit import Reply, ToolCall
+
+    class Billing(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="You are the billing agent.")
+
+        async def on_enter(self) -> None:
+            self.session.generate_reply()
+
+    class FrontDesk(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="You are the front desk.")
+
+        @lk.function_tool
+        async def to_billing(self, context: lk.RunContext) -> str:
+            """Move to billing with a fresh context."""
+            context.session.update_agent(Billing())
+            return "moved"
+
+    def policy(items: list[dict[str, Any]]) -> Reply:
+        if any(
+            "billing agent" in (i.get("text") or "") for i in items if i.get("role") == "system"
+        ):
+            users = [i.get("text") or "" for i in items if i.get("role") == "user"]
+            if any("invoice" in u for u in users):
+                return Reply(text="Invoice seven is paid.")
+            return Reply(text="Billing here.")
+        if any(i["type"] == "function_call_output" for i in items):
+            return Reply(text="Transferring you.")
+        return Reply(text="One moment.", tool_calls=(ToolCall("to_billing", "{}"),))
+
+    strict = Case(
+        name="fresh_update_agent_strict",
+        agent=FrontDesk,
+        speeches=[
+            UserSpeech(start=0.5, end=1.5, transcript="Billing please."),
+            UserSpeech(start=8.0, end=9.5, transcript="Is invoice seven paid?"),
+        ],
+        policy=policy,
+    )
+    strict_res = run_case(strict)
+    assert strict_res.report.valid
+    assert strict_res.report.broken() == []
+    assert strict_res.report.lost() == ["M1/handoff-context", "M2/handoff-context"]
+
+    allowed = dataclasses.replace(strict, context_policy=ContextPolicy(handoff="fresh_allowed"))
+    allowed_res = run_case(allowed)
+    assert allowed_res.report.valid
+    assert allowed_res.report.outcome("M1") == PASS
+    assert allowed_res.report.outcome("M2") == PASS
+    assert allowed_res.report.outcome("L1") == PASS
+
+
+def test_session_say_in_on_exit_during_update_agent_passes_m1():
+    from earful.livekit import Reply, ToolCall
+
+    class Billing(lk.Agent):
+        def __init__(self, chat_ctx: Any = None) -> None:
+            super().__init__(instructions="You are the billing agent.", chat_ctx=chat_ctx)
+
+        async def on_enter(self) -> None:
+            self.session.generate_reply()
+
+    class FrontDesk(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="You are the front desk.")
+
+        async def on_exit(self) -> None:
+            await self.session.say("Transferring you now.")
+
+        @lk.function_tool
+        async def to_billing(self, context: lk.RunContext) -> str:
+            """Move to billing."""
+            context.session.update_agent(Billing(chat_ctx=self.chat_ctx))
+            return "moved"
+
+    def policy(items: list[dict[str, Any]]) -> Reply:
+        if any(
+            "billing agent" in (i.get("text") or "") for i in items if i.get("role") == "system"
+        ):
+            return Reply(text="Billing here.")
+        if any(i["type"] == "function_call_output" for i in items):
+            return Reply(text="Done.")
+        return Reply(text="One moment.", tool_calls=(ToolCall("to_billing", "{}"),))
+
+    result = run_case(
+        Case(
+            name="say_in_on_exit_update_agent",
+            agent=FrontDesk,
+            speeches=[
+                UserSpeech(start=0.5, end=1.5, transcript="Billing please."),
+                UserSpeech(start=8.0, end=9.0, transcript="Thanks."),
+            ],
+            policy=policy,
+        )
+    )
+    direct = [
+        e["data"]
+        for e in result.events
+        if e["kind"] == "tts.synthesized" and e["data"]["call"] is None
+    ]
+    assert direct and direct[0].get("agent") == "FrontDesk"
+    assert result.report.valid
+    assert result.report.outcome("M1") == PASS
+    assert result.report.outcome("M2") == PASS
+    assert result.report.outcome("L1") == PASS

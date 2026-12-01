@@ -92,7 +92,9 @@ def watch_session_options(
 
     def _update_options(*args: Any, **kwargs: Any) -> Any:
         td = kwargs.get("turn_detection", seams.NOT_GIVEN)
-        if not allow_provider_substitution and is_given(td) and td not in (None, "vad"):
+        if is_given(td) and (
+            td == "manual" or (not allow_provider_substitution and td not in (None, "vad"))
+        ):
             if witness.refusal is None:
                 witness.refusal = (
                     f"session.update_options(turn_detection={td!r}): Earful scripts the VAD, "

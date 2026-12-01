@@ -172,7 +172,11 @@ class View(Playing):
 
     @cached_property
     def replies(self) -> list[ModelCall]:
-        return [c for c in self.calls.values() if c.words and not c.request["data"].get("side")]
+        return [
+            c
+            for c in self.calls.values()
+            if c.words and (not c.request["data"].get("side") or c.call in self.parts_of)
+        ]
 
     @cached_property
     def parts_of(self) -> dict[int, list[Utterance]]:
@@ -242,8 +246,8 @@ class View(Playing):
         return sum((sum(ch.isalnum() for ch in word) or 1) * per_letter for word in call.words)
 
     def agent_of(self, event: Event) -> str | None:
-        """The active agent class name for a model request or response, if known."""
-        if event["kind"] == "llm.request":
+        """The active agent label for a model request, response, or direct utterance, if known."""
+        if event["kind"] in ("llm.request", "tts.synthesized"):
             agent = event["data"].get("agent")
             return agent if isinstance(agent, str) else None
         if event["kind"] == "llm.response":

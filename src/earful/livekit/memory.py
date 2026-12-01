@@ -16,8 +16,8 @@ EXTRA = "earful_call"  # the key of the model call in the extra data of a chunk 
 # Set in the task the framework runs an agent's llm_node in: the context and agent class name.
 _REPLY_NODE: ContextVar[Any] = ContextVar("earful_reply_node", default=None)
 _REPLY_AGENT: ContextVar[str | None] = ContextVar("earful_reply_agent", default=None)
-# Set in the task the framework runs an agent's tts_node in.
-_VOICE_NODE: ContextVar[bool] = ContextVar("earful_voice_node", default=False)
+# Set in the task the framework runs an agent's tts_node in: the active agent label.
+_VOICE_AGENT: ContextVar[str | None] = ContextVar("earful_voice_agent", default=None)
 
 
 class Handles:
@@ -67,9 +67,14 @@ def node_agent() -> str | None:
     return _REPLY_AGENT.get()
 
 
-def enter_voice_node() -> None:
-    """Note, in the task the framework runs a tts_node in, that speech is being voiced."""
-    _VOICE_NODE.set(True)
+def enter_voice_node(agent: str) -> None:
+    """Note, in the task the framework runs a tts_node in, the active agent label."""
+    _VOICE_AGENT.set(agent)
+
+
+def voice_agent() -> str | None:
+    """The agent whose tts_node is voicing speech in this task."""
+    return _VOICE_AGENT.get()
 
 
 def node_context() -> Any:
@@ -80,7 +85,7 @@ def node_context() -> Any:
 def serving(handles: Handles, *, voice: bool) -> tuple[int, int] | None:
     """The speech handle and step that a model call or a voice stream begun now serves, or
     None outside the framework's reply and speech nodes."""
-    inside = _VOICE_NODE.get() if voice else _REPLY_NODE.get() is not None
+    inside = _VOICE_AGENT.get() is not None if voice else _REPLY_NODE.get() is not None
     handle = seams.speech_handle() if inside else None
     return None if handle is None else (handles.number(handle), seams.steps(handle))
 
@@ -109,7 +114,7 @@ def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> N
 
         @wraps(orig_tts)
         def tts_node(text: Any, model_settings: Any) -> Any:
-            enter_voice_node()
+            enter_voice_node(agent_name)
             return wrapped_tts(text, model_settings)
 
         agent.tts_node = tts_node

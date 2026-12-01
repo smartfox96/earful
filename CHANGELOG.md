@@ -44,15 +44,15 @@ formats have versions of their own
   - Uncaught exceptions outside witnessed tools are recorded as `app.raised` and reported
     on `Report.app_errors` on both LiveKit and Pipecat.
   - Runtime session option changes (`session.update_options` on LiveKit) emit
-    `app.config_changed`, resolved by time in `View`, `L1`, and `L2` (unsupported mid-run
+    `app.config_changed`, resolved by time across L1, L2, and M2 (unsupported mid-run
     `turn_detection` overrides are refused).
   - Out-of-band model calls (`session.llm.chat` on a scratch context in LiveKit;
     `run_inference` or a non-pipeline `LLMContextFrame` in Pipecat) are recorded with
     `side: true` on `llm.request` and excluded from conversation turn integrity checks.
   - Cross-agent `M1` and `M2 rule d` scoping, speech-handle request ordering for tool
     `generate_reply` calls (`requested_seq`), turn withdrawal in `L1`, uninterruptible
-    speech handling in `L2`, address normalization in `tool.raised`, and live-item
-    protection in `unseeded()`.
+    speech handling in `L2`, address normalization in `tool.raised`, and starting-history
+    stripping that preserves live conversation items.
 - **Temporal expectations (`earful.expect`).** Composable trace algebra over ledger events
   (`event`, `user_speech`, `model_call`, `tool_call`, `effect_committed`, `word_played`,
   `sink_audible`, `agent_state`; `always`, `never`, `eventually`, `within`, `before`,

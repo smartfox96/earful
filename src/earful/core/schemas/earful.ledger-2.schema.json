@@ -1770,6 +1770,10 @@
         },
         "started_us": {
           "$ref": "#/$defs/microseconds"
+        },
+        "agent": {
+          "type": "string",
+          "description": "The active agent instance label for a direct spoken utterance (call is null), when known. Absent otherwise."
         }
       }
     },

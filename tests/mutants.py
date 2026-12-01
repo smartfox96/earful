@@ -1031,8 +1031,8 @@ MUTANTS = [
     Mutant(
         "M1: the final history is judged although a model call followed the playout",
         "src/earful/core/checker/m1.py",
-        "    if following:\n        return selected_commits + following, []\n",
-        '    if following:\n        return selected_commits + following + history, ["judged_on_final_history"]\n',
+        "        return selected_commits + following, []\n",
+        '        return selected_commits + following + history, ["judged_on_final_history"]\n',
         first="requested_as_the_playout_finishes",
     ),
     Mutant(
@@ -1101,8 +1101,8 @@ MUTANTS = [
     Mutant(
         "checker: M2 writes to the ledger it reads",
         "src/earful/core/checker/m2.py",
-        "        delivered, fresh, handoff_seq = _fresh_handoff(view, shown, delivered)\n",
-        '        delivered, fresh, handoff_seq = _fresh_handoff(view, shown, delivered)\n        shown.event["data"]["x"] = 1\n',
+        "        delivered, fresh, handoff_seq = m2_tools.fresh_handoff(view, shown, delivered)\n",
+        '        delivered, fresh, handoff_seq = m2_tools.fresh_handoff(view, shown, delivered)\n        shown.event["data"]["x"] = 1\n',
         first="never_changes_the_ledger",
     ),
     # The edges of L1.
@@ -2838,15 +2838,15 @@ MUTANTS = [
     Mutant(
         "providers: what the scripted voice raises as it streams is left to the framework",
         "src/earful/livekit/providers.py",
-        'class _StampedSynthesizeStream(lk_tts.SynthesizeStream):\n    served: tuple[int, int] | None = None  # the speech handle and step it is spoken for\n\n    @scripted("voice")\n',
-        "class _StampedSynthesizeStream(lk_tts.SynthesizeStream):\n    served: tuple[int, int] | None = None  # the speech handle and step it is spoken for\n\n",
+        'class _StampedSynthesizeStream(lk_tts.SynthesizeStream):\n    served: tuple[int, int] | None = None  # the speech handle and step it is spoken for\n    agent: str | None = None  # the agent whose tts_node voices it\n\n    @scripted("voice")\n',
+        "class _StampedSynthesizeStream(lk_tts.SynthesizeStream):\n    served: tuple[int, int] | None = None  # the speech handle and step it is spoken for\n    agent: str | None = None  # the agent whose tts_node voices it\n\n",
         first="exception_inside_a_scripted_provider",
     ),
     Mutant(
         "providers: what the scripted voice raises on a whole text is left to the framework",
         "src/earful/livekit/providers.py",
-        'class _StampedChunkedStream(lk_tts.ChunkedStream):\n    served: tuple[int, int] | None = None  # the speech handle and step it is spoken for\n\n    @scripted("voice")\n',
-        "class _StampedChunkedStream(lk_tts.ChunkedStream):\n    served: tuple[int, int] | None = None  # the speech handle and step it is spoken for\n\n",
+        'class _StampedChunkedStream(lk_tts.ChunkedStream):\n    served: tuple[int, int] | None = None  # the speech handle and step it is spoken for\n    agent: str | None = None  # the agent whose tts_node voices it\n\n    @scripted("voice")\n',
+        "class _StampedChunkedStream(lk_tts.ChunkedStream):\n    served: tuple[int, int] | None = None  # the speech handle and step it is spoken for\n    agent: str | None = None  # the agent whose tts_node voices it\n\n",
         first="whole_text_is_synthesized",
     ),
     Mutant(
@@ -7115,5 +7115,40 @@ MUTANTS = [
         "            if not findings and not waiting_in_flight(opened, closed, active_seg):\n",
         "            if False:\n",
         first="turns_interruptions_off",
+    ),
+    Mutant(
+        "M1: cross-agent handoff omits history.final anchor",
+        "src/earful/core/checker/m1.py",
+        '            return selected_commits + following + hist, ["judged_on_final_history"]\n',
+        "            return selected_commits + following, []\n",
+        first="cross_agent_drop_from_commit_and_final_history",
+    ),
+    Mutant(
+        "View: voiced side call is excluded from replies",
+        "src/earful/core/checker/view.py",
+        '            if c.words and (not c.request["data"].get("side") or c.call in self.parts_of)\n',
+        '            if c.words and not c.request["data"].get("side")\n',
+        first="side_calls_via_run_inference_and_scratch_context",
+    ),
+    Mutant(
+        "M2: fresh_handoff ignores cross-agent transitions without tool handoff",
+        "src/earful/core/checker/m2_tools.py",
+        "    if ctx_agent is not None:\n",
+        "    if False:\n",
+        first="fresh_handoff_via_update_agent",
+    ),
+    Mutant(
+        "View: agent_of ignores agent on tts.synthesized",
+        "src/earful/core/checker/view.py",
+        '        if event["kind"] in ("llm.request", "tts.synthesized"):\n',
+        '        if event["kind"] == "llm.request":\n',
+        first="session_say_in_on_exit_during_update_agent",
+    ),
+    Mutant(
+        "livekit config: entrypoint allows mid-run turn_detection='manual'",
+        "src/earful/livekit/config.py",
+        '            td == "manual" or (not allow_provider_substitution and td not in (None, "vad"))\n',
+        '            not allow_provider_substitution and td not in (None, "vad")\n',
+        first="manual_turn_detection_is_refused_in_entrypoint",
     ),
 ]

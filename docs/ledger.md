@@ -192,7 +192,7 @@ and a ledger must hash the same on every machine. They belong to a run's manifes
 
 | Kind | Fields | When |
 | --- | --- | --- |
-| `tts.synthesized` | `utterance`, `call`, `part`, `handle`, `text`, `stamps` (one per word), `word_samples` (one per word), `sample_rate`, `ttfb_us`, `started_us` | One utterance is finalized at input flush/end or cancellation |
+| `tts.synthesized` | `utterance`, `call`, `part`, `handle`, `text`, `stamps` (one per word), `word_samples` (one per word), `sample_rate`, `ttfb_us`, `started_us`. Optional: `agent` | One utterance is finalized at input flush/end or cancellation |
 | `tool.called` | `tool`, `name`, `call_id`, `arguments` (by parameter name) | A witnessed tool starts |
 | `tool.returned` | `tool`, `name`, `output`, `text`, `expects_reply`, `handoff` | It returns |
 | `tool.raised` | `tool`, `name`, `error` (exception type), `message`, `expects_reply` | It raises |
@@ -214,7 +214,9 @@ replies. `call` is the model call whose reply this utterance voices, or null for
 application spoke directly (such as a greeting, a `session.say`, a `TTSSpeakFrame`, or a
 filler). `part` is the 0-indexed part within that reply (0 for direct spoken utterances,
 incrementing when a reply is voiced in multiple parts). `handle` is the speech handle
-ordinal on LiveKit, or null otherwise.
+ordinal on LiveKit, or null otherwise. Optional `agent` records the active agent instance
+label for direct spoken utterances (`call` is null) when voiced through an agent's voice
+node.
 
 There is one utterance per nonempty TTS input segment, and each `(call, part)` pair is
 synthesized at most once. On Pipecat a model reply is one utterance, whatever the number
