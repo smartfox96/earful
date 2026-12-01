@@ -1,14 +1,13 @@
-"""Scripted speech, transcription, model responses and stamped audio for Pipecat."""
+"""Scripted model responses and stamped audio for Pipecat."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-import time
 from collections import Counter
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any
 
 from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
@@ -16,200 +15,35 @@ from pipecat.frames.frames import (
     Frame,
     FunctionCallFromLLM,
     FunctionCallResultFrame,
-    InterimTranscriptionFrame,
     InterruptionFrame,
     LLMContextFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMTextFrame,
-    StartFrame,
-    STTMuteFrame,
-    TranscriptionFrame,
     TTSAudioRawFrame,
     TTSStoppedFrame,
-    VADUserStartedSpeakingFrame,
-    VADUserStoppedSpeakingFrame,
 )
-from pipecat.processors.aggregators import async_tool_messages
-from pipecat.processors.aggregators.llm_context import LLMContext, LLMStandardMessage
-from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.llm_service import LLMService
-from pipecat.services.settings import LLMSettings, STTSettings, TTSSettings
-from pipecat.services.stt_service import STTService
+from pipecat.services.settings import LLMSettings, TTSSettings
 from pipecat.services.tts_service import TTSService
-from pipecat.utils.time import time_now_iso8601
 
 from ..core.ledger import Ledger
-from ..core.timebase import to_us
+from ..core.timebase import to_seconds, to_us
 from ..scripted.clock import now_us
-from ..scripted.model import Policy, ReplyRegister, ToolCall, misfit
-from ..scripted.parties.activity import Activity, Schedule
+from ..scripted.model import Policy, Replies, ToolCall, misfit
+from ..scripted.parties.activity import Activity
 from ..scripted.parties.model import claim_spans, fragments, identified_calls, reply_for
-from ..scripted.parties.stt import Recognition, Transcript
-from ..scripted.parties.vad import detections
 from ..scripted.parties.voice import Synthesis
 from ..scripted.voice import SHORTEST, StampTable
-from ..scripted.world import UserSpeech, WorldOrigin, sleep_until
+from ..scripted.world import sleep_until
 from . import seams
+from .memory import CALL, IN_PROGRESS, Memory, summarize
 from .tools import ToolWitness
+from .user import ScriptedSTT, ScriptedUser
 
 SAMPLE_RATE = 24000
-
-
-class ScriptedUser(FrameProcessor):
-    """The head of the pipeline: tells the framework when the user starts and stops
-    speaking, as a VAD would, at the times the scenario scripts."""
-
-    def __init__(
-        self,
-        ledger: Ledger,
-        speeches: list[UserSpeech],
-        origin: WorldOrigin,
-        left: asyncio.Event,
-        *,
-        start_secs: float,
-        stop_secs: float,
-    ) -> None:
-        super().__init__()
-        self._ledger, self._origin, self._left = ledger, origin, left
-        self._speeches = sorted(speeches, key=lambda s: s.start)
-        self.activity = Schedule()
-        self._start_secs, self._stop_secs = start_secs, stop_secs
-
-    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
-        await super().process_frame(frame, direction)
-        await self.push_frame(frame, direction)
-        if isinstance(frame, StartFrame):
-            self.create_task(self._script(), "earful-scripted-vad")
-
-    async def _script(self) -> None:
-        self._origin.mark("vad", now_us())
-        t0 = self._origin.t0_us
-        assert t0 is not None
-        confirm_us, silence_us = to_us(self._start_secs), to_us(self._stop_secs)
-        for event in detections(self._speeches, confirm_us, silence_us):
-            await sleep_until(t0, event.at_us)
-            if self._left.is_set():
-                return
-            self._ledger.append("world", f"user.vad_{event.kind}", speech=event.speech)
-            if event.kind == "start":
-                await self.push_frame(
-                    VADUserStartedSpeakingFrame(start_secs=self._start_secs, timestamp=time.time())
-                )
-            else:
-                await self.push_frame(
-                    VADUserStoppedSpeakingFrame(stop_secs=self._stop_secs, timestamp=time.time())
-                )
-        self.activity.finish()
-
-
-class ScriptedSTT(STTService):
-    """Delivers each speech's transcript at its scripted time. Hears no audio."""
-
-    def __init__(
-        self, ledger: Ledger, speeches: list[UserSpeech], origin: WorldOrigin, left: asyncio.Event
-    ) -> None:
-        # The longest the framework should wait for a transcript after the VAD's stop.
-        super().__init__(ttfs_p99_latency=0.0, settings=STTSettings(model=None, language=None))
-        self._ledger, self._origin, self._left = ledger, origin, left
-        self.script = Recognition(sorted(speeches, key=lambda s: s.start), chronological=True)
-        self._mutes: list[tuple[int, bool]] = []  # when the service was muted or unmuted
-
-    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame | None, None]:
-        return
-        yield  # an async generator, as the base class asks; this service is given no audio
-
-    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
-        await super().process_frame(frame, direction)
-        if isinstance(frame, StartFrame):
-            self.create_task(self._script(), "earful-scripted-stt")
-        elif isinstance(frame, STTMuteFrame):
-            self._mutes.append((now_us(), frame.mute))
-
-    async def _script(self) -> None:
-        self._origin.mark("stt", now_us())
-        assert self._origin.t0_us is not None
-        await self.script.deliver(
-            self._origin.t0_us, self._hearers, lambda _, event: self._send(event)
-        )
-
-    def _hearers(self, at_us: int) -> list[ScriptedSTT]:
-        """The pipeline's one recognizer, unless the user hung up or it was muted at
-        ``at_us``: a muted service drops the audio it is given."""
-        muted = next((mute for since, mute in reversed(self._mutes) if since <= at_us), False)
-        return [] if self._left.is_set() or muted else [self]
-
-    async def _send(self, event: Transcript) -> None:
-        if not event.final:
-            await self.push_frame(InterimTranscriptionFrame(event.text, "user", time_now_iso8601()))
-        else:
-            self._ledger.append(
-                "world", "user.transcript_final", speech=event.speech, text=event.text
-            )
-            await self.push_frame(
-                TranscriptionFrame(event.text, "user", time_now_iso8601(), finalized=True)
-            )
-
-
-IN_PROGRESS = "IN_PROGRESS"
-
-
-def summarize(
-    messages: list[Any], error_results: dict[str, str], interrupted: dict[int, object]
-) -> list[dict[str, Any]]:
-    """Summarize the messages visible to the model, including deferred tool results."""
-    items: list[dict[str, Any]] = []
-    names: dict[str, str] = {}
-    for message in messages:
-        if not isinstance(message, dict):
-            continue
-        role, content = message.get("role"), message.get("content")
-        text = content if isinstance(content, str) else None
-        if isinstance(content, list):
-            text = " ".join(part.get("text", "") for part in content if isinstance(part, dict))
-        deferred = async_tool_messages.parse_message(cast(LLMStandardMessage, message))
-        if deferred is not None and deferred.kind == "started":
-            continue
-        if role == "tool" or (deferred is not None and deferred.kind == "final"):
-            call_id = deferred.tool_call_id if deferred else message.get("tool_call_id")
-            if deferred:
-                text = deferred.result
-            if text == IN_PROGRESS:
-                continue  # no result yet; the summaries have no word for that
-            items.append(
-                {
-                    "type": "function_call_output",
-                    "id": None,
-                    "name": names.get(call_id or ""),
-                    "output": text,
-                    "call_id": call_id,
-                    "is_error": call_id in error_results and error_results[call_id] == text,
-                }
-            )
-            continue
-        if text:
-            items.append(
-                {
-                    "type": "message",
-                    "id": None,
-                    "role": "system" if role == "developer" else role,
-                    "text": text,
-                    "interrupted": id(message) in interrupted,
-                }
-            )
-        for call in message.get("tool_calls") or []:
-            function = call.get("function", {})
-            names[call.get("id", "")] = function.get("name")
-            items.append(
-                {
-                    "type": "function_call",
-                    "id": None,
-                    "name": function.get("name"),
-                    "arguments": function.get("arguments"),
-                    "call_id": call.get("id"),
-                }
-            )
-    return items
 
 
 class ScriptedLLM(LLMService):
@@ -224,9 +58,10 @@ class ScriptedLLM(LLMService):
         *,
         ttft_us: dict[int, int],
         duration_us: dict[int, int],
+        allow_dynamic_tools: bool = False,
     ) -> None:
-        self.interrupted: dict[int, object] = {}
         self.error_results: dict[str, str] = {}
+        self.memory: Memory | None = None
         super().__init__(
             settings=LLMSettings(
                 model=None,
@@ -245,13 +80,53 @@ class ScriptedLLM(LLMService):
         )
         self._ledger, self._policy, self._errors, self._witness = ledger, policy, errors, witness
         self._ttft_us, self._duration_us = ttft_us, duration_us
+        self._allow_dynamic_tools = allow_dynamic_tools
         self._call_ids: set[str] = set()
         self._calls = 0
         self._explicit: dict[str, Any] = {}
         self._witnessed: list[object] = []  # handlers the witness is already around
         self.listed: frozenset[str] | None = None  # the functions the header names, once written
         self.activity = Activity()
-        self.register = ReplyRegister()
+        self.replies = Replies()
+
+    def register_function(
+        self,
+        function_name: str | None,
+        handler: Any,
+        *,
+        cancel_on_interruption: bool | None = None,
+        timeout_secs: float | None = None,
+        cancellable_by_llm: bool | None = None,
+    ) -> None:
+        super().register_function(
+            function_name,
+            handler,
+            cancel_on_interruption=cancel_on_interruption,
+            timeout_secs=timeout_secs,
+            cancellable_by_llm=cancellable_by_llm,
+        )
+        if self._allow_dynamic_tools:
+            self.witness_tools()
+
+    def register_direct_function(
+        self,
+        handler: Any,
+        *,
+        cancel_on_interruption: bool | None = None,
+        timeout_secs: float | None = None,
+    ) -> None:
+        super().register_direct_function(
+            handler,
+            cancel_on_interruption=cancel_on_interruption,
+            timeout_secs=timeout_secs,
+        )
+        if self._allow_dynamic_tools:
+            self.witness_tools()
+
+    def unregister_function(self, function_name: str | None) -> None:
+        super().unregister_function(function_name)
+        if self._allow_dynamic_tools:
+            self.witness_tools()
 
     def witness_tools(self, advertised: Any = None) -> None:
         """Put the witness around every function the application has registered, however
@@ -271,7 +146,7 @@ class ScriptedLLM(LLMService):
                 item.handler = self._witness.wrap(item.handler)
                 self._witnessed.append(item.handler)
         names = {name or "*" for name in functions if name not in cancel}
-        if self.listed is not None:
+        if self.listed is not None and not self._allow_dynamic_tools:
             new = sorted(names - self.listed)
             if new:
                 self._witness.refusal = (
@@ -299,12 +174,22 @@ class ScriptedLLM(LLMService):
             await self.push_frame(frame, direction)
             return
         self.witness_tools()  # the base class has just registered what this context advertises
+        foreign = [name for name in seams.extensions(self) if name != "AsyncToolLLMExtension"]
+        if foreign and self._witness.refusal is None:
+            self._witness.refusal = (
+                f"the bot attaches the LLM extension {foreign[0]}, which can change what the "
+                "model's replies say on their way out; Earful scripts the model"
+            )
         if self._witness.refusal:
             return
-        await self.push_frame(LLMFullResponseStartFrame())
+        self._calls += 1
+        call = self._calls
+        start = LLMFullResponseStartFrame()
+        start.metadata[CALL] = call
+        await self.push_frame(start)
         try:
             with self.activity.working():
-                await self._generate(frame.context)
+                await self._generate(frame.context, call)
         finally:
             await self.push_frame(LLMFullResponseEndFrame())
 
@@ -331,11 +216,11 @@ class ScriptedLLM(LLMService):
         declared = next((schema for schema in advertised if schema.name == tool.name), None)
         return None if declared is None else misfit(tool, declared.properties, declared.required)
 
-    async def _generate(self, context: LLMContext) -> None:
-        self._calls += 1
-        call = self._calls
-        items = summarize(context.get_messages(), self.error_results, self.interrupted)
-        self._ledger.append("llm", "llm.request", call=call, items=items)
+    async def _generate(self, context: LLMContext, call: int) -> None:
+        items = summarize(context.get_messages(), self.error_results, self.memory)
+        self._ledger.append(
+            "llm", "llm.request", call=call, handle=None, step=None, agent=None, items=items
+        )
         reply = reply_for(self._policy, items, self._errors, call)
         tool_calls = []
         for tool in identified_calls(call, reply.tool_calls, self._call_ids, self._errors):
@@ -352,7 +237,7 @@ class ScriptedLLM(LLMService):
             claims,
             self._ttft_us,
             self._duration_us,
-            self.register,
+            self.replies,
         ):
             await self.push_frame(LLMTextFrame(text))
         if tool_calls:
@@ -376,12 +261,14 @@ class StampedTTS(TTSService):
     def __init__(
         self,
         ledger: Ledger,
-        register: ReplyRegister,
+        replies: Replies,
         *,
         seconds_per_letter: float,
         ttfb: float,
         ttfb_us: dict[int, int],
         word_timestamps: bool = False,
+        drop_word_events: dict[int, int | None] | None = None,
+        reconnect_delay: dict[int, int] | None = None,
     ) -> None:
         # A voice that says when each word starts lets Pipecat keep, of an interrupted
         # reply, the words whose time had come. One that does not gives it a sentence's
@@ -394,7 +281,7 @@ class StampedTTS(TTSService):
             sample_rate=SAMPLE_RATE,
             settings=TTSSettings(model=None, voice=None, language=None),
         )
-        self._ledger, self._register = ledger, register
+        self._ledger, self._replies = ledger, replies
         self._letter_us, self._ttfb_us, self._ttfb_by_utterance = (
             to_us(seconds_per_letter),
             to_us(ttfb),
@@ -402,30 +289,54 @@ class StampedTTS(TTSService):
         )
         if (SAMPLE_RATE * self._letter_us + 500_000) // 1_000_000 < SHORTEST:
             raise ValueError(f"seconds_per_letter is shorter than {SHORTEST} audio samples")
+        self._drop_word_events = dict(drop_word_events or {})
+        self._dropped_logged: set[int] = set()
+        self._reconnect_delay = dict(reconnect_delay or {})
+        self._reconnects = 0
         self._utterances = 0
-        self._replies = 0
         self._reply: str | None = None  # the model reply being generated, if one is
         self._open: dict[str, _Utterance] = {}  # by reply, or by audio context outside one
+        self._processing: Frame | None = None
+        self._bound: dict[str, int] = {}  # context id -> the model call it speaks
+        self._own: dict[str, int] = {}  # context id -> the application's utterance it speaks
         self.activity = Activity()
         self.table = StampTable(sample_rate=SAMPLE_RATE)
+
+    async def on_turn_context_created(self, context_id: str) -> None:
+        frame = self._processing
+        call = frame.metadata.get(CALL) if isinstance(frame, LLMFullResponseStartFrame) else None
+        if isinstance(call, int):
+            self._bound[context_id] = call
+        await super().on_turn_context_created(context_id)
+
+    def spoken_for(self, context_id: str | None) -> tuple[int | None, int | None]:
+        """The model call, or the direct utterance, a voice context speaks."""
+        if context_id is None:
+            return None, None
+        return self._bound.get(context_id), self._own.get(context_id)
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
         # Pipecat hands over one sentence at a time. A reply's sentences are one utterance,
         # as a reply's stream is one in the LiveKit adapter, even where Pipecat ends an
         # audio context between two of them because the model was slow.
-        key = self._reply or context_id
+        call = self._bound.get(context_id)
+        key = f"call {call}" if call is not None else context_id
         one = self._open.get(key)
         first = one is None  # the utterance waits for its first audio once
         if one is None:
             self._utterances += 1
+            if call is None:
+                self._own[context_id] = self._utterances
             one = self._open[key] = _Utterance(
                 number=self._utterances,
                 ledger=self._ledger,
                 table=self.table,
-                register=self._register,
                 sample_rate=SAMPLE_RATE,
                 letter_us=self._letter_us,
                 ttfb_us=self._ttfb_by_utterance.get(self._utterances, self._ttfb_us),
+                call=call,
+                part=self._replies.next_part(call),
+                handle=None,
             )
         one.contexts.add(context_id)
         t0, starts, pcm = now_us(), [], bytearray()
@@ -436,7 +347,24 @@ class StampedTTS(TTSService):
         with self.activity.working():
             if first:
                 await sleep_until(t0, one.ttfb_us)
-            if pcm and self._word_timestamps:
+            if pcm and one.number in self._drop_word_events:
+                cutoff_us = self._drop_word_events[one.number]
+                if one.number not in self._dropped_logged:
+                    self._dropped_logged.add(one.number)
+                    self._ledger.append(
+                        "world",
+                        "provider.fault_injected",
+                        of="tts.drop_word_events",
+                        nth=one.number,
+                        us=cutoff_us,
+                    )
+                if self._word_timestamps:
+                    kept = [
+                        (w, t) for w, t in starts if cutoff_us is not None and to_us(t) < cutoff_us
+                    ]
+                    if kept:
+                        await self.add_word_timestamps(kept, context_id)
+            elif pcm and self._word_timestamps:
                 await self.add_word_timestamps(starts, context_id)
             if pcm:
                 yield TTSAudioRawFrame(bytes(pcm), SAMPLE_RATE, 1, context_id=context_id)
@@ -453,12 +381,30 @@ class StampedTTS(TTSService):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         if isinstance(frame, InterruptionFrame):
+            had_speech = bool(self._open or self._utterances > 0)
             self.close_all()  # nothing more of these replies will be synthesized
             self._reply = None
+            if had_speech:
+                self._reconnects += 1
+                delay_us = self._reconnect_delay.get(self._reconnects)
+                if delay_us is not None:
+                    self._ledger.append(
+                        "world",
+                        "provider.fault_injected",
+                        of="tts.reconnect_delay",
+                        nth=self._reconnects,
+                        us=delay_us,
+                    )
+                    with self.activity.working():
+                        await asyncio.sleep(to_seconds(delay_us))
         elif isinstance(frame, LLMFullResponseStartFrame):
-            self._replies += 1
-            self._reply = f"reply {self._replies}"
-        await super().process_frame(frame, direction)
+            call = frame.metadata.get(CALL)
+            self._reply = f"call {call}" if isinstance(call, int) else None
+        self._processing = frame
+        try:
+            await super().process_frame(frame, direction)
+        finally:
+            self._processing = None
         if isinstance(frame, LLMFullResponseEndFrame) and self._reply is not None:
             reply, self._reply = self._reply, None
             if reply in self._open and not self._open[reply].contexts:
@@ -479,3 +425,14 @@ class StampedTTS(TTSService):
 class _Utterance(Synthesis):
     contexts: set[str] = field(default_factory=set)  # audio contexts still open
     spoken: Counter[str] = field(default_factory=Counter)  # samples so far, by context
+
+
+__all__ = [
+    "IN_PROGRESS",
+    "SAMPLE_RATE",
+    "ScriptedLLM",
+    "ScriptedSTT",
+    "ScriptedUser",
+    "StampedTTS",
+    "summarize",
+]

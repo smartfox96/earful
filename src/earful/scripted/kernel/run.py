@@ -5,28 +5,31 @@ from __future__ import annotations
 import asyncio
 import random
 from collections.abc import Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TypeVar
 
 from ...core import case as cases
 from ...core.backend import EffectBackend
-from ...core.ledger import Ledger, ledger_hash
+from ...core.context_policy import active_marks
+from ...core.ledger import WITNESSES, Ledger, ledger_hash
 from ...core.schema import validity
-from ...core.timebase import to_us
-from ..case import Case, DrainOptions, InvalidRun
-from ..clock import (
-    VirtualTimeLoop,
-    left_the_clock,
-    now_us,
-    patch_report,
-    run_real,
-    run_virtual,
+from ..case import (
+    Case,
+    DrainOptions,
+    InvalidRun,
+    backend_faults,
+    declared_delays,
+    declared_faults,
 )
+from ..clock import VirtualTimeLoop, left_the_clock, now_us, patch_report, run_real, run_virtual
 from ..result import RunEvidence, RunResult
 from ..timing import WorldOrigin
 from .lifecycle import drive, within
 from .pending import left_running
 from .ports import AdapterPorts
+from .raised import Raised
 
 REAL_CLOCK_TIMEOUT = 120.0
 
@@ -41,12 +44,19 @@ class RunContext:
     errors: list[str]
     backend: EffectBackend
     declared_us: Callable[[str], dict[int, int]]
+    declared_faults: Callable[[str], dict[int, int | None]]
     origin: WorldOrigin
     disconnected: asyncio.Event
+    raised: Raised = field(init=False)
     warnings: list[str] = field(default_factory=list)
     stamp_errors: int = 0
     underruns: int = 0
     executor_calls: int | None = None
+    stalled: bool = False
+    stalled_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        self.raised = Raised(self.ledger, self.errors)
 
 
 def run(
@@ -66,38 +76,35 @@ def run(
         random.seed(seed)
         loop = asyncio.get_running_loop()
         on_virtual_clock = isinstance(loop, VirtualTimeLoop)
-        if on_virtual_clock:
-            ledger = Ledger(now_us)
-        else:
-            began_us = now_us()
-            ledger = Ledger(lambda: now_us() - began_us)
+        began_us = 0 if on_virtual_clock else now_us()
+        ledger = Ledger(now_us if on_virtual_clock else lambda: now_us() - began_us)
         errors = [
             f"{name} reads the wall clock and could not be given the virtual one"
             for name in (patch_report().unpatched if on_virtual_clock else ())
         ]
 
-        def declared_us(of: str) -> dict[int, int]:
-            return {delay.nth: to_us(delay.seconds) for delay in case.delays if delay.of == of}
-
+        delays, faults = partial(declared_delays, case), partial(declared_faults, case)
         backend = EffectBackend(
             ledger,
             mode=case.backend_mode,
-            latencies_us=declared_us("backend.latency"),
-            faults={
-                f.nth: (f.of, None if f.seconds is None else to_us(f.seconds)) for f in case.faults
-            },
+            latencies_us=delays("backend.latency"),
+            faults=backend_faults(case),
         )
         origin = WorldOrigin(ledger)
         context = RunContext(
-            ledger, on_virtual_clock, errors, backend, declared_us, origin, asyncio.Event()
+            ledger, on_virtual_clock, errors, backend, delays, faults, origin, asyncio.Event()
         )
-        async with build(case, context) as ports:
+        async with AsyncExitStack() as stack:
+            stack.enter_context(active_marks())
+            stack.enter_context(context.raised.on_loop(loop))
+            ports = await stack.enter_async_context(build(case, context))
             ledger.append(
                 "harness",
                 "run.start",
                 case=case.name,
                 seed=seed,
                 framework=framework,
+                witnesses=list(WITNESSES),
                 clock="virtual" if on_virtual_clock else "real",
                 scenario=ports.config(),
                 contracts=case.contracts,
@@ -115,6 +122,8 @@ def run(
             "closed": {"t_us": own_end.t_us, "reason": own_end.reason} if own_end else None,
             "pending": left_running(loop),  # the application's, which may still write
             "unapplied": cases.unapplied(ledger.events),
+            "stalled": True if context.stalled else None,
+            "stalled_reason": context.stalled_reason if context.stalled else None,
         }
         ledger.append(
             "harness",
@@ -131,7 +140,11 @@ def run(
         )
         return result_of(result, context)
 
-    result = run_virtual(execute) if virtual else run_real(execute, timeout=REAL_CLOCK_TIMEOUT)
+    result = (
+        run_virtual(execute, seed=seed)
+        if virtual
+        else run_real(execute, timeout=REAL_CLOCK_TIMEOUT)
+    )
     if result.invalid and require_valid:
         raise InvalidRun(result.invalid, result)
     return result

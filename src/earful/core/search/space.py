@@ -20,6 +20,16 @@ DELAY_LIMIT_US = 10_000_000
 STRETCH_US = 1_500_000
 STRETCHED = ("backend.latency", "llm.duration")
 
+# Default timing parameters when a search injects declarative provider faults.
+PROVIDER_FAULT_DEFAULTS_US: dict[str, int | None] = {
+    "stt.trailing_interim": 150_000,
+    "stt.revise": 200_000,
+    "tts.drop_word_events": 100_000,
+    "tts.reconnect_delay": 500_000,
+    "turn.early_eou": 200_000,
+    "turn.late_eou": 500_000,
+}
+
 _NOT_TRANSITIONS = {"run.start", "run.end", "user.origin", "history.final", "fw.close"}
 
 
@@ -191,6 +201,33 @@ class Candidate:
         return " + ".join(
             part for part in (self.base, str(self.variable) if self.variable else "") if part
         )
+
+
+def provider_fault_specs(
+    case: cases.Case, events: list[Event], kinds: Iterable[str]
+) -> list[tuple[str, int, int | None]]:
+    """``(fault_of, nth, us)`` tuples to try on ``case`` for each provider fault in ``kinds``."""
+    out: list[tuple[str, int, int | None]] = []
+    speeches = case["speeches"]
+    utterances = sum(e["kind"] == "tts.synthesized" for e in events)
+    for of in kinds:
+        if of not in PROVIDER_FAULT_DEFAULTS_US:
+            continue
+        default_us = PROVIDER_FAULT_DEFAULTS_US[of]
+        if of in ("stt.trailing_interim", "stt.revise"):
+            for idx, speech in enumerate(speeches, 1):
+                if speech["transcript"]:
+                    out.append((of, idx, default_us))
+        elif of == "tts.drop_word_events":
+            for nth in range(1, utterances + 1):
+                out.append((of, nth, default_us))
+        elif of == "tts.reconnect_delay":
+            for nth in range(1, max(utterances, 1) + 1):
+                out.append((of, nth, default_us))
+        elif of in ("turn.early_eou", "turn.late_eou"):
+            for idx in range(1, len(speeches) + 1):
+                out.append((of, idx, default_us))
+    return out
 
 
 def candidates(

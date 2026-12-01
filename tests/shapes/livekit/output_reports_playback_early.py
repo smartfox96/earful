@@ -35,5 +35,3 @@ def case() -> Case:
 
 # The late output makes the replies late and puts one over the user: those fails are right.
 SHOULD = judged(M1="fail", L1="milestone 3", L2="rule b")
-# A reply none of whose words played is remembered whole, and M1 passes it.
-DEFECT = judged(L1="milestone 3", L2="rule b")

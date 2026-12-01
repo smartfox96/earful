@@ -18,6 +18,7 @@ from unittest import mock
 
 from . import ceilings
 from .ceilings import _AutojumpSelector, finish
+from .entropy import patch_entropy
 from .guards import STARTED, alone, threads_counted
 from .timers import (
     _HALF_TICK,
@@ -47,6 +48,7 @@ _REAL_TIME_NS = time.time_ns
 _REAL_PERF_NS = time.perf_counter_ns
 _REAL_MONOTONIC = time.monotonic
 _REAL_MONOTONIC_NS = time.monotonic_ns
+
 
 # The kinds of work a loop cannot move in virtual time. Any of it makes a run invalid.
 _STARTED, _WOKEN = STARTED, "wake-ups from another thread"
@@ -327,12 +329,19 @@ def _patched_model_clocks() -> Iterator[None]:
             _point_factories(model, real_for)
 
 
+def _virtual_wall_ts() -> float | None:
+    loop = _virtual_loop()
+    return None if loop is None else WALL_CLOCK_EPOCH + loop.wall_read()
+
+
 @contextlib.contextmanager
-def virtual_wall_clock() -> Iterator[ClockPatchReport]:
-    """Point wall-clock reads at the running VirtualTimeLoop for the duration of the block."""
+def virtual_wall_clock(*, seed: int | None = None) -> Iterator[ClockPatchReport]:
+    """Point wall-clock reads and (when ``seed`` is given) deterministic entropy at the
+    running VirtualTimeLoop for the duration of the block."""
     with contextlib.ExitStack() as stack:
         for name, virtual in VIRTUAL_READS.items():
             stack.enter_context(mock.patch.object(time, name, virtual))
+        stack.enter_context(patch_entropy(_virtual_wall_ts, seed=seed))
         try:
             from opentelemetry.sdk import trace as otel_sdk_trace
 
@@ -379,12 +388,13 @@ def left_the_clock(loop: asyncio.AbstractEventLoop) -> list[str]:
     return loop.left() if isinstance(loop, VirtualTimeLoop) else []
 
 
-def run_virtual(main: Callable[[], Coroutine[Any, Any, T]]) -> T:
-    """Run ``main()`` to completion on a fresh VirtualTimeLoop with the wall clock patched."""
+def run_virtual(main: Callable[[], Coroutine[Any, Any, T]], *, seed: int = 0) -> T:
+    """Run ``main()`` to completion on a fresh VirtualTimeLoop with the wall clock and
+    deterministic entropy patched."""
     with alone():
         loop = VirtualTimeLoop()
         try:
-            with virtual_wall_clock(), _logging_off_the_clock(), threads_counted():
+            with virtual_wall_clock(seed=seed), _logging_off_the_clock(), threads_counted():
                 return loop.run_until_complete(main())
         finally:
             finish(loop)

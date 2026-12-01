@@ -91,6 +91,7 @@ class ToolWitness:
         self._ledger = ledger
         self.effects = dict(effects or {})
         self.refusal: str | None = None
+        self.exceptions: list[BaseException] = []
         self._invocations = 0
         self._running: dict[int, asyncio.Task[Any] | None] = {}
         self._names: dict[int, str] = {}
@@ -138,6 +139,7 @@ class ToolWitness:
 
     def raised(self, tool: int, name: str, exc: BaseException) -> None:
         self._running.pop(tool, None)
+        self.exceptions.append(exc)
         self._ledger.append(
             "world",
             "tool.raised",
@@ -308,33 +310,46 @@ def _tool_effects(tools: list[Any]) -> dict[str, Effect | None]:
     }
 
 
+def _wrap_agent_update_tools(agent: lk.Agent) -> None:
+    """Wrap ``agent.update_tools`` so tools registered dynamically mid-run are always witnessed."""
+    if seams.is_witnessed(agent.update_tools):
+        return
+    orig_update = agent.update_tools
+
+    async def witnessed_update_tools(new_tools: Any) -> None:
+        await orig_update([witness_tool(t) for t in new_tools])
+
+    seams.mark_witnessed(witnessed_update_tools, None)
+    setattr(agent, "update_tools", witnessed_update_tools)  # noqa: B010 - instance wrapper
+
+
+def witness_agent_tools_sync(agent: lk.Agent) -> dict[str, Effect | None]:
+    """Synchronously witness an agent's tools before its activity starts (handoffs/AgentTask)."""
+    originals = list(agent.tools)
+    setting = agent.update_tools([witness_tool(t) for t in originals])
+    try:
+        setting.send(None)
+    except StopIteration:
+        pass
+    else:
+        setting.close()
+    _wrap_agent_update_tools(agent)
+    return _tool_effects(originals)
+
+
 async def witness_agent_tools(agent: lk.Agent) -> dict[str, Effect | None]:
     """Replace each of ``agent``'s function tools with a recording copy. Returns each
     tool's name with the write ``effect_tool`` declared for it, if any."""
     originals = list(agent.tools)
     await agent.update_tools([witness_tool(t) for t in originals])
+    _wrap_agent_update_tools(agent)
     return _tool_effects(originals)
 
 
 def witness_session_tools(session: lk.AgentSession[Any]) -> dict[str, Effect | None]:
-    """The same for the tools the session gives every agent, and for each agent the
-    session is handed over to from here on."""
+    """The same for the tools the session gives every agent."""
     originals = list(session.tools)
     session.tools[:] = [witness_tool(t) for t in originals]
-    update_agent = session.update_agent
-
-    def witnessed_update(agent: lk.Agent) -> None:
-        # An agent that is not running takes its tools without waiting.
-        setting = agent.update_tools([witness_tool(t) for t in agent.tools])
-        try:
-            setting.send(None)
-        except StopIteration:
-            pass
-        else:
-            setting.close()  # already running: the model's next call names what is missed
-        update_agent(agent)
-
-    setattr(session, "update_agent", witnessed_update)  # noqa: B010 - an instance's own copy
     return _tool_effects(originals)
 
 

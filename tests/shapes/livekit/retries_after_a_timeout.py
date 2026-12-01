@@ -4,7 +4,6 @@ eight seconds later, and which tries again with no idempotency key."""
 from __future__ import annotations
 
 import livekit.agents as lk
-from invariants import TWO_PARTS
 
 from earful.livekit import (
     Case,
@@ -51,6 +50,3 @@ def case() -> Case:
 
 # Both writes commit: the service holds two bookings.
 SHOULD = judged(A2="rule")
-DEFECT_VARIED = {
-    TWO_PARTS: judged(A2="rule", M1="rule 2, rule 5"),
-}

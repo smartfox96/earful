@@ -531,7 +531,7 @@ def test_the_api_page_lists_the_public_names_of_each_package():
     assert not undescribed, f"docs/api.md lists and does not describe {undescribed}"
     # The names said to be each adapter's own are those both import from their own modules.
     (apart,) = re.findall(
-        r"Nine names are\nthe exception: (.*?) are each adapter's own", names, re.DOTALL
+        r"Eleven names are\nthe exception: (.*?) are each adapter's own", names, re.DOTALL
     )
     own = []
     for adapter in ("livekit", "pipecat"):
@@ -604,7 +604,12 @@ def _class(name, adapter=None):
     return fields, members
 
 
-_FACTORIES = {"field(default_factory=list)": "[]", "field(default_factory=dict)": "{}"}
+_FACTORIES = {
+    "field(default=None)": "None",
+    "field(default_factory=list)": "[]",
+    "field(default_factory=dict)": "{}",
+    "field(default_factory=ContextPolicy)": "ContextPolicy()",
+}
 _TABLE_OF = re.compile(r"`(\w+)`(?: for (LiveKit|Pipecat))?$")
 _ADAPTER_PARTS = {"ClockedSink": "livekit", "Ends": "pipecat"}
 
@@ -664,8 +669,10 @@ def test_the_api_page_lists_every_command_with_exactly_its_options():
         options = set(commands[name]._option_string_actions) - {"-h", "--help"}
         said = {option for first, _ in _rows(text) for option in re.findall(r"`(-[a-z-]+)", first)}
         assert said == options, f"earful {name}: {said ^ options}"
+        invocations = re.findall(rf"`earful {name} [^`]+`", text)
         for action in commands[name]._get_positional_actions():
-            assert f"`earful {name} {action.metavar.split('|')[0]}" in text, f"earful {name}"
+            token = action.metavar.split("|")[0]
+            assert any(token in inv for inv in invocations), f"earful {name}: {token}"
     statuses = _rows(API.partition("\n| Exit status |")[2].partition("\n\n")[0])
     assert [int(status) for status, _ in statuses] == sorted(
         [cli.OK, cli.BROKEN, cli.REFUSED, cli.NO_VERDICT]
@@ -802,7 +809,6 @@ def test_every_term_of_the_glossary_is_one_the_page_it_points_to_uses():
 
 def test_the_limits_page_quotes_the_numbers_the_code_has():
     from earful.core.checker.report import RULES
-    from earful.core.checker.view import MAX_READINGS
     from earful.core.search import DELAY_LIMIT_US, OFFSETS_US
     from earful.scripted.ceilings import LIVELOCK_SECONDS, SPIN_PASSES, STALL_SECONDS
 
@@ -812,7 +818,6 @@ def test_the_limits_page_quotes_the_numbers_the_code_has():
     assert LIVELOCK_SECONDS == 1.0 and "carry the clock a second" in compatibility
     assert f"| livekit-agents | {', '.join(SUPPORT['livekit-agents'].tested)} |" in LIMITS
     assert f"| pipecat-ai | {', '.join(SUPPORT['pipecat-ai'].tested)} |" in LIMITS
-    assert f"more than {MAX_READINGS} readings" in page
     for text in (page, " ".join(TROUBLESHOOTING.split())):
         assert f"ended after {STALL_SECONDS:g} real seconds" in text
     step = max(OFFSETS_US) // 1000

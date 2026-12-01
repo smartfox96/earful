@@ -13,6 +13,7 @@ import livekit.agents as lk
 import pydantic
 from livekit.agents import llm as lk_llm
 
+from ..core.search import CaseRefused
 from ..scripted.playbook import ScriptedModel
 from ..scripted.scaffold import (
     Scaffold,
@@ -24,7 +25,6 @@ from ..scripted.scaffold import (
     snake,
     tests_lines,
 )
-from .application import check_session
 from .case import Case
 from .config import _session_kwargs
 from .options import agent_refusal
@@ -145,7 +145,11 @@ def scaffold(
     """The first test of the agent ``reference`` names, as ``module:Class``. Raises
     ``ValueError`` for a reference that does not name a class of agent."""
     module, name, agent = _resolve(reference)
-    check_session(agent, scripted_turns, declaration="earful init --scripted-turns")
+    if scripted_turns is not True:
+        raise CaseRefused(
+            "Earful builds its own LiveKit session and cannot verify the application's "
+            "turn detector. Pass --scripted-turns for silence-based turn detection."
+        )
     needs = _needs(agent)
     offered = _tools(agent, needs)
     names = [tool.info.name for tool in offered]

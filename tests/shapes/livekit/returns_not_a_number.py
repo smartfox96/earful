@@ -42,5 +42,3 @@ def case() -> Case:
 
 
 SHOULD = judged(A2="pass")
-# Recording the value raises inside the tool call: the model is told it failed.
-DEFECT = judged(L1="milestone 2")

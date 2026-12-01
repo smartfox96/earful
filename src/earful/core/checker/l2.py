@@ -20,8 +20,7 @@ def check(view: View, policy: policies.L2) -> ContractResult:
         """Whether a reply's synthesis began before the floor closed and it had not finished
         playing when the floor opened: playing or waiting, rule b had it to hold back."""
         return any(
-            p.utterance is not None
-            and p.utterance.event["data"]["started_us"] < closed
+            any(u.event["data"]["started_us"] < closed for u in p.parts)
             and (p.settled is None or p.settled["t_us"] > opened)
             for p in view.playouts.values()
         )

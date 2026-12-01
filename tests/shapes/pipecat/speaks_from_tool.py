@@ -30,4 +30,3 @@ def case() -> Case:
 
 
 SHOULD = judged(L1="pass")
-DEFECT = judged(L1="milestone 2")  # a further model call is owed and never made

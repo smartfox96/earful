@@ -59,6 +59,10 @@ class ClockedOutput(BaseOutputTransport):
         )
         self._ledger, self._table = ledger, table
         self._late_us = late_us  # how late a write may come and still join the audio before it
+        self.set_table(table)
+
+    def set_table(self, table: StampTable) -> None:
+        self._table = table
         self._due = 0  # when the audio written so far ends
         self._segments = 0
         self._segment: _Segment | None = None

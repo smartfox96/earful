@@ -138,14 +138,20 @@
             "enum": [
               "backend.error",
               "backend.timeout",
-              "backend.drop"
+              "backend.drop",
+              "stt.trailing_interim",
+              "stt.revise",
+              "tts.drop_word_events",
+              "tts.reconnect_delay",
+              "turn.early_eou",
+              "turn.late_eou"
             ],
-            "description": "backend.error: the backend rejects the write and tells the caller. backend.timeout: the caller stops waiting; the write still commits at its own latency. backend.drop: the write is lost and the caller is told it timed out."
+            "description": "backend.*: backend write rejection, timeout, or drop. stt.*: trailing interim or revised final transcript. tts.*: dropped word alignment events or reconnection stall. turn.*: early or late end-of-turn perturbation."
           },
           "nth": {
             "type": "integer",
             "minimum": 1,
-            "description": "Which backend request, from 1."
+            "description": "Which occurrence, from 1 (backend write, speech, utterance/reconnect, or turn)."
           },
           "us": {
             "type": [
@@ -153,7 +159,7 @@
               "null"
             ],
             "minimum": 0,
-            "description": "How long the caller waits before it is told the write timed out. Null for backend.error."
+            "description": "Fault timing parameter in microseconds (wait, delay, or cutoff). Null for backend.error and optional for tts.drop_word_events."
           }
         }
       }

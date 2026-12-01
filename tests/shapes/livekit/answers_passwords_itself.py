@@ -36,8 +36,6 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# A turn answered without the model is held to a model call.
-DEFECT = judged(L1="milestone 1")
 DEFECT_VARIED = {
-    HISTORY: judged(M2="rule b", L1="milestone 1"),
+    HISTORY: judged(M2="rule b"),
 }

@@ -79,6 +79,27 @@ know the application makes. The generated retry test then requires A2, A3 and L1
    `UserSpeech` that starts while the agent is talking is an interruption.
 6. **Never call a real service, model or network** from a scenario. Tool bodies that do
    must be declared as effects or handed a stand-in.
+7. **Unmodified entrypoints and realtime speech-to-speech:** pass `entrypoint=` to `Case`
+   instead of `agent=` — e.g. `Case(name="refund", entrypoint=my_entrypoint)` or a
+   `"module:entrypoint"` string — to run your real LiveKit entrypoint function inside an
+   in-memory room and job context. Earful substitutes STT, LLM, TTS, VAD, turn detectors
+   and LiveKit RealtimeModel sessions in place and checks realtime truncations under M1.
+8. **Intentional context transformations:** if the agent trims history, redacts text,
+   injects synthetic turns or starts fresh on handoff, pass `ContextPolicy` on `Case`
+   (such as `context_policy=ContextPolicy(window="sliding", min_kept_turns=2)` or
+   `ContextPolicy(handoff="fresh_allowed")`) or annotate edited items inline with
+   `mark_context` / `context_op`, so M1 and M2 do not report
+   `M1/undeclared-context-transform` or `M2/undeclared-context-transform`.
+9. **Custom temporal expectations, provider faults, metamorphic checks and diffs:**
+   - Build trace rules with `expect` (for example
+     `expect("refund-done", expect.eventually(expect.effect_committed("refund")))`) and
+     pass `expect=[...]` to `check` or `explore`.
+   - Inject STT, TTS and end-of-turn faults with `explore(refund, fault_profile="all")`
+     (or `--fault-profile providers` / `--fault-profile all`).
+   - Run zero-config `noise-invariance` and `retry-idempotency` checks with
+     `metamorphic(refund)` or `explore(refund, metamorphic=True)`.
+   - Compare two scenarios, two ledgers or two Python environments with
+     `diff(old_refund, new_refund)` or `earful diff module:old module:new`.
 
 `Effect("intent", key=lambda args: f"refund-{args['order']}")` sends an idempotency
 key; with `Case(backend_mode="keyed")` the backend then honours it.
@@ -144,11 +165,14 @@ def test_every_timing_and_fault_near_it(earful):
    `ends.context`, `ends.llm`, yours, `ends.tts`, `ends.output`, and an assistant context
    aggregator. Declare `user_speech_timeout` and `user_turn_stop_timeout` on the case as
    that pipeline uses them.
-3. **Refused, in one line, before the run:** a real service or transport; a VAD analyzer,
-   a VAD processor or a turn model, which includes Pipecat's default stop strategy; turn
-   strategies other than a VAD start (a transcription start may sit beside it) and one
-   speech-timeout stop; a thread. Transport event handlers, observers and RTVI do not
-   run, so a bot that speaks first from its connect handler does not speak first here.
+3. **Unmodified entrypoints and realtime:** pass `entrypoint=` instead of `bot=` (an async
+   `run_bot(transport, runner_args)` function or `"module:run_bot"` string, with optional
+   `runner_args_body` and `session_id`) to run your real Pipecat entrypoint inside an
+   in-memory transport. In `entrypoint=` mode Earful fires connect and RTVI handlers and
+   virtualizes STT, LLM, TTS, VAD processors, turn analyzers and OpenAIRealtimeLLMService
+   in place. In direct `bot=` / `pipeline=` mode, real services/transports, VAD analyzers
+   or processors, turn models, non-standard turn strategies and threads are refused in one
+   line before the run.
 4. **Two results a search of a Pipecat bot can find after a hangup.** M2 rule d: the user
    hung up while the reply before a function call played, and the context has neither
    the call nor its result. M1 rule 2: without `tts_word_timestamps=True` on the case,
@@ -156,6 +180,9 @@ def test_every_timing_and_fault_near_it(earful):
    context as the record of the call, both are real: write the record from the function
    instead. If it discards the context when the call ends, allow both by name:
    `assert_contracts(allow=["M2/rule d", "M1/rule 2"])`.
+5. **Context policy, expectations, metamorphic and diff** work identically via
+   `ContextPolicy`, `mark_context`, `expect`, `metamorphic` and `diff` imported from
+   `earful.pipecat`.
 
 Guide: https://github.com/smartfox96/earful/blob/main/docs/pipecat.md
 
@@ -170,7 +197,7 @@ Guide: https://github.com/smartfox96/earful/blob/main/docs/pipecat.md
 | A3 | The user hears that something succeeded before the backend recorded it |
 | M1 | What the agent remembers saying is not what was played |
 | M2 | A model call is not shown the conversation that happened |
-| L1 | A turn that is owed a reply does not get one in time |
+| L1 | A turn that is owed a reply does not get one in time, or the run stalls (`L1/stalled`) |
 | L2 | The agent is audible while the user holds the floor |
 
 A failing test writes each run's ledger and an HTML report under `.earful/`, and the
@@ -185,8 +212,9 @@ a test is about, and it fails unless each got a pass or a fail:
 Earful's backend, fails the run as a broken rule does, and
 `assert_contracts(allow=["A2/outside-backend"])` lets it.
 
-`earful run module:function` and `earful search module:function` do the same from the
-command line. An `InvalidRun` is a fault in the scenario, often a context the model has
-no rule for. It says nothing about the agent.
+`earful run module:function`, `earful search module:function` and
+`earful diff module:a module:b` do the same from the command line. An `InvalidRun` is a
+fault in the scenario, often a context the model has no rule for. It says nothing about
+the agent.
 
 Full guide: https://github.com/smartfox96/earful/blob/main/docs/testing.md

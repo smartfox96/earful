@@ -1,7 +1,8 @@
 # Search, reduction and replay
 
-Search a scenario to find the timings and backend faults that break a contract.
-To replay the published double booking from a checkout on any supported LiveKit release:
+Search a scenario to find the timings, backend faults and provider faults that break a
+contract. To replay the published double booking from a checkout on any supported LiveKit
+release:
 
 ```bash
 earful replay tests/bundles/lk-1.5.6.book_then_interrupt.A2-rule
@@ -35,7 +36,7 @@ without touching code.
 | `speeches` | The scripted user's speeches, in order of their start. Per speech: `start_us`, `end_us`, `transcript` (empty for noise), `stt_delay_us`, `expects_reply` (null: yes, unless noise or a backchannel), `backchannel`, `retires` |
 | `hangup_us` | When the user hangs up, as an offset from the origin, or null if they stay. The session is closed at that time |
 | `delays` | Provider delays declared as data, each in place of what the scenario's code would ask for. Per delay: `of` (`llm.ttft`, `llm.duration`, `tts.ttfb` or `backend.latency`), `nth` (which model call, utterance or backend request, from 1) and `us` |
-| `faults` | Faults declared as data, each for one backend write. Per fault: `of` (`backend.error`, `backend.timeout` or `backend.drop`), `nth` (which backend request, from 1) and `us` (how long the caller waits; null for `backend.error`) |
+| `faults` | Faults declared as data, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`, or provider faults `stt.trailing_interim`, `stt.revise`, `tts.drop_word_events`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error` and optional for `tts.drop_word_events`) |
 | `settings` | Timing and provider settings, by name. Times are integer microseconds |
 | `contracts` | Contract id to the policy values declared for it, as in the ledger header |
 
@@ -82,7 +83,10 @@ records, and moving it declares it.
 
 ### Faults
 
-A fault applies to one backend write, named by its request number.
+A fault applies either to one backend write (by request number) or to one provider
+occurrence (by speech, utterance or turn number).
+
+**Backend faults** (profile `backend`, the default):
 
 | Fault | What the backend does | What the caller is told |
 | --- | --- | --- |
@@ -100,6 +104,22 @@ the framework reports the failure to the model as an error result.
 A write's outcome does not depend on its caller. It is scheduled when the write is
 requested, and a tool that is cancelled while it waits has still written. A backend that
 abandons a write when its caller goes away is the `backend.drop` fault on that write.
+
+**Provider faults** (profile `providers`; combined with backend faults in `all`):
+
+| Fault | Occurrence (`nth`) | What the provider does |
+| --- | --- | --- |
+| `stt.trailing_interim` | Speech | Emits an extra interim transcript after speech ends, delayed by `us` |
+| `stt.revise` | Speech | Emits an initial transcript then revises the final transcript after `us` |
+| `tts.drop_word_events` | Utterance | Drops word alignment / timestamp callbacks from the scripted voice |
+| `tts.reconnect_delay` | Utterance | Stalls synthesis by `us` before emitting audio, modeling a provider reconnect |
+| `turn.early_eou` | Turn | Signals end-of-turn `us` early |
+| `turn.late_eou` | Turn | Delays end-of-turn detection by `us` |
+
+Each provider fault records a `provider.fault_injected` event in the ledger when it fires.
+Pass `fault_profile="providers"` or `fault_profile="all"` to `explore` (or
+`--fault-profile providers` / `--fault-profile all` to `earful search`) to include them
+without listing every fault name.
 
 ### Hangup
 
@@ -120,9 +140,10 @@ segment, and so does the scripted one (`docs/ledger.md`).
 ## 2. The same failure: a predicate
 
 A failure is named by the contract and the rule of it that broke: `A2/rule`,
-`L2/rule b`, `L1/milestone 2`. The instance (which speech, which reply, which context) is
-left out: a search moves speeches and a reduction removes them, so instances are
-renumbered while the failure stays the same.
+`L2/rule b`, `L1/milestone 3`, `L1/stalled`, or a custom temporal expectation
+`expect/<name>`. The instance (which speech, which reply, which context) is left out: a
+search moves speeches and a reduction removes them, so instances are renumbered while the
+failure stays the same.
 
 A run **breaks a predicate** when its report has a failed verdict of that contract with a
 finding of that rule. Three kinds of run break nothing, because nothing can be concluded
@@ -233,7 +254,12 @@ Each is placed against the transitions of the run with the fault in place.
 Two times each moved to boundaries are not explored together.
 
 The search uses everything in the ledger to decide where to look, the framework's own
-events included. What it finds is decided by the checker alone.
+events included. What it finds is decided by the checker alone (plus any custom
+`Expectation`s passed via `expect`). Passing `metamorphic=True` (or `--metamorphic`) also
+runs zero-config `noise-invariance` and `retry-idempotency` checks and reports any
+violation as `METAMORPHIC/<relation>`. For comparing two scenarios, two ledgers, or two
+framework releases across the same timing search, use `diff` / `earful diff`
+(`docs/api.md`).
 
 **How many runs.** The number of cases grows with the handles times the transitions
 times the three offsets. A search first makes the few runs that read the boundaries, then
@@ -427,7 +453,7 @@ run gives another ledger, nothing is written and the error says how many runs ag
 
 - the manifest is an `earful.bundle/1` manifest, and its `formats` name the formats this
   Earful reads;
-- each ledger validates as `earful.ledger/1` and hashes to the `hash` the manifest
+- each ledger validates as `earful.ledger/2` and hashes to the `hash` the manifest
   records for it;
 - each case file validates as `earful.case/1` and has the `case_digest` the manifest
   records for it.
@@ -544,10 +570,10 @@ the one way they change.
   passes. A failure that stops and starts again is several windows, found from several
   candidates.
 - **The reduced case is 1-minimal.** A smaller failing case may exist.
-- **Faults are the backend's, and the user can leave.** A write can fail, time out or be
-  lost, and the user can hang up once their last speech is over. A hangup in the middle
-  of a speech, a provider that stalls and a caller that sends a write twice cannot be
-  declared yet.
+- **Fault scope.** Backend writes can fail, time out or be dropped, providers can inject
+  STT interim/revision, TTS alignment/reconnect and early/late end-of-turn faults, and the
+  user can hang up once their last speech is over. A hangup in the middle of a speech or a
+  caller that sends a write twice on its own cannot be declared as a single fault yet.
 
 The bundle copies the capture-time framework metadata. On an untested release,
 its `framework` contains `support` set to `untested` and its `schema_minor` is 2.

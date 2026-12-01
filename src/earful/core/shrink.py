@@ -9,8 +9,9 @@ from dataclasses import dataclass, field, replace
 from typing import Any, TypeVar
 
 from . import case as cases
+from . import case_rules as rules
 from .case import Variable
-from .predicate import Predicate
+from .predicate import ExpectationPredicate, Predicate
 from .search import DELAY_LIMIT_US, Run, Runner, Spent, Window, window
 
 T = TypeVar("T")
@@ -158,18 +159,29 @@ def differences(author: cases.Case, found: cases.Case) -> list[Difference]:
                 "left to the scenario's code" if to is None else f"declared as {to} us"
             )
             out.append(Difference(label, ("delay", *key), to))
-    ours_faults = {f["nth"]: (f["of"], f["us"]) for f in author["faults"]}
-    theirs_faults = {f["nth"]: (f["of"], f["us"]) for f in found["faults"]}
-    for nth in sorted(ours_faults.keys() | theirs_faults.keys()):
-        if ours_faults.get(nth) != theirs_faults.get(nth):
-            to = theirs_faults.get(nth)
+    ours_faults = {
+        (rules.fault_scope(f["of"]), f["nth"]): (f["of"], f["us"]) for f in author["faults"]
+    }
+    theirs_faults = {
+        (rules.fault_scope(f["of"]), f["nth"]): (f["of"], f["us"]) for f in found["faults"]
+    }
+    for fkey in sorted(ours_faults.keys() | theirs_faults.keys()):
+        if ours_faults.get(fkey) != theirs_faults.get(fkey):
+            scope, nth = fkey
+            to = theirs_faults.get(fkey)
             if to is None:
-                label = f"backend write {nth} without its fault"
-            else:
+                label = (
+                    f"backend write {nth} without its fault"
+                    if scope == "backend"
+                    else f"{scope} {nth} without its fault"
+                )
+            elif scope == "backend":
                 label = f"{to[0]} on backend write {nth}" + (
                     "" if to[1] is None else f", the caller waiting {to[1]} us"
                 )
-            out.append(Difference(label, ("fault", nth), to))
+            else:
+                label = f"{to[0]} #{nth}" + ("" if to[1] is None else f" ({to[1]} us)")
+            out.append(Difference(label, ("fault", scope, nth), to))
     for name in sorted(author["settings"].keys() | found["settings"].keys()):
         if author["settings"].get(name) != found["settings"].get(name):
             out.append(
@@ -201,7 +213,7 @@ def applied(author: cases.Case, chosen: Sequence[Difference]) -> cases.Case:
     ]
     added: list[dict[str, Any]] = []
     delays = {(d["of"], d["nth"]): d["us"] for d in out["delays"]}
-    faults = {f["nth"]: (f["of"], f["us"]) for f in out["faults"]}
+    faults = {(rules.fault_scope(f["of"]), f["nth"]): (f["of"], f["us"]) for f in out["faults"]}
     for difference in chosen:
         target, to = difference.target, difference.value
         if target[0] == "added":
@@ -217,7 +229,8 @@ def applied(author: cases.Case, chosen: Sequence[Difference]) -> cases.Case:
         elif target[0] == "delay":
             delays.pop(target[1:], None) if to is None else delays.__setitem__(target[1:], to)
         elif target[0] == "fault":
-            faults.pop(target[1], None) if to is None else faults.__setitem__(target[1], tuple(to))
+            fkey = (target[1], target[2]) if len(target) == 3 else ("backend", target[1])
+            faults.pop(fkey, None) if to is None else faults.__setitem__(fkey, tuple(to))
         elif target[0] == "setting":
             out["settings"].pop(target[1], None) if to is None else out["settings"].__setitem__(
                 target[1], to
@@ -236,7 +249,7 @@ def applied(author: cases.Case, chosen: Sequence[Difference]) -> cases.Case:
     out["speeches"] = sorted(speeches, key=lambda s: s["start_us"])
     out["delays"] = [{"of": of, "nth": nth, "us": us} for (of, nth), us in sorted(delays.items())]
     out["faults"] = sorted(
-        ({"of": of, "nth": nth, "us": us} for nth, (of, us) in faults.items()),
+        ({"of": of, "nth": nth, "us": us} for (_scope, nth), (of, us) in faults.items()),
         key=lambda f: (f["of"], f["nth"]),
     )
     return out
@@ -318,11 +331,15 @@ def _moved_times(author: cases.Case | None, case: cases.Case) -> list[Variable]:
         author is None or author["hangup_us"] != case["hangup_us"]
     ):
         out.append(Variable(cases.HANGUP, 0))
-    waits = {f["nth"]: f["us"] for f in (author["faults"] if author else [])}
+    waits = {
+        f["nth"]: f["us"]
+        for f in (author["faults"] if author else [])
+        if f["of"].startswith("backend.")
+    }
     out += [
         Variable(cases.WAIT, f["nth"])
         for f in case["faults"]
-        if f["us"] is not None and waits.get(f["nth"]) != f["us"]
+        if f["of"].startswith("backend.") and f["us"] is not None and waits.get(f["nth"]) != f["us"]
     ]
     return out
 
@@ -349,7 +366,8 @@ def shrink(
     """Reduce ``case`` towards ``author``, the scenario as written, while it still breaks
     ``predicate``. Once ``max_runs`` is spent, returns what it has with ``complete`` false.
     Raises ``ValueError`` if ``case`` does not break ``predicate`` to begin with."""
-    runner = run if isinstance(run, Runner) else Runner(run)
+    expect = (predicate.expectation,) if isinstance(predicate, ExpectationPredicate) else ()
+    runner = run if isinstance(run, Runner) else Runner(run, expect=expect)
     start = runner.runs
     if cases.validate(case) or not runner.breaks(case, predicate):
         raise ValueError(f"the case does not break {predicate}; there is nothing to reduce")

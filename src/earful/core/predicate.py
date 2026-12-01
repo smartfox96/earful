@@ -3,19 +3,53 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from .checker import FAIL, UNOBSERVABLE, Report
 from .checker.report import CODES, LOST, parse_rule
 from .outcome import reports_outcome
 
+if TYPE_CHECKING:
+    from .temporal import Expectation
 
-@dataclass(frozen=True, order=True)
+
+@dataclass(frozen=True, eq=False)
 class Predicate:
     """A contract rule that a run breaks."""
 
     contract: str
     rule: str
+
+    def _key(self) -> tuple[str, str]:
+        return (self.contract, self.rule)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Predicate) and self._key() == other._key()
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, Predicate):
+            return NotImplemented
+        return self._key() < other._key()
+
+    def __le__(self, other: object) -> bool:
+        if not isinstance(other, Predicate):
+            return NotImplemented
+        return self._key() <= other._key()
+
+    def __gt__(self, other: object) -> bool:
+        if not isinstance(other, Predicate):
+            return NotImplemented
+        return self._key() > other._key()
+
+    def __ge__(self, other: object) -> bool:
+        if not isinstance(other, Predicate):
+            return NotImplemented
+        return self._key() >= other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
 
     @property
     def lost(self) -> bool:
@@ -31,7 +65,26 @@ class Predicate:
     @classmethod
     def parse(cls, text: str) -> Predicate:
         """Raises ``ValueError`` for a rule no contract has."""
+        if text.startswith("expect/") and len(text) > len("expect/"):
+            return cls("expect", text[len("expect/") :])
+        if text.startswith("METAMORPHIC/") and len(text) > len("METAMORPHIC/"):
+            return cls("METAMORPHIC", text[len("METAMORPHIC/") :])
         return cls(*parse_rule(text))
+
+
+class ExpectationPredicate(Predicate):
+    """A custom temporal ``Expectation`` usable anywhere a built-in ``Predicate`` is accepted."""
+
+    expectation: Expectation
+
+    def __init__(self, expectation: Expectation) -> None:
+        object.__setattr__(self, "contract", "expect")
+        object.__setattr__(self, "rule", expectation.name)
+        object.__setattr__(self, "expectation", expectation)
+
+    def holds_events(self, events: Sequence[dict[str, Any]]) -> bool:
+        """Whether ``events`` violates this expectation."""
+        return self.expectation.evaluate(events).outcome == FAIL
 
 
 def failures(report: Report) -> set[Predicate]:
@@ -54,4 +107,4 @@ def details_of(report: Report, predicate: Predicate) -> tuple[str, ...]:
     )
 
 
-__all__ = ["Predicate", "details_of", "failures"]
+__all__ = ["ExpectationPredicate", "Predicate", "details_of", "failures"]

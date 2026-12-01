@@ -16,8 +16,8 @@ from jsonschema import Draft202012Validator
 
 from . import case as cases
 from .checker import CONTRACTS, FAIL, PASS, check
+from .ledger import LAST_READER, ledger_hash, read_jsonl, write_jsonl
 from .ledger import SCHEMA as LEDGER
-from .ledger import ledger_hash, read_jsonl, write_jsonl
 from .predicate import Predicate, details_of, failures
 from .schema import validate as ledger_errors
 from .search import Run, Runner, judged
@@ -34,7 +34,7 @@ FILES = {
 # The formats this Earful writes, as a manifest names them.
 FORMATS = {"ledger": LEDGER, "contracts": CONTRACTS, "case": cases.SCHEMA}
 # Earlier ones it still reads. A bundle kept under earlier contracts is judged by these.
-EARLIER = {"contracts": ("earful.contracts/1",)}
+EARLIER = {"contracts": ("earful.contracts/1", "earful.contracts/2")}
 
 Event = dict[str, Any]
 
@@ -213,11 +213,14 @@ def load(directory: Path) -> Bundle:
     if errors:
         raise ValueError(f"{path} is not an {SCHEMA} manifest: " + "; ".join(errors))
     for name, reads in FORMATS.items():
-        if manifest["formats"][name] not in (reads, *EARLIER.get(name, ())):
-            raise ValueError(
-                f"{path} names the {name} format {manifest['formats'][name]}; "
-                f"this Earful reads {reads}"
-            )
+        got = manifest["formats"][name]
+        if got not in (reads, *EARLIER.get(name, ())):
+            if name == "ledger" and got in LAST_READER:
+                raise ValueError(
+                    f"{path} names the ledger format {got}, "
+                    f"which Earful {LAST_READER[got]} is the last release to read"
+                )
+            raise ValueError(f"{path} names the {name} format {got}; this Earful reads {reads}")
     named = f"{manifest['predicate']['contract']}/{manifest['predicate']['rule']}"
     try:
         predicate = Predicate.parse(named)

@@ -227,6 +227,8 @@ During a run these reads return the loop's time, on the thread the run is on:
 | `time.perf_counter()` | The loop's time, with the same 1 µs step |
 | `time.perf_counter_ns()` | The loop's time, 1 ns later on each read at one instant |
 | `time.monotonic()`, `time.monotonic_ns()`, `loop.time()` | The loop's time |
+| `datetime.datetime.now()`, `datetime.datetime.utcnow()` | Virtual wall time derived from `time.time()` (both module lookups and direct `from datetime import datetime` bindings in loaded application modules) |
+| `uuid.uuid4()`, `secrets.choice()`, `secrets.token_bytes()`, `secrets.token_hex()` | Deterministic values seeded from the case's seed, so generated IDs repeat across runs |
 | A pydantic field whose `default_factory` is one of the six functions above, when its model is built by its class or by `model_construct` | As that function. If the model's validator cannot be rebuilt, the run is invalid and names the field |
 | The start and end of an OpenTelemetry span | As `time.time_ns()` |
 
@@ -236,7 +238,7 @@ not change a ledger.
 
 These return real time, and the run is not marked:
 
-- `datetime.now()`, `datetime.utcnow()` and `date.today()`;
+- `date.today()`;
 - `time.localtime()`, `time.gmtime()` and `time.strftime()` called without a time, and
   `time.process_time()`, `time.thread_time()` and `time.clock_gettime()`;
 - a function taken from the `time` module before the run, as `from time import time` and
@@ -254,13 +256,16 @@ ledgers, and reads bundles. It runs nothing. Python 3.10 or later.
 
 ## What is outside
 
-- Realtime (speech-to-speech) models, and any pipeline other than STT, LLM and TTS.
-- Real providers: the STT, the model, the voice and the VAD are Earful's scripted ones.
-- A room, a network transport, or audio as a caller's device plays it. The output is a
-  sink that consumes frames on the virtual clock.
-- A turn detector that is a model. Turns end on the scripted VAD's silence.
-- Interruption detection that is a model. The session is set to detect interruptions
-  from the VAD, whatever the environment configures.
+- Real providers: the STT, the model, the voice, the VAD and realtime speech-to-speech
+  servers are Earful's scripted ones. Unmodified entrypoints (`Case(entrypoint=...)`)
+  run LiveKit `RealtimeModel` and Pipecat `OpenAIRealtimeLLMService` pipelines against
+  Earful's in-process realtime server; other custom realtime protocols remain outside.
+- A live room, a network transport, or audio as a caller's device plays it. In
+  `entrypoint=` mode Earful supplies an in-memory room or transport; the output is a sink
+  that consumes frames on the virtual clock.
+- A real turn-taking model's or interruption model's predictions. Turns end on the
+  scripted VAD's silence (or, in `entrypoint=` mode, Earful's scripted turn detector /
+  analyzer).
 - A tool whose calls cannot be recorded, such as one inside a toolset. The run is invalid
   and names the tool.
 - livekit-agents 2.0. It runs the session in a compiled core with its own runtime and

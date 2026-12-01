@@ -76,33 +76,47 @@ def _effective_session(session: lk.AgentSession[Any]) -> dict[str, int | bool | 
 
 
 def _effects(case: Case, tools_found: dict[str, Effect | None]) -> dict[str, Effect]:
-    # A misspelt tool name would leave the tool's own body to run.
-    unknown = sorted(set(case.effects) - set(tools_found))
-    if unknown:
-        raise ValueError(
-            f"effects are declared for {unknown}, which are not function tools of the agent "
-            f"the run starts with; it has {sorted(tools_found)}"
-        )
     at_the_tool = {name: found for name, found in tools_found.items() if found is not None}
     return {**at_the_tool, **case.effects}
 
 
 def _header(
-    case: Case, tools_found: dict[str, Effect | None], history: list[dict[str, Any]]
+    case: Case,
+    tools_found: dict[str, Effect | None],
+    history: list[dict[str, Any]],
+    *,
+    substituted: dict[str, str] | None = None,
+    session: lk.AgentSession[Any] | None = None,
 ) -> dict[str, Any]:
     effects = _effects(case, tools_found)
     header = declarations(case, tools_found, effects)
     if history:
         header["history"] = history
+    if substituted:
+        header["substituted"] = dict(substituted)
+    session_fields = (
+        {
+            "min_interruption_duration_us": _effective_session(session)[
+                "min_interruption_duration_us"
+            ],
+            "false_interruption_timeout_us": _effective_session(session)[
+                "false_interruption_timeout_us"
+            ],
+            "min_endpointing_delay_us": _effective_session(session)["min_endpointing_delay_us"],
+            "max_endpointing_delay_us": _effective_session(session)["max_endpointing_delay_us"],
+        }
+        if session is not None
+        else _declared_session(case)
+    )
+    min_ep = session_fields["min_endpointing_delay_us"] or 0
+    turn_det = (substituted or {}).get("turn_detection")
     return {
         **header,
         "session": {
-            **_declared_session(case),
+            **session_fields,
             # A turn ends once the VAD's silence and the endpointing delay have both passed.
-            "turn_end_delay_us": max(
-                to_us(case.vad_min_silence), to_us(case.min_endpointing_delay)
-            ),
-            "turn_detection": None,
+            "turn_end_delay_us": max(to_us(case.vad_min_silence), min_ep),
+            "turn_detection": turn_det,
             "extra_options": {
                 **{name: off for name, off in _switches(case).items() if not off},
                 **{

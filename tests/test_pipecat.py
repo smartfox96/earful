@@ -105,7 +105,7 @@ def test_pipecat_fixture_builds_once_and_plays_a_whole_reply_as_one_utterance(ea
     assert result.events[-1]["data"]["executor_calls"] == 0
     assert events(result, "user.transcript_final") == [{"speech": 0, "text": "Hello"}]
     (utterance,) = events(result, "tts.synthesized")
-    assert utterance["attribution"] == "unique" and utterance["call"] == 1
+    assert utterance["call"] == 1 and utterance["part"] == 0
     assert utterance["text"] == "Good morning. How are you?"
     (played,) = events(result, "playout.finished")
     assert played["words_played"] == utterance["stamps"]
@@ -179,15 +179,12 @@ def test_pipecat_case_settings_and_delays_survive_serialization():
     assert refused.why_not == "refused" and "takes a bool" in refused.refused
 
 
-def test_pipecat_rejects_unknown_tools_and_retired_intents():
+def test_pipecat_reports_unused_effects_and_rejects_unknown_retired_intents():
     built = booking()
-    built.effects = {"misspelled": pc.Effect("table")}
-    with pytest.raises(ValueError) as refused:
-        pc.run(built)
-    assert str(refused.value) == (
-        "effects are declared for ['misspelled'], which are not functions the bot registers; "
-        "it registers ['book']"
-    )
+    built.effects = {"book": pc.Effect("table"), "misspelled": pc.Effect("table")}
+    result = pc.run(built)
+    (line,) = result.report.unapplied
+    assert "'misspelled' was declared and unused" in line
     built = greeting()
     built.speeches = [replace(built.speeches[0], retires=("unknown",))]
     with pytest.raises(ValueError, match="retires undeclared"):
@@ -717,7 +714,11 @@ def test_pipecat_text_a_processor_speaks_is_judged_as_text_the_application_spoke
     result = pc.run(_around(greeting(), _Welcomes, "tts"))
     result.assert_contracts()
     welcome = events(result, "tts.synthesized")[0]
-    assert (welcome["attribution"], welcome["text"]) == ("none", "Welcome to the restaurant.")
+    assert (welcome["call"], welcome["part"], welcome["text"]) == (
+        None,
+        0,
+        "Welcome to the restaurant.",
+    )
     judged = [v for v in result.report.results["M1"].verdicts if v.instance == {"utterance": 1}]
     assert [v.outcome for v in judged] == ["pass"]  # played, and remembered
 
@@ -776,7 +777,7 @@ def test_pipecat_reads_async_tool_results_from_the_context():
         async_tool_messages.build_intermediate_result_message("one", '"working"'),
         async_tool_messages.build_final_result_message("one", '"café"'),
     ]
-    outputs = [i for i in summarize(messages, {}, {}) if i["type"] == "function_call_output"]
+    outputs = [i for i in summarize(messages, {}, None) if i["type"] == "function_call_output"]
     assert len(outputs) == 1
     assert (outputs[0]["name"], outputs[0]["call_id"], outputs[0]["output"]) == (
         "book",
@@ -985,7 +986,7 @@ def test_pipecat_a_reply_cut_inside_a_word_while_it_is_generated_keeps_its_attri
     )
     result = pc.run(case)
     cut_short = events(result, "tts.synthesized")[0]
-    assert (cut_short["call"], cut_short["attribution"]) == (1, "prefix")
+    assert (cut_short["call"], cut_short["part"]) == (1, 0)
     assert cut_short["text"].split()[-1] == cut and MENU.startswith(cut_short["text"])
     outcomes = result.report.outcomes()
     assert outcomes["M1"] == outcomes["L1"] == "pass"
@@ -1041,7 +1042,7 @@ def test_pipecat_a_reply_spoken_across_two_audio_contexts_is_one_utterance():
     result.assert_contracts()
     (utterance,) = events(result, "tts.synthesized")
     assert utterance["text"] == "Good morning to you. How are you today?"
-    assert utterance["attribution"] == "unique"
+    assert utterance["call"] == 1 and utterance["part"] == 0
     first, second = events(result, "playout.finished")
     assert first["utterances"] == second["utterances"] == [utterance["utterance"]]
     assert first["words_played"] + second["words_played"] == utterance["stamps"]

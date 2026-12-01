@@ -1,0 +1,315 @@
+"""LiveKit ``RealtimeModel`` and ``RealtimeSession`` backed by ``ScriptedRealtimeServer``."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any, Literal
+
+from livekit import rtc
+from livekit.agents import llm as lk_llm
+from livekit.agents.types import NOT_GIVEN, NotGivenOr
+
+from ..scripted.ceilings import cancel
+from ..scripted.clock import now_us
+from ..scripted.parties.realtime import (
+    CHUNK_MS,
+    RealtimeResponse,
+    ScriptedRealtimeServer,
+    ServerTimelineEvent,
+)
+from ..scripted.timing import WorldOrigin, sleep_until
+from . import seams
+from .memory import EXTRA, Handles, Memory
+
+
+class ScriptedRealtimeModel(lk_llm.RealtimeModel):
+    """Deterministic in-memory ``lk.llm.RealtimeModel`` backed by ``ScriptedRealtimeServer``."""
+
+    def __init__(
+        self,
+        server: ScriptedRealtimeServer,
+        origin: WorldOrigin,
+        memory: Memory,
+        handles: Handles,
+        *,
+        turn_detection: bool = True,
+    ) -> None:
+        caps = seams.realtime_capabilities(
+            message_truncation=True,
+            turn_detection=turn_detection,
+            user_transcription=True,
+            auto_tool_reply_generation=False,
+            audio_output=True,
+            manual_function_calls=False,
+            mutable_chat_context=True,
+            mutable_instructions=True,
+            mutable_tools=True,
+            can_disable_turn_detection=True,
+        )
+        super().__init__(capabilities=caps)
+        self.server = server
+        self.origin = origin
+        self.memory = memory
+        self.handles = handles
+        self.active_session: ScriptedRealtimeSession | None = None
+
+    @property
+    def model(self) -> str:
+        return "earful-scripted-realtime"
+
+    @property
+    def provider(self) -> str:
+        return "earful"
+
+    def session(self, *, turn_detection_disabled: bool = False) -> ScriptedRealtimeSession:
+        disabled = turn_detection_disabled or not self.capabilities.turn_detection
+        sess = ScriptedRealtimeSession(self, turn_detection_disabled=disabled)
+        self.active_session = sess
+        return sess
+
+    async def aclose(self) -> None:
+        if self.active_session is not None:
+            await self.active_session.aclose()
+
+
+class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
+    """In-memory ``lk.llm.RealtimeSession`` emitting stamped audio frames and server-VAD events."""
+
+    def __init__(
+        self, realtime_model: ScriptedRealtimeModel, *, turn_detection_disabled: bool = False
+    ) -> None:
+        super().__init__(realtime_model)
+        self._rt_model = realtime_model
+        self._server = realtime_model.server
+        self._turn_detection_disabled = turn_detection_disabled
+        self._chat_ctx = lk_llm.ChatContext.empty()
+        self._tools = lk_llm.ToolContext([])
+        self._instructions = ""
+        self._closed = False
+        self._timeline_started = False
+        self._timeline_task: asyncio.Task[None] | None = None
+        self._active_cancel: asyncio.Event | None = None
+        self._audio_started = False
+
+    @property
+    def chat_ctx(self) -> lk_llm.ChatContext:
+        return self._chat_ctx
+
+    @property
+    def tools(self) -> lk_llm.ToolContext:
+        return self._tools
+
+    async def update_instructions(self, instructions: str) -> None:
+        self._instructions = instructions
+
+    async def update_chat_ctx(self, chat_ctx: lk_llm.ChatContext) -> None:
+        old_ids = {
+            iid for item in self._chat_ctx.items if isinstance((iid := seams.item_id(item)), str)
+        }
+        new_ids = {iid for item in chat_ctx.items if isinstance((iid := seams.item_id(item)), str)}
+        self._chat_ctx = chat_ctx.copy()
+        self._server.sync_items(
+            self._rt_model.memory.items(list(self._chat_ctx.items)),
+            removed_ids=old_ids - new_ids,
+        )
+
+    async def update_tools(self, tools: list[Any]) -> None:
+        self._tools = lk_llm.ToolContext(tools)
+
+    def update_options(self, *, tool_choice: NotGivenOr[Any] = NOT_GIVEN) -> None:
+        _ = tool_choice
+
+    def push_audio(self, frame: rtc.AudioFrame) -> None:
+        if self._closed:
+            return
+        if not self._audio_started:
+            self._audio_started = True
+            self._rt_model.origin.mark("microphone", now_us())
+            if not self._turn_detection_disabled and not self._timeline_started:
+                self._timeline_started = True
+                self._timeline_task = asyncio.ensure_future(self._drive_vad())
+
+    def push_video(self, frame: rtc.VideoFrame) -> None:
+        _ = frame
+
+    def commit_audio(self) -> None:
+        pass
+
+    def clear_audio(self) -> None:
+        pass
+
+    def interrupt(self) -> None:
+        self._server.note_interrupted()
+        if self._active_cancel is not None:
+            self._active_cancel.set()
+
+    def truncate(
+        self,
+        *,
+        message_id: str,
+        modalities: list[Literal["text", "audio"]],
+        audio_end_ms: int,
+        audio_transcript: NotGivenOr[str] = NOT_GIVEN,
+    ) -> None:
+        _ = (modalities, audio_transcript)
+        self._server.truncate(message_id, audio_end_ms)
+
+    def generate_reply(
+        self,
+        *,
+        instructions: NotGivenOr[str] = NOT_GIVEN,
+        tool_choice: NotGivenOr[Any] = NOT_GIVEN,
+        tools: NotGivenOr[list[Any]] = NOT_GIVEN,
+    ) -> asyncio.Future[lk_llm.GenerationCreatedEvent]:
+        _ = (instructions, tool_choice, tools)
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[lk_llm.GenerationCreatedEvent] = loop.create_future()
+        ev = self._create_generation(user_initiated=True)
+        fut.set_result(ev)
+        return fut
+
+    async def aclose(self) -> None:
+        self._closed = True
+        if self._active_cancel is not None:
+            self._active_cancel.set()
+        if self._timeline_task is not None:
+            cancel(self._timeline_task)
+            self._timeline_task = None
+        self._server.schedule.finish()
+
+    async def _drive_vad(self) -> None:
+        origin = self._rt_model.origin
+        await origin.started.wait()
+        assert origin.t0_us is not None
+        vad_ended: set[int] = set()
+        finals: set[int] = set()
+        triggered: set[int] = set()
+
+        def _maybe_respond(speech: int) -> None:
+            if speech in vad_ended and speech in finals and speech not in triggered:
+                triggered.add(speech)
+                gen_ev = self._create_generation(user_initiated=False)
+                self.emit("generation_created", gen_ev)
+
+        async def _on_event(ev: ServerTimelineEvent) -> None:
+            if self._closed:
+                return
+            if ev.kind == "vad_start":
+                self._server.record_vad("start", ev.speech)
+                self.emit("input_speech_started", lk_llm.InputSpeechStartedEvent())
+            elif ev.kind == "vad_end":
+                self._server.record_vad("end", ev.speech)
+                self.emit(
+                    "input_speech_stopped",
+                    lk_llm.InputSpeechStoppedEvent(user_transcription_enabled=True),
+                )
+                vad_ended.add(ev.speech)
+                _maybe_respond(ev.speech)
+            elif ev.kind == "interim":
+                self.emit(
+                    "input_audio_transcription_completed",
+                    seams.input_transcription_completed(
+                        item_id=f"rt_user_{ev.speech}", transcript=ev.text, is_final=False
+                    ),
+                )
+            elif ev.kind == "final":
+                iid = self._server.record_user_speech(ev.speech, ev.text)
+                self.emit(
+                    "input_audio_transcription_completed",
+                    seams.input_transcription_completed(
+                        item_id=iid, transcript=ev.text, is_final=True
+                    ),
+                )
+                finals.add(ev.speech)
+                _maybe_respond(ev.speech)
+
+        try:
+            await self._server.drive_timeline(origin.t0_us, _on_event, stopped=lambda: self._closed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._server.record_error(f"realtime timeline failed: {type(exc).__name__}: {exc}")
+
+    def _create_generation(self, *, user_initiated: bool) -> lk_llm.GenerationCreatedEvent:
+        if self._active_cancel is not None:
+            self._active_cancel.set()
+        cancel_ev = asyncio.Event()
+        self._active_cancel = cancel_ev
+        resp = self._server.prepare_response()
+        if resp.word_chunks:
+            self._rt_model.memory.bind_realtime_message(resp.item_id, resp.call, resp.utterance)
+
+        async def _message_stream() -> AsyncIterator[lk_llm.MessageGeneration]:
+            if not resp.word_chunks:
+                return
+            modalities_fut: asyncio.Future[list[Literal["text", "audio"]]] = (
+                asyncio.get_running_loop().create_future()
+            )
+            modalities_fut.set_result(["audio", "text"])
+            yield lk_llm.MessageGeneration(
+                message_id=resp.item_id,
+                text_stream=self._text_stream(resp, cancel_ev),
+                audio_stream=self._audio_stream(resp, cancel_ev),
+                modalities=modalities_fut,
+            )
+
+        async def _function_stream() -> AsyncIterator[lk_llm.FunctionCall]:
+            if not resp.tool_calls:
+                return
+            t0 = now_us()
+            if resp.ttft_us > 0:
+                await sleep_until(t0, resp.ttft_us)
+            for tc in resp.tool_calls:
+                if cancel_ev.is_set() or self._closed:
+                    return
+                yield lk_llm.FunctionCall(
+                    call_id=tc.call_id or "",
+                    name=tc.name,
+                    arguments=tc.arguments,
+                    extra={EXTRA: resp.call},
+                )
+
+        return lk_llm.GenerationCreatedEvent(
+            message_stream=_message_stream(),
+            function_stream=_function_stream(),
+            user_initiated=user_initiated,
+            response_id=resp.response_id,
+        )
+
+    async def _text_stream(
+        self, resp: RealtimeResponse, cancel_ev: asyncio.Event
+    ) -> AsyncIterator[str]:
+        t0 = now_us()
+        if resp.ttft_us > 0:
+            await sleep_until(t0, resp.ttft_us)
+        for idx, (word, _pcm, _end_ms) in enumerate(resp.word_chunks):
+            if cancel_ev.is_set() or self._closed:
+                return
+            yield word if idx == 0 else f" {word}"
+
+    async def _audio_stream(
+        self, resp: RealtimeResponse, cancel_ev: asyncio.Event
+    ) -> AsyncIterator[rtc.AudioFrame]:
+        t0 = now_us()
+        rate = self._server.sample_rate
+        chunk_samples = rate * CHUNK_MS // 1000
+        chunk_bytes = chunk_samples * 2
+        with self._server.activity.working():
+            await self._server.maybe_reconnect()
+            if resp.ttfb_us > 0:
+                await sleep_until(t0, resp.ttfb_us)
+            for _word, pcm, _end_ms in resp.word_chunks:
+                for off in range(0, len(pcm), chunk_bytes):
+                    if cancel_ev.is_set() or self._closed:
+                        return
+                    piece = pcm[off : off + chunk_bytes]
+                    yield rtc.AudioFrame(
+                        data=piece,
+                        sample_rate=rate,
+                        num_channels=1,
+                        samples_per_channel=len(piece) // 2,
+                    )
+
+
+__all__ = ["ScriptedRealtimeModel", "ScriptedRealtimeSession"]

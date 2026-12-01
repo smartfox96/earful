@@ -10,7 +10,6 @@ import pytest
 pytest.importorskip("livekit.agents")
 
 import livekit.agents as lk
-from shapes.corpus import KnownDefect
 
 from earful.core.backend import (
     effect,
@@ -24,7 +23,6 @@ from earful.livekit.harness import Case, Delay, Fault, Intent, InvalidRun, run_c
 from earful.livekit.providers import (
     Claim,
     Reply,
-    ReplyRegister,
     ToolCall,
     UserSpeech,
     WorldOrigin,
@@ -200,16 +198,11 @@ def test_values_json_cannot_hold_are_named_not_printed():
     assert tools.model_text(None) == ""  # a tool that returns nothing is shown as empty text
 
 
-@pytest.mark.xfail(
-    strict=True, raises=KnownDefect, reason="Earful: an enumeration is recorded by its type"
-)
 def test_an_argument_from_an_enumeration_is_recorded_by_its_value():
     class Size(enum.Enum):
         LARGE = "large"
 
-    recorded = tools.json_value({"size": Size.LARGE})
-    if recorded != {"size": "large"}:
-        raise KnownDefect(f"recorded as {recorded}")
+    assert tools.json_value({"size": Size.LARGE}) == {"size": "large"}
 
 
 def test_an_agent_is_taken_out_of_what_a_tool_returns_and_the_rest_is_shown():
@@ -283,8 +276,9 @@ def test_a_close_that_raises_at_the_hangup_is_the_runs_error(monkeypatch):
     monkeypatch.setattr(lk.AgentSession, "aclose", raises_once)
     case = CASES["barge_in_mid_word"]()
     case.speeches, case.hangup = case.speeches[:1], 5.0
-    with pytest.raises(RuntimeError, match="the close failed"):
+    with pytest.raises(RuntimeError, match="the close failed") as raised:
         run_case(case)
+    assert type(raised.value) is RuntimeError and calls == [1]  # the close's own error, at once
 
 
 def test_a_fault_that_is_no_fault_is_refused():
@@ -532,30 +526,11 @@ def test_word_completion_times_skip_a_pause():
         assert t == start + end + (gap if end > paused["data"]["played_us"] else 0)
 
 
-def test_tts_attribution_is_unique_in_every_case():
+def test_tts_carries_explicit_call_and_part_in_every_case():
     for name in CASES:
         for e in _of(run_case(CASES[name]()).ledger.events, "tts.synthesized"):
-            assert e["data"]["attribution"] == "unique", (name, e["data"])
-
-
-def test_attribution_names_every_candidate_and_chooses_none():
-    register = ReplyRegister()
-    register.replies = {
-        1: ["one", "moment", "please"],
-        2: ["one", "moment", "please"],
-        3: ["all", "done"],
-    }
-    assert register.attribute("all done") == (3, "unique", [3])
-    assert register.attribute("all done") == (None, "none", [])  # reply 3 is already synthesized
-    assert register.attribute("one moment please") == (None, "ambiguous", [1, 2])
-    assert register.attribute("one moment please") == (None, "ambiguous", [1, 2])
-    assert register.attribute("something else") == (None, "none", [])
-    assert register.attribute("") == (None, "none", [])
-
-    stopped_early = ReplyRegister()
-    stopped_early.replies = {1: ["your", "table", "is", "booked"], 2: ["how", "can", "I", "help"]}
-    assert stopped_early.attribute("your table") == (1, "prefix", [1])
-    assert stopped_early.attribute("how can I help") == (2, "unique", [2])
+            assert e["data"]["call"] is not None and e["data"]["part"] >= 0, (name, e["data"])
+            assert "attribution" not in e["data"] and "candidates" not in e["data"]
 
 
 def test_claims_are_recorded():

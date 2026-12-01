@@ -53,36 +53,23 @@ def _words(text: str) -> list[str]:
 
 
 @dataclass
-class ReplyRegister:
-    """Every reply the scripted model gave, by call. Shared with the TTS for attribution."""
+class Replies:
+    """Each reply the scripted model gave, by call, and the utterances spoken for each.
+    Shared by the model and the voice of one run."""
 
-    replies: dict[int, list[str]] = field(default_factory=dict)
-    synthesized: set[int] = field(default_factory=set)
+    texts: dict[int, str] = field(default_factory=dict)
+    serving: dict[tuple[int, int], int] = field(default_factory=dict)  # (handle, step) -> call
+    tool_calls: dict[str, int] = field(default_factory=dict)  # tool call id -> its call
+    application: dict[int, int] = field(default_factory=dict)  # handle -> its first utterance
+    _parts: dict[int, int] = field(default_factory=dict)  # call -> utterances begun for it
 
-    def attribute(
-        self, text: str, *, eligible: set[int] | None = None
-    ) -> tuple[int | None, str, list[int]]:
-        """Which unsynthesized reply a text belongs to, how it matched, and every candidate.
-        A ``prefix`` match is a reply whose generation stopped early, inside a word or not."""
-        words = _words(text)
-        said = " ".join(words)
-        open_ = [
-            c
-            for c in self.replies
-            if c not in self.synthesized and (eligible is None or c in eligible)
-        ]
-        kinds: tuple[tuple[str, Callable[[list[str]], bool]], ...] = (
-            ("unique", lambda w: w == words),
-            ("prefix", lambda w: " ".join(w).startswith(said)),
-        )
-        for kind, fits in kinds:
-            hits = sorted(c for c in open_ if words and fits(self.replies[c]))
-            if len(hits) == 1:
-                self.synthesized.add(hits[0])
-                return hits[0], kind, hits
-            if len(hits) > 1:
-                return None, "ambiguous", hits
-        return None, "none", []
+    def next_part(self, call: int | None) -> int:
+        """0-indexed part number of an utterance begun now for ``call``; 0 for direct speech."""
+        if call is None:
+            return 0
+        part = self._parts.get(call, 0)
+        self._parts[call] = part + 1
+        return part
 
 
 # A model policy: a pure function of the context, which it sees as item summaries.
@@ -150,7 +137,7 @@ async def fragments(
     claims: list[dict[str, Any]],
     ttft: dict[int, int],
     durations: dict[int, int],
-    register: ReplyRegister,
+    replies: Replies,
 ) -> AsyncIterator[str]:
     ttft_us = ttft.get(call, to_us(reply.ttft))
     duration_us = max(durations.get(call, to_us(reply.duration)), ttft_us)
@@ -164,11 +151,10 @@ async def fragments(
         ttft_us=ttft_us,
         duration_us=duration_us,
     )
+    replies.texts[call] = reply.text
+    replies.tool_calls.update((t.call_id, call) for t in tool_calls if t.call_id is not None)
     t0 = now_us()
     await sleep_until(t0, ttft_us)
-    words = _words(reply.text)
-    if words:
-        register.replies[call] = words
     step = 3
     chunks = range(0, len(reply.text), step)
     for n, i in enumerate(chunks):

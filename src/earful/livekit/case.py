@@ -18,7 +18,7 @@ from .sink import ClockedSink
 
 @dataclass
 class AgentFactory(Application):
-    agent: Callable[[], lk.Agent]
+    agent: Callable[[], lk.Agent] | None = None
 
 
 @dataclass
@@ -37,22 +37,39 @@ class SessionOptions:
 @dataclass
 class Case(DrainOptions, SessionOptions, ScriptedCase, AgentFactory):
     """Everything that defines a run: the same case and seed give the same ledger.
-    ``agent`` takes no arguments and is called once per run. Times are in seconds."""
+    Supply either ``agent`` (a no-arg factory returning an ``Agent``) or ``entrypoint``
+    (an async ``entrypoint(ctx)`` callable or ``module:function`` reference)."""
 
+    entrypoint: Callable[[Any], Any] | str | None = None
+    room_name: str = "earful-room"
+    job_metadata: str = ""
+    participant_identity: str = "caller"
+    participant_attributes: dict[str, str] = field(default_factory=dict)
     sink: type[ClockedSink] = ClockedSink  # a faulty output is a subclass
     # Further AgentSession options, of those ``options.PASSED`` names.
     session_kwargs: dict[str, Any] = field(default_factory=dict)
-    # LiveKit cases have always run with scripted turns. The report states that scope.
+    # LiveKit agent-factory cases run with scripted turns. The report states that scope.
     scripted_turns: bool = True
 
     def check(self, seed: int = 0) -> None:
         """Raise ``ValueError`` for a scenario that contradicts itself."""
         options.refuse_session_kwargs(self.session_kwargs)
-        if not callable(self.agent):
-            raise ValueError(  # noqa: TRY004 - a case that is refused, as the others here
+        if self.agent is not None and self.entrypoint is not None:
+            raise ValueError("pass either agent or entrypoint, not both")
+        if self.agent is None and self.entrypoint is None:
+            raise ValueError("Case requires either agent=... or entrypoint=...")
+        if self.agent is not None and not callable(self.agent):
+            raise ValueError(
                 "agent is called once for each run and returns the agent, so it is a class or "
                 f"a function; got an object of {type(self.agent).__name__}. Write "
                 f"agent=lambda: {type(self.agent).__name__}(...)"
+            )
+        if self.entrypoint is not None and not (
+            callable(self.entrypoint) or isinstance(self.entrypoint, str)
+        ):
+            raise ValueError(
+                "entrypoint must be an async function or module:function reference; "
+                f"got {type(self.entrypoint).__name__}"
             )
         from .scenario import INLINE, describe
 

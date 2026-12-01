@@ -1,0 +1,548 @@
+"""Integration tests for running unmodified Pipecat run_bot entrypoints inside VirtualTransport."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import AsyncGenerator
+from typing import Any
+
+import pytest
+
+pytest.importorskip("pipecat")
+
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    Frame,
+    LLMRunFrame,
+    LLMSetToolsFrame,
+    OutputImageRawFrame,
+    SpriteFrame,
+    TTSSpeakFrame,
+)
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.processors.frameworks.rtvi import RTVIProcessor
+from pipecat.runner.types import RunnerArguments
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.services.llm_service import FunctionCallParams
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+from pipecat.services.settings import STTSettings
+from pipecat.services.stt_service import STTService
+from pipecat.transports.base_transport import BaseTransport
+
+import earful.pipecat as pc
+from earful.core.checker import FAIL, PASS, UNOBSERVABLE, check
+from earful.core.ledger import session_scope
+
+
+class _ExampleSTTService(STTService):
+    """Concrete STTService stand-in mirroring a network recognizer without external SDK extras."""
+
+    def __init__(self, *, api_key: str, model: str = "nova-3") -> None:
+        assert api_key, "API key must be provided by environment"
+        super().__init__(settings=STTSettings(model=model, language=None))
+
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame | None, None]:
+        return
+        yield
+
+
+class TalkingAnimation(FrameProcessor):
+    """Custom processor emitting sprite/image frames when the bot starts and stops speaking."""
+
+    def __init__(self, emitted: list[str]) -> None:
+        super().__init__()
+        self._emitted = emitted
+        self._talking = False
+        self._quiet = OutputImageRawFrame(image=b"\x00\x00\x00", size=(1, 1), format="RGB")
+        self._sprite = SpriteFrame(images=[self._quiet, self._quiet])
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if isinstance(frame, BotStartedSpeakingFrame) and not self._talking:
+            self._talking = True
+            self._emitted.append("talking")
+            await self.push_frame(self._sprite)
+        elif isinstance(frame, BotStoppedSpeakingFrame) and self._talking:
+            self._talking = False
+            self._emitted.append("quiet")
+            await self.push_frame(self._quiet)
+        await self.push_frame(frame, direction)
+
+
+def _assert_all_pass(
+    events: list[dict[str, Any]],
+    *,
+    exercised: tuple[str, ...] = ("L1", "M1", "M2"),
+) -> None:
+    report = check(events)
+    assert report.valid, report.invalid
+    for name, res in report.results.items():
+        assert res.outcome not in (FAIL, UNOBSERVABLE), f"{name}: {res}"
+    for name in exercised:
+        assert report.results[name].outcome == PASS, f"{name}: {report.results[name]}"
+
+
+def test_function_calling_entrypoint_with_silero_vad_smart_turn_and_connect_greeting():
+    """Official function-calling shape: SileroVADAnalyzer, default SmartTurn stop strategy,
+    on_client_connected greeting pushing LLMRunFrame, on_function_calls_started pushing
+    TTSSpeakFrame, and a real tool function body."""
+    disconnected = []
+
+    async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
+        assert isinstance(runner_args, RunnerArguments)
+        stt = _ExampleSTTService(api_key=os.environ["DEEPGRAM_API_KEY"], model="nova-3")
+        llm = OpenAILLMService(
+            api_key=os.environ["OPENAI_API_KEY"],
+            settings=OpenAILLMService.Settings(model="gpt-4.1-mini"),
+        )
+        tts = CartesiaTTSService(
+            api_key=os.environ["CARTESIA_API_KEY"],
+            settings=CartesiaTTSService.Settings(voice="test-voice"),
+        )
+
+        async def fetch_weather(params: FunctionCallParams) -> None:
+            location = params.arguments.get("location", "unknown")
+            await params.result_callback({"location": location, "conditions": "sunny", "temp": 72})
+
+        llm.register_function("get_current_weather", fetch_weather)
+
+        @llm.event_handler("on_function_calls_started")
+        async def on_fc_started(_service: Any, _calls: Any) -> None:
+            await tts.queue_frame(TTSSpeakFrame("Checking the weather now."))
+
+        weather_schema = FunctionSchema(
+            name="get_current_weather",
+            description="Get current weather for a location.",
+            properties={"location": {"type": "string"}},
+            required=["location"],
+        )
+        messages: list[Any] = [
+            {"role": "system", "content": "You are a helpful weather assistant."}
+        ]
+        context = LLMContext(messages, ToolsSchema(standard_tools=[weather_schema]))
+        user_agg, assistant_agg = LLMContextAggregatorPair(
+            context,
+            user_params=LLMUserAggregatorParams(
+                vad_analyzer=SileroVADAnalyzer(params=VADParams(start_secs=0.2, stop_secs=0.2))
+            ),
+        )
+        pipeline = Pipeline(
+            [
+                transport.input(),
+                stt,
+                user_agg,
+                llm,
+                tts,
+                transport.output(),
+                assistant_agg,
+            ]
+        )
+        task = PipelineTask(pipeline, params=PipelineParams(enable_metrics=True))
+
+        @transport.event_handler("on_client_connected")
+        async def on_connected(_transport: Any, client: Any) -> None:
+            assert transport.get_client_id(client)
+            messages.append({"role": "system", "content": "Greet the caller warmly."})
+            await task.queue_frames([LLMRunFrame()])
+
+        @transport.event_handler("on_client_disconnected")
+        async def on_disconnected(_transport: Any, _client: Any) -> None:
+            disconnected.append(True)
+            await task.cancel()
+
+        runner = PipelineRunner(handle_sigint=runner_args.handle_sigint)
+        await runner.run(task)
+
+    model = (
+        pc.ScriptedModel()
+        .when(pc.tool_returned("get_current_weather"), say="It is seventy two degrees and sunny.")
+        .when(
+            pc.user_said("weather"),
+            call=("get_current_weather", {"location": "Seattle"}),
+        )
+        .otherwise(say="Hello, how can I help today?")
+    )
+    case = pc.Case(
+        name="weather-entrypoint",
+        entrypoint=run_bot,
+        speeches=[pc.UserSpeech(start=3.0, end=4.5, transcript="What is the weather in Seattle?")],
+        policy=model,
+        hangup=10.0,
+    )
+    first = pc.run(case, seed=7)
+    second = pc.run(case, seed=7)
+
+    assert not first.invalid, first.invalid
+    assert disconnected == [True, True]
+    _assert_all_pass(first.ledger.events)
+
+    start_data = first.ledger.events[0]["data"]
+    start_scenario = start_data["scenario"]
+    substituted = start_scenario["substituted"]
+    assert substituted["llm"] == "OpenAILLMService(gpt-4.1-mini)"
+    assert "CartesiaTTSService" in substituted["tts"]
+    assert substituted["stt"] == "_ExampleSTTService(nova-3)"
+    assert substituted["vad"] == "SileroVADAnalyzer"
+    assert "SmartTurn" in substituted["turn_analyzer"]
+    assert "substituted services" in session_scope(start_data)
+
+    # Greeting, on_function_calls_started filler, and weather answer were all spoken.
+    spoken = " ".join(
+        e["data"]["text_played"] for e in first.ledger.events if e["kind"] == "playout.finished"
+    )
+    assert "Hello" in spoken
+    assert "Checking the weather now" in spoken
+    assert "sunny" in spoken
+
+    # Deterministic identical ledgers across repeated runs.
+    assert first.ledger.events == second.ledger.events
+
+
+def test_custom_processor_rtvi_greeting_and_tts_text_transformer():
+    """Custom processor (TalkingAnimation) emitting sprite/image frames alongside RTVI
+    on_client_ready greeting and a TTS text transformer."""
+    emitted: list[str] = []
+
+    async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
+        stt = _ExampleSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+        llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"])
+        tts = CartesiaTTSService(
+            api_key=os.environ["CARTESIA_API_KEY"],
+            settings=CartesiaTTSService.Settings(voice="test-voice"),
+        )
+
+        async def expand_abbrev(text: str, _text_type: str) -> str:
+            return text.replace("NYC", "New York City")
+
+        tts.add_text_transformer(expand_abbrev)
+        animation = TalkingAnimation(emitted)
+        rtvi = RTVIProcessor()
+        context = LLMContext([{"role": "system", "content": "Be brief."}])
+        user_agg, assistant_agg = LLMContextAggregatorPair(context)
+
+        pipeline = Pipeline(
+            [
+                transport.input(),
+                rtvi,
+                stt,
+                user_agg,
+                llm,
+                tts,
+                animation,
+                transport.output(),
+                assistant_agg,
+            ]
+        )
+        task = PipelineTask(pipeline)
+
+        @rtvi.event_handler("on_client_ready")
+        async def on_ready(_rtvi: Any) -> None:
+            await task.queue_frames([LLMRunFrame()])
+
+        runner = PipelineRunner(handle_sigint=runner_args.handle_sigint)
+        await runner.run(task)
+
+    model = (
+        pc.ScriptedModel()
+        .when(pc.user_said("where"), say="We are based in NYC.")
+        .otherwise(say="Welcome aboard.")
+    )
+    case = pc.Case(
+        name="talking-animation-rtvi",
+        entrypoint=run_bot,
+        speeches=[pc.UserSpeech(start=3.0, end=4.0, transcript="Where are you located?")],
+        policy=model,
+    )
+    result = pc.run(case, seed=3)
+
+    assert not result.invalid, result.invalid
+    _assert_all_pass(result.ledger.events)
+    assert "talking" in emitted
+    assert "quiet" in emitted
+    spoken = " ".join(
+        e["data"]["text_played"] for e in result.ledger.events if e["kind"] == "playout.finished"
+    )
+    assert "Welcome aboard" in spoken
+    assert "New York City" in spoken
+
+
+def test_dynamic_multinode_flow_registers_tools_after_startup():
+    """Dynamic multi-node flow registering new functions mid-conversation after StartFrame."""
+    booked: list[dict[str, Any]] = []
+
+    async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
+        stt = _ExampleSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+        llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"])
+        tts = CartesiaTTSService(
+            api_key=os.environ["CARTESIA_API_KEY"],
+            settings=CartesiaTTSService.Settings(voice="test-voice"),
+        )
+
+        confirm_schema = FunctionSchema(
+            name="confirm_booking",
+            description="Confirm a table reservation.",
+            properties={"guests": {"type": "integer"}},
+            required=["guests"],
+        )
+        lookup_schema = FunctionSchema(
+            name="lookup_account",
+            description="Look up a caller account.",
+            properties={"email": {"type": "string"}},
+            required=["email"],
+        )
+
+        async def confirm_booking(params: FunctionCallParams) -> None:
+            guests = int(params.arguments["guests"])
+            await pc.effect("booking", key=f"guests:{guests}", payload={"guests": guests})
+            booked.append({"guests": guests})
+            await params.result_callback({"confirmed": True, "guests": guests})
+
+        async def lookup_account(params: FunctionCallParams) -> None:
+            # Dynamic node transition: register the next node's function after StartFrame.
+            llm.register_function("confirm_booking", confirm_booking)
+            await params.llm.push_frame(
+                LLMSetToolsFrame(tools=ToolsSchema(standard_tools=[confirm_schema]))
+            )
+            await params.result_callback({"account": "active", "email": params.arguments["email"]})
+
+        llm.register_function("lookup_account", lookup_account)
+        context = LLMContext(
+            [{"role": "system", "content": "Help callers book tables."}],
+            ToolsSchema(standard_tools=[lookup_schema]),
+        )
+        user_agg, assistant_agg = LLMContextAggregatorPair(context)
+        pipeline = Pipeline(
+            [transport.input(), stt, user_agg, llm, tts, transport.output(), assistant_agg]
+        )
+        task = PipelineTask(pipeline)
+        runner = PipelineRunner(handle_sigint=runner_args.handle_sigint)
+        await runner.run(task)
+
+    model = (
+        pc.ScriptedModel()
+        .when(
+            pc.tool_returned("confirm_booking"),
+            say="Your table for four is booked.",
+            claims=["booking"],
+        )
+        .when(pc.user_said("book"), call=("confirm_booking", {"guests": 4}))
+        .when(pc.tool_returned("lookup_account"), say="Account found. Ready to book.")
+        .when(pc.user_said("account"), call=("lookup_account", {"email": "ada@example.com"}))
+        .otherwise(say="How can I help?")
+    )
+    case = pc.Case(
+        name="dynamic-flow",
+        entrypoint=run_bot,
+        speeches=[
+            pc.UserSpeech(start=0.5, end=1.5, transcript="Check my account."),
+            pc.UserSpeech(start=5.0, end=6.0, transcript="Please book a table for four."),
+        ],
+        policy=model,
+        intents=[pc.Intent("booking", tools=("confirm_booking",))],
+    )
+    result = pc.run(case, seed=1)
+
+    assert not result.invalid, result.invalid
+    assert booked == [{"guests": 4}]
+    _assert_all_pass(result.ledger.events, exercised=("A2", "A3", "L1", "M1", "M2"))
+
+    called = [e["data"]["name"] for e in result.ledger.events if e["kind"] == "tool.called"]
+    assert called == ["lookup_account", "confirm_booking"]
+    committed = [
+        e["data"]["intent"] for e in result.ledger.events if e["kind"] == "effect.committed"
+    ]
+    assert committed == ["booking"]
+
+
+def test_catch_all_function_handler_with_named_effect_declarations():
+    """Catch-all register_function(None, handler) bot with named Effect declarations."""
+    dispatched: list[str] = []
+
+    async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
+        stt = _ExampleSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+        llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"])
+        tts = CartesiaTTSService(
+            api_key=os.environ["CARTESIA_API_KEY"],
+            settings=CartesiaTTSService.Settings(voice="test-voice"),
+        )
+
+        async def handle_any(params: FunctionCallParams) -> None:
+            dispatched.append(params.function_name)
+            await params.result_callback({"tool": params.function_name, "hours": "9am-9pm"})
+
+        llm.register_function(None, handle_any)
+        tools = ToolsSchema(
+            standard_tools=[
+                FunctionSchema(
+                    name="check_hours",
+                    description="Check store hours.",
+                    properties={},
+                    required=[],
+                ),
+                FunctionSchema(
+                    name="book_table",
+                    description="Book a table.",
+                    properties={"party": {"type": "integer"}},
+                    required=["party"],
+                ),
+            ]
+        )
+        context = LLMContext([{"role": "system", "content": "Host."}], tools)
+        user_agg, assistant_agg = LLMContextAggregatorPair(context)
+        pipeline = Pipeline(
+            [transport.input(), stt, user_agg, llm, tts, transport.output(), assistant_agg]
+        )
+        task = PipelineTask(pipeline)
+        runner = PipelineRunner(handle_sigint=runner_args.handle_sigint)
+        await runner.run(task)
+
+    model = (
+        pc.ScriptedModel()
+        .when(
+            pc.tool_returned("book_table"),
+            say="Your table for two is reserved.",
+            claims=["table"],
+        )
+        .when(pc.user_said("book"), call=("book_table", {"party": 2}))
+        .when(pc.tool_returned("check_hours"), say="We are open nine to nine.")
+        .when(pc.user_said("hours"), call=("check_hours", {}))
+        .otherwise(say="Hello.")
+    )
+    case = pc.Case(
+        name="catch-all-effects",
+        entrypoint=run_bot,
+        speeches=[
+            pc.UserSpeech(start=0.5, end=1.5, transcript="What are your hours?"),
+            pc.UserSpeech(start=5.0, end=6.0, transcript="Please book a table for two."),
+        ],
+        policy=model,
+        effects={
+            "book_table": pc.Effect(
+                "table",
+                result=lambda effect_id, args: {"reservation": effect_id, "party": args["party"]},
+            )
+        },
+    )
+    result = pc.run(case, seed=2)
+
+    assert not result.invalid, result.invalid
+    _assert_all_pass(result.ledger.events, exercised=("A2", "A3", "L1", "M1", "M2"))
+    assert dispatched == ["check_hours"]  # book_table was intercepted by named Effect
+    committed = [
+        e["data"]["intent"] for e in result.ledger.events if e["kind"] == "effect.committed"
+    ]
+    assert committed == ["table"]
+
+
+def test_realtime_llm_service_runs_in_memory_and_records_substitution():
+    """OpenAIRealtimeLLMService runs in-memory on VirtualTimeLoop and records realtime_llm."""
+
+    async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
+        llm = OpenAIRealtimeLLMService(api_key=os.environ["OPENAI_API_KEY"])
+        context = LLMContext([{"role": "system", "content": "Realtime."}])
+        user_agg, assistant_agg = LLMContextAggregatorPair(context)
+        pipeline = Pipeline([transport.input(), user_agg, llm, transport.output(), assistant_agg])
+        task = PipelineTask(pipeline)
+        runner = PipelineRunner(handle_sigint=runner_args.handle_sigint)
+        await runner.run(task)
+
+    case = pc.Case(
+        name="realtime-in-memory",
+        entrypoint=run_bot,
+        speeches=[pc.UserSpeech(start=0.5, end=1.5, transcript="Hi.")],
+        policy=pc.ScriptedModel().otherwise(say="Hello."),
+    )
+    result = pc.run(case)
+    assert not result.invalid, result.invalid
+    _assert_all_pass(result.ledger.events)
+    assert (
+        "OpenAIRealtimeLLMService"
+        in result.ledger.events[0]["data"]["scenario"]["substituted"]["realtime_llm"]
+    )
+
+
+async def _module_ref_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
+    stt = _ExampleSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+    llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"])
+    tts = CartesiaTTSService(
+        api_key=os.environ["CARTESIA_API_KEY"],
+        settings=CartesiaTTSService.Settings(voice="test-voice"),
+    )
+    context = LLMContext([{"role": "system", "content": f"Body: {runner_args.body}"}])
+    user_agg, assistant_agg = LLMContextAggregatorPair(context)
+    pipeline = Pipeline(
+        [transport.input(), stt, user_agg, llm, tts, transport.output(), assistant_agg]
+    )
+    task = PipelineTask(pipeline)
+    runner = PipelineRunner(handle_sigint=runner_args.handle_sigint)
+    await runner.run(task)
+
+
+def test_entrypoint_accepts_module_function_string_and_runner_args_body():
+    case = pc.Case(
+        name="string-ref",
+        entrypoint="tests.test_pipecat_entrypoint:_module_ref_bot",
+        runner_args_body={"tenant": "acme"},
+        speeches=[pc.UserSpeech(start=0.5, end=1.5, transcript="Hello.")],
+        policy=pc.ScriptedModel().otherwise(say="Hi from acme."),
+    )
+    result = pc.run(case)
+    assert not result.invalid, result.invalid
+    _assert_all_pass(result.ledger.events)
+    assert "acme" in result.ledger.events[0]["data"]["scenario"]["history"][0]["text"]
+
+
+def test_worker_runner_add_workers_and_custom_vad_params():
+    """Modern WorkerRunner + PipelineWorker + add_workers API with custom VAD timings."""
+    from pipecat.pipeline.worker import PipelineWorker
+    from pipecat.workers.runner import WorkerRunner
+
+    async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
+        stt = _ExampleSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+        llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"])
+        tts = CartesiaTTSService(
+            api_key=os.environ["CARTESIA_API_KEY"],
+            settings=CartesiaTTSService.Settings(voice="test-voice"),
+        )
+        context = LLMContext([{"role": "system", "content": "Concise."}])
+        user_agg, assistant_agg = LLMContextAggregatorPair(
+            context,
+            user_params=LLMUserAggregatorParams(
+                vad_analyzer=SileroVADAnalyzer(params=VADParams(start_secs=0.3, stop_secs=0.4))
+            ),
+        )
+        pipeline = Pipeline(
+            [transport.input(), stt, user_agg, llm, tts, transport.output(), assistant_agg]
+        )
+        worker = PipelineWorker(pipeline)
+        runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+        await runner.add_workers(worker)
+        await runner.run()
+
+    case = pc.Case(
+        name="worker-runner-custom-vad",
+        entrypoint=run_bot,
+        speeches=[pc.UserSpeech(start=0.5, end=1.5, transcript="Ping.")],
+        policy=pc.ScriptedModel().otherwise(say="Pong."),
+    )
+    result = pc.run(case)
+    assert not result.invalid, result.invalid
+    _assert_all_pass(result.ledger.events)
+    scenario = result.ledger.events[0]["data"]["scenario"]
+    assert scenario["providers"]["vad"] == {"min_speech_us": 300_000, "min_silence_us": 400_000}
+    assert scenario["session"]["min_interruption_duration_us"] == 300_000
+    assert scenario["session"]["turn_end_delay_us"] == 400_000

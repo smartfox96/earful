@@ -12,36 +12,43 @@ checkout,
 
 ## What runs, and what does not
 
-Earful runs a Pipecat pipeline on a virtual clock. Five of its processors are Earful's:
-the input, which scripts the VAD, the speech-to-text, the model, the voice and the
-output. The context aggregators, the turn strategies, function dispatch and every
-processor of yours between them are Pipecat's and yours, and run as they are.
+Earful runs a Pipecat pipeline on a virtual clock in either of two modes:
 
-What a scenario cannot do:
+- **Direct mode (`bot=` and optional `pipeline=`)**: Earful provides five processors —
+  the input (which scripts the VAD), speech-to-text, model, voice and output. The context
+  aggregators, turn strategies, function dispatch and every processor of yours between
+  them are Pipecat's and yours, and run as they are.
+- **Entrypoint mode (`entrypoint=`)**: Earful runs your unmodified
+  `run_bot(transport, runner_args)` (or 1-arg `run_bot(transport)`) inside an in-memory
+  `VirtualTransport` and `FakeRunnerArguments`, substituting STT, LLM, TTS,
+  `VADProcessor`, `TurnAnalyzerUserTurnStopStrategy`, and `OpenAIRealtimeLLMService` in
+  place while firing transport lifecycle handlers such as `on_client_connected` and RTVI
+  hooks (see Unmodified entrypoints and realtime, below).
+
+What a direct `bot=` / `pipeline=` scenario cannot do:
 
 - Run a real service or transport. A pipeline that holds one is refused, with the
-  processor's name.
-- Hear audio. The input sends the VAD's start and stop and the speech-to-text sends the
-  transcripts. No audio frame flows from the user, so a `vad_analyzer`, a `VADProcessor`
-  and a turn model are refused. `TurnAnalyzerUserTurnStopStrategy`, which is Pipecat's
-  default stop strategy, is one.
-- Use other turn strategies than these. A turn starts on `VADUserTurnStartStrategy`,
-  with `TranscriptionUserTurnStartStrategy` beside it if you want it. A turn stops on one
-  `SpeechTimeoutUserTurnStopStrategy` that waits for the transcript. The run's header
-  states a turn's timing as two delays, and these are the strategies those two delays
-  describe. Minimum words, wake phrases, external and eager turns, turn completion by
-  the model or a classifier, a strategy class of your own and
+  processor's name. (Use `entrypoint=` to run a real `run_bot` with automatic provider
+  substitution.)
+- Hear raw user audio in a custom `pipeline=`. The input sends the VAD's start and stop
+  and the speech-to-text sends the transcripts. No audio frame flows from the user, so a
+  `vad_analyzer`, a `VADProcessor` and a turn model are refused in `pipeline=`.
+  `TurnAnalyzerUserTurnStopStrategy`, which is Pipecat's default stop strategy, is one.
+  (In `entrypoint=` mode, Earful virtualizes `VADProcessor` and
+  `TurnAnalyzerUserTurnStopStrategy` automatically.)
+- Use other turn strategies than these in `pipeline=`. A turn starts on
+  `VADUserTurnStartStrategy`, with `TranscriptionUserTurnStartStrategy` beside it if you
+  want it. A turn stops on one `SpeechTimeoutUserTurnStopStrategy` that waits for the
+  transcript. The run's header states a turn's timing as two delays, and these are the
+  strategies those two delays describe. Minimum words, wake phrases, external and eager
+  turns, turn completion by the model or a classifier, a strategy class of your own and
   `user_turn_strategies_params` other than the defaults are refused.
-- Follow words a processor rewrites. Earful matches what the voice speaks to the model's
-  reply word for word. Speech whose words a processor of yours changed on the way
-  belongs to no reply, and M1 and L1 lose the evidence for it (`audio-unattributed`),
-  which fails the run unless allowed.
-- Run a realtime speech-to-speech model, or summarize the context with a model call.
+- Summarize the context with a dedicated model call (`LLMSummarizeContextFrame`).
 - Use a thread. A run in which a thread starts is invalid, and says so.
-- Queue frames from outside the pipeline. The pipeline worker is Earful's: your
-  transport event handlers, observers and RTVI do not run, so a bot that speaks first
-  from `on_client_connected` does not speak first here. A processor can do it instead
-  (A bot that speaks first, below).
+- Queue frames from outside the pipeline in `bot=` / `pipeline=` mode. The pipeline worker
+  is Earful's: transport event handlers, observers and RTVI do not run there, so a bot
+  that speaks first from `on_client_connected` either uses `entrypoint=` or a processor
+  inside the pipeline (A bot that speaks first, below).
 
 Each refusal is a `ValueError` of one line, raised before the run starts.
 
@@ -427,7 +434,7 @@ Earful ran the case's bot with Earful's standard pipeline, scripted recognition,
     A3    687     0    66     0
     M1    749     3     1     0
     M2    727    26     0     0
-    L1    717     0    36     0
+    L1    739     0    14     0
     L2      0     0   753     0
 
 A2/rule  in 278 case(s)
@@ -509,3 +516,29 @@ reply waits it once: a reply is one utterance, also where Pipecat ends an audio 
 between two of its sentences because the model was slow. Set `tts_word_timestamps=True`
 to send word times alongside the stamped audio. A hangup cancels the pipeline. For a
 real-clock control run, use `cross_check` with the same scenario.
+
+## Unmodified entrypoints, realtime and context policy
+
+To test your real Pipecat application without extracting a `bot(llm)` factory, pass
+`entrypoint=run_bot` (or `"mybot.app:run_bot"`) to `Case` instead of `bot`:
+
+- **Transport and runner args.** Earful calls your async `run_bot(transport, runner_args)`
+  (or 1-arg `run_bot(transport)`) with an in-memory `VirtualTransport` and
+  `FakeRunnerArguments` populated from `runner_args_body` and `session_id`. Transport
+  lifecycle hooks (`on_client_connected`, `on_client_disconnected`, `on_client_ready`) and
+  RTVI processors run as wired, so greetings queued from `on_client_connected` run
+  directly.
+- **In-place virtualization.** Before the pipeline runs, Earful substitutes STT, LLM and
+  TTS services, `VADProcessor` and `TurnAnalyzerUserTurnStopStrategy` (via a scripted turn
+  analyzer) in place, and records the substituted roles in `run.start` under
+  `scenario.substituted`.
+- **Realtime speech-to-speech (`OpenAIRealtimeLLMService`).** Pipelines built around
+  `OpenAIRealtimeLLMService` run against Earful's in-process realtime server at the
+  WebSocket seam, emitting stamped audio, server-VAD events and `realtime.truncated`
+  records checked by M1.
+- **Context policy, provider faults and expectations.** Declare intentional context edits
+  (windowing, redaction, synthetic turns/tools, compacted tool outputs) via
+  `Case(..., context_policy=ContextPolicy(...))` or `mark_context` / `context_op`, inject
+  provider faults via `fault_profile="providers"` or `"all"`, add temporal expectations
+  via `expect(...)`, and compare implementations or releases with `diff` and
+  `metamorphic`.

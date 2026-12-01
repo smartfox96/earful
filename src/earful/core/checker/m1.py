@@ -5,29 +5,49 @@ from __future__ import annotations
 from typing import Any
 
 from . import policy as policies
-from .memory import align, context_turns, favourable
-from .report import ContractResult, Finding, result, verdict
-from .view import Event, Playout, Spoken, View
-
-Context = tuple[str, Event, list[dict[str, Any]]]
-READ = "most_favourable_reading"
+from .records import held_words, plain
+from .report import ContractResult, Finding, Verdict, result, verdict
+from .view import Playout, Shown, Spoken, View
 
 
-def _judged_in(view: View, item: Spoken, playout: Playout) -> tuple[list[Context], list[str]]:
-    """The contexts that must agree with what was played of it, and the flags that say which."""
-    calls = [c for c in view.contexts if c[1]["kind"] == "llm.request"]
-    history = [c for c in view.contexts if c[1]["kind"] == "history.final"]
+def _window_evicted(view: View, item: Spoken, context: Shown) -> bool:
+    """Whether ``item`` was born before the oldest retained turn of a declared sliding window."""
+    if view.context_policy.window != "sliding" or context.call is None:
+        return False
+    retained_seqs: list[int] = []
+    by_index = {s.index: s for s in view.speeches}
+    for _idx, speech_index in context.holds.speeches:
+        speech = by_index.get(speech_index)
+        if speech is not None and speech.final is not None:
+            retained_seqs.append(speech.final["seq"])
+    for key in context.holds.said:
+        spoken = view.spoken_by_key.get(key)
+        if spoken is not None:
+            retained_seqs.append(spoken.born["seq"])
+    if not retained_seqs:
+        return False
+    return item.born["seq"] < min(retained_seqs)
+
+
+def _judged_in(view: View, item: Spoken, playout: Playout) -> tuple[list[Shown], list[str]]:
+    """The commit points and contexts that must agree with what was played of ``item``."""
+    calls = [c for c in view.contexts if c.call is not None]
+    history = [c for c in view.contexts if c.call is None]
+    commits = [c for c in view.committed if item.key in c.holds.said]
     if playout.settled is None:
-        # No audio of it reached the sink, so it is owed absence from the moment it came to be.
         after = item.born["seq"]
         flags = ["never_reached_the_output", "judged_on_final_history"]
-        return [c for c in calls if c[1]["seq"] > after] + history, flags
+        selected_commits = [c for c in commits if c.event["seq"] > after]
+        return selected_commits + [c for c in calls if c.event["seq"] > after] + history, flags
     after = playout.settled["seq"]
-    following = [c for c in calls if c[1]["seq"] > after]
+    selected_commits = [c for c in commits if c.event["seq"] > after]
+    following = [c for c in calls if c.event["seq"] > after]
     if following:
-        return following, []
-    # The final history counts only if it was read after the playout finished.
-    return [c for c in history if c[1]["seq"] > after], ["judged_on_final_history"]
+        return selected_commits + following, []
+    hist = [c for c in history if c.event["seq"] > after]
+    if hist:
+        return selected_commits + hist, ["judged_on_final_history"]
+    return selected_commits, []
 
 
 def _compare(
@@ -35,35 +55,46 @@ def _compare(
     policy: policies.M1,
     item: Spoken,
     playout: Playout,
-    message: dict[str, Any] | None,
-    context: Context,
+    text: str | None,
+    marked: bool | None,
+    context: Shown,
 ) -> tuple[dict[str, Any], list[Finding]]:
-    label, event, _items = context
     words, played, cut = item.words, playout.played, playout.cut
-    remembered = len((message.get("text") or "").split()) if message else 0
-    # Positive drift: memory is ahead. The cut word may be remembered or not at no cost.
+    cp = view.context_policy
+    # When redact_patterns are declared, measure word counts against the redacted spoken text.
+    effective_text = cp.redact(item.text) if cp.redact_patterns else item.text
+    effective_words = effective_text.split() if cp.redact_patterns else words
+    whole, partly = held_words(effective_words, text) if text else (0, 0)
+    remembered = whole + partly
     if remembered > played + cut:
-        drift = view.end_us(item, playout.utterance, remembered) - view.end_us(
-            item, playout.utterance, played + cut
-        )
-    elif remembered < played:
-        drift = view.end_us(item, playout.utterance, remembered) - view.end_us(
-            item, playout.utterance, played
-        )
+        drift = view.end_us(item, remembered) - view.end_us(item, played + cut)
+    elif whole < played:
+        drift = view.end_us(item, whole) - view.end_us(item, played)
     else:
         drift = 0
+    label = context.label
     row = {
         "context": label,
         "remembered": remembered,
         "drift_us": drift,
         "remembered_minus_played": remembered - played,
         "remembered_minus_played_and_cut": remembered - played - cut,
-        "marked_interrupted": message["interrupted"] if message else None,
+        "marked_interrupted": marked,
     }
     findings: list[Finding] = []
-    seqs = (event["seq"],)
+    seqs = (context.event["seq"],)
+    if text is not None and not plain(effective_text).startswith(plain(text)):
+        findings.append(
+            Finding(
+                "rule 1",
+                f"{label}: what it holds ({text!r}) is not a prefix of what was spoken "
+                f"({effective_text!r})",
+                seqs,
+            )
+        )
+        return row, findings
     if playout.first_audible_us is None:
-        if message is not None:
+        if text:
             findings.append(
                 Finding(
                     "rule 4",
@@ -73,11 +104,8 @@ def _compare(
                 )
             )
         return row, findings
-    # A stop landing as the last word ended leaves the audio whole, so either mark is right.
     cut_short = played < len(words) or playout.interrupted
-    if not cut_short and not remembered:
-        # It played to its end, so the framework knew all of it was said: the tolerance, which
-        # covers its estimate of how much of a cut-off reply was heard, does not apply.
+    if not cut_short and not text:
         findings.append(
             Finding(
                 "rule 2",
@@ -89,8 +117,16 @@ def _compare(
         findings.append(
             Finding(
                 "rule 2",
-                f"{label}: {played} word(s) were played but only {remembered} "
+                f"{label}: {played} word(s) were played but only {whole} "
                 f"are remembered: {-drift} us of played audio is forgotten",
+                seqs,
+            )
+        )
+    if not played and whole == len(words) > cut and drift <= policy.ahead_us:
+        findings.append(
+            Finding(
+                "rule 3",
+                f"{label}: no word of it played whole, yet all {whole} are remembered",
                 seqs,
             )
         )
@@ -106,16 +142,16 @@ def _compare(
         )
     either_mark = view.stopped_as_it_ended(playout, len(words))
     if (
-        message is not None
+        marked is not None
         and policy.check_interrupted_flag
         and not either_mark
-        and message["interrupted"] != cut_short
+        and marked != cut_short
     ):
         findings.append(
             Finding(
                 "rule 5",
                 f"{label}: the message is marked "
-                f"{'interrupted' if message['interrupted'] else 'complete'}, but "
+                f"{'interrupted' if marked else 'complete'}, but "
                 f"{played} of {len(words)} words were played and the playout was "
                 f"{'cut short' if cut_short else 'not cut short'}",
                 seqs,
@@ -124,57 +160,94 @@ def _compare(
     return row, findings
 
 
-def check(view: View, policy: policies.M1) -> ContractResult:
-    playouts = view.playouts
-    judged: dict[str, tuple[list[Context], list[str]]] = {
-        item.key: _judged_in(view, item, playouts[item.key])
-        for item in view.spoken
-        if playouts[item.key].unknown is None
-    }
+def _handoff_explains(view: View, item: Spoken, context: Shown) -> bool:
+    between = [
+        outcome
+        for outcome in view.handoffs
+        if item.born["seq"] < outcome["seq"] < context.event["seq"]
+    ]
+    if not between:
+        return False
+    for outcome in between:
+        tool = view.tools[outcome["data"]["tool"]]
+        asking = view.request_of.get(tool.call_id or "")
+        if asking is not None and asking.call == item.call:
+            return True
+    delivered_before = {s.index for s in view.delivered if s.delivery["seq"] < between[-1]["seq"]}
+    return bool(delivered_before) and not (delivered_before & context.holds.present)
 
-    # Among identical texts, the match that agrees best with what was played is taken.
-    read: dict[str, tuple[dict[str, int | None] | None, set[str]]] = {}
 
-    def reading_of(context: Context) -> tuple[dict[str, int | None] | None, set[str]]:
-        label, event, items = context
-        if label not in read:
-            said = [s for s in view.spoken if s.born["seq"] < event["seq"]]
+def _check_realtime_truncations(view: View, policy: policies.M1) -> list[Verdict]:
+    """Compare ``realtime.truncated.audio_end_ms`` against sink-played microseconds."""
+    truncs = [e for e in view.events if e["kind"] == "realtime.truncated"]
+    if not truncs:
+        return []
+    by_call: dict[int, list[int]] = {}
+    for u in view.utterances.values():
+        if u.call is not None:
+            by_call.setdefault(u.call, []).append(u.utterance)
+    playouts = [e for e in view.events if e["kind"] == "playout.finished"]
 
-            def cost(item: Spoken, message: dict[str, Any] | None) -> tuple[int, int]:
-                contexts = judged.get(item.key, ([], []))[0]
-                if not any(c[0] == label for c in contexts):
-                    return (0, 0)  # this context does not judge it
-                row, findings = _compare(view, policy, item, playouts[item.key], message, context)
-                return (len(findings), abs(row["drift_us"]))
-
-            alignment = align(items, said)
-            read[label] = (
-                favourable(items, said, cost),
-                alignment.ambiguous if alignment.possible else set(),
-            )
-        return read[label]
-
-    def handoff_explains(item: Spoken, context: Event, items: list[dict[str, Any]]) -> bool:
-        between = [
-            outcome
-            for outcome in view.handoffs
-            if item.born["seq"] < outcome["seq"] < context["seq"]
+    out: list[Verdict] = []
+    for e in truncs:
+        d = e["data"]
+        utt_nums: set[int] = set()
+        if d["utterance"] is not None:
+            utt_nums.add(d["utterance"])
+        elif d["call"] is not None:
+            utt_nums.update(by_call.get(d["call"], ()))
+        matched = [
+            p for p in playouts if any(u in utt_nums for u in p["data"].get("utterances", ()))
         ]
-        if not between:
-            return False
-        for outcome in between:
-            tool = view.tools[outcome["data"]["tool"]]
-            asking = view.request_of.get(tool.call_id or "")
-            if asking is not None and asking.call == item.call:
-                return True
-        return context_turns(view, context, items)[2]
+        if not matched:
+            continue
+        played_us = sum(int(p["data"]["position_us"]) for p in matched)
+        truncated_us = int(d["audio_end_ms"]) * 1000
+        findings: list[Finding] = []
+        if truncated_us > played_us + policy.ahead_us:
+            over = truncated_us - played_us
+            findings.append(
+                Finding(
+                    "rule 3",
+                    f"realtime truncate {d['audio_end_ms']} ms is {over} us ahead of "
+                    f"sink playout ({played_us} us; ahead_us={policy.ahead_us})",
+                    (e["seq"], *(p["seq"] for p in matched)),
+                )
+            )
+        elif truncated_us + policy.behind_us < played_us:
+            short = played_us - truncated_us
+            findings.append(
+                Finding(
+                    "rule 2",
+                    f"realtime truncate {d['audio_end_ms']} ms is {short} us behind "
+                    f"sink playout ({played_us} us; behind_us={policy.behind_us})",
+                    (e["seq"], *(p["seq"] for p in matched)),
+                )
+            )
+        out.append(
+            verdict(
+                "M1",
+                {"realtime_item": d["item_id"], "utterance": d["utterance"]},
+                f"truncated at {d['audio_end_ms']} ms vs sink played {played_us / 1000:.1f} ms",
+                events=[e, *matched],
+                findings=findings,
+                measures={
+                    "audio_end_us": truncated_us,
+                    "sink_played_us": played_us,
+                    "delta_us": truncated_us - played_us,
+                },
+            )
+        )
+    return out
 
+
+def check(view: View, policy: policies.M1) -> ContractResult:
     verdicts = []
+    cp = view.context_policy
     for item in view.spoken:
-        playout = playouts[item.key]
+        playout = view.playouts[item.key]
         instance = item.instance
-        base = [item.born, playout.utterance.event if playout.utterance else None]
-        base += [s.finished for s in playout.segments]
+        base = [item.born, *playout.events, *(s.finished for s in playout.segments)]
         missing = playout.unknown
         if missing:
             verdicts.append(
@@ -188,53 +261,92 @@ def check(view: View, policy: policies.M1) -> ContractResult:
             )
             continue
 
-        contexts, flags = judged[item.key]
+        contexts, flags = _judged_in(view, item, playout)
         flags = list(flags)
         played, cut = playout.played, playout.cut
         if view.stopped_as_it_ended(playout, len(item.words)):
             flags.append("stopped_as_it_ended")
         if playout.outlasted_hangup:
-            flags.append("played_on_after_the_hangup")  # judged on what the user heard
+            flags.append("played_on_after_the_hangup")
             base.append(view.hangup)
-        chosen = item.call in view.read_calls  # its audio rests on a reading of the ledger
         findings, rows = [], []
         unknown: list[tuple[str, str]] = []
         for context in contexts:
-            label, _event, items = context
-            matched, ambiguous = reading_of(context)
-            if matched is None:
-                unknown.append(
-                    (
-                        "memory-unaligned",
-                        f"{label}: its assistant messages do not line up with what was said",
-                    )
-                )
+            held = context.holds
+            text: str | None = None
+            marked: bool | None = None
+            if item.key in held.said:
+                first_idx = held.first(item.key)
+                if first_idx is not None and context.items[first_idx].get("context_op"):
+                    continue
+                text = held.remembered(item.key)
+                marked = bool(context.items[first_idx or 0].get("interrupted"))
+            if text is None and _window_evicted(view, item, context):
                 continue
-            chosen = chosen or item.key in ambiguous
-            at = matched.get(item.key)
-            if at is None and played and handoff_explains(item, _event, items):
+            if text is None and played and _handoff_explains(view, item, context):
+                if cp.handoff == "fresh_allowed":
+                    continue
                 unknown.append(
                     (
                         "handoff-context",
                         (
-                            f"{label}: a handoff intervened since playout; "
+                            f"{context.label}: a handoff intervened since playout; "
                             "the receiving agent's context may omit the earlier reply"
                         ),
                     )
                 )
                 continue
-            row, found = _compare(
-                view, policy, item, playout, items[at] if at is not None else None, context
-            )
+            if (
+                text is None
+                and context.event["kind"] in ("llm.request", "history.final")
+                and context.holds.unsaid
+            ):
+                effective = cp.redact(item.text) if cp.redact_patterns else item.text
+                cut_short = played < len(item.words) or playout.interrupted
+                marked_match = next(
+                    (
+                        context.items[i]
+                        for i in context.holds.unsaid
+                        if context.items[i].get("context_op")
+                        and context.items[i].get("text")
+                        and (
+                            plain(effective).startswith(plain(context.items[i].get("text") or ""))
+                            if cut_short
+                            else plain(context.items[i].get("text") or "") == plain(effective)
+                        )
+                    ),
+                    None,
+                )
+                if marked_match is not None:
+                    text = marked_match.get("text")
+                    marked = bool(marked_match.get("interrupted"))
+                elif not cp.allow_synthetic_turns:
+                    unmarked = [
+                        i
+                        for i in context.holds.unsaid
+                        if not context.items[i].get("context_op") and context.items[i].get("text")
+                    ]
+                    if unmarked:
+                        unknown.append(
+                            (
+                                "undeclared-context-transform",
+                                (
+                                    f"{context.label}: uncorrelated assistant message(s) "
+                                    f"{unmarked} prevent checking whether this spoken reply was "
+                                    "preserved; mark intentional replacements with "
+                                    "earful.mark_context()"
+                                ),
+                            )
+                        )
+                        continue
+            row, found = _compare(view, policy, item, playout, text, marked, context)
             rows.append(row)
             findings += found
-        if chosen:
-            flags.append(READ)
 
         measures = {"words": len(item.words), "played": played, "cut": cut, "contexts": rows}
-        events = [*base, *(event for _label, event, _items in contexts)]
+        events = [*base, *(c.event for c in contexts)]
         if not rows and not findings:
-            if playout.settled is not None and view.history is not None:
+            if playout.settled is not None and view.history is not None and not contexts:
                 late = "the final history was read before its playout finished"
                 lacking = unknown or [("history-before-playout", late)]
             else:
@@ -267,4 +379,5 @@ def check(view: View, policy: policies.M1) -> ContractResult:
                 flags=flags,
             )
         )
+    verdicts.extend(_check_realtime_truncations(view, policy))
     return result("M1", policy, verdicts)

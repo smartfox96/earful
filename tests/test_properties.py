@@ -383,6 +383,38 @@ def _outside_the_backend():
     return seal([e for e in _retired("1.5.6") if not e["kind"].startswith("effect.")])
 
 
+def _turn_never_answered():
+    """The user turn is delivered and the run finishes long past the deadline with no reply."""
+    events = _golden("1.8.12", "barge_in_mid_word")
+    keep = [
+        e
+        for e in events
+        if e["kind"]
+        in (
+            "run.start",
+            "user.origin",
+            "user.vad_start",
+            "user.vad_end",
+            "user.transcript_final",
+            "history.final",
+            "run.end",
+        )
+        and (e["kind"] != "user.transcript_final" or e["data"]["speech"] == 0)
+        and (not e["kind"].startswith("user.vad_") or e["data"]["speech"] == 0)
+    ]
+    keep[0]["data"]["scenario"]["speeches"] = keep[0]["data"]["scenario"]["speeches"][:1]
+    for e in keep:
+        if e["kind"] == "history.final":
+            e["data"]["items"] = [
+                it
+                for it in e["data"]["items"]
+                if it.get("type") == "message"
+                and it.get("role") == "user"
+                and it.get("speeches") == [0]
+            ]
+    return seal(keep)
+
+
 # Made by hand from the reference ledgers, for what none of those has: a retirement, a claim
 # heard before its commit, a cut reply forgotten, a tool never called, a write outside the backend.
 HAND_MADE = {
@@ -391,6 +423,7 @@ HAND_MADE = {
     "claimed before the commit": _claimed_before_the_commit(),
     "cut reply forgotten": _cut_reply_forgotten(),
     "tool never called": _tool_never_called(),
+    "turn never answered": _turn_never_answered(),
     "outside the backend": _outside_the_backend(),
 }
 INPUTS = {**LEDGERS, **HAND_MADE}

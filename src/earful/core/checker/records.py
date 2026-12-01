@@ -39,22 +39,29 @@ class Speech:
         return self.transcript.split()
 
 
+def plain(text: str | None) -> str:
+    """A text with its runs of whitespace as single spaces, as texts are compared."""
+    return " ".join((text or "").split())
+
+
+def held_words(words: list[str], text: str) -> tuple[int, int]:
+    """How many of ``words`` a remembered ``text``, which begins as they do, holds whole, and
+    1 if it ends inside the word after them."""
+    held, at = 0, 0
+    remembered = len(plain(text))
+    for word in words:
+        if remembered < at + len(word):
+            return held, int(remembered > at)
+        held, at = held + 1, at + len(word) + 1
+    return held, 0
+
+
 # The fields that tell one context item from another, by type; others compare by type.
 _ITEM_KEYS = {
     "message": ("role", "text"),
     "function_call": ("name", "call_id", "arguments"),
     "function_call_output": ("call_id", "output"),
 }
-
-
-def could_be(text: list[str], reply: list[str]) -> bool:
-    """Whether a synthesized text could be a reply altered on its way to the voice: they share
-    a word, letters and digits compared without case. A text that shares none cannot be it."""
-
-    def plain(words: list[str]) -> set[str]:
-        return {"".join(ch for ch in w.lower() if ch.isalnum()) for w in words} - {""}
-
-    return bool(plain(text) & plain(reply))
 
 
 def unseeded(
@@ -91,7 +98,7 @@ class ModelCall:
     call: int
     request: Event
     response: Event | None = None
-    seeded: list[dict[str, Any]] = field(default_factory=list)  # the history it started with
+    seeded: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def answer(self) -> Event:
@@ -118,7 +125,7 @@ class Utterance:
     utterance: int
     event: Event
     call: int | None
-    attribution: str
+    part: int
     words: list[str]
     stamps: list[int]
 
@@ -137,6 +144,19 @@ class Spoken:
     words: list[str]
     born: Event  # llm.response, or tts.synthesized for text the application spoke
     call: int | None
+    parts: list[Utterance] = field(default_factory=list)  # what the voice spoke of it, in order
+
+    @property
+    def text(self) -> str:
+        return " ".join(self.words)
+
+    @property
+    def stamps(self) -> list[int]:
+        return [stamp for part in self.parts for stamp in part.stamps]
+
+    @property
+    def word_samples(self) -> list[int]:
+        return [n for part in self.parts for n in part.event["data"]["word_samples"]]
 
 
 @dataclass
@@ -191,8 +211,7 @@ class Playout:
     """What the sink did with one thing the agent was scripted to say."""
 
     key: str
-    utterance: Utterance | None
-    unattributable: tuple[str, str] | None  # the code and why its audio cannot be told apart
+    parts: list[Utterance]
     interrupted: bool = False
     segments: list[Segment] = field(default_factory=list)
     settled: Event | None = None  # the event after which nothing more of it can play
@@ -204,8 +223,10 @@ class Playout:
     outlasted_hangup: bool = False
 
     @property
+    def events(self) -> list[Event]:
+        return [part.event for part in self.parts]
+
+    @property
     def unknown(self) -> tuple[str, str] | None:
         """The code and why what was played of it cannot be told, if it cannot."""
-        if self.unattributable:
-            return self.unattributable
         return ("run-ended", "the run ended before its playout finished") if self.pending else None

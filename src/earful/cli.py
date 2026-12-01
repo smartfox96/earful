@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, _adapters
-from .core import bundle, crosscheck, html, schema, timeline
+from ._diff_worker import diff_environments
+from .core import bundle, crosscheck, diff, html, schema, timeline
 from .core import case as cases
 from .core.checker import CONTRACTS, Report, check
 from .core.checker.report import RULES, allowed, required
@@ -150,7 +151,10 @@ def _check(args: argparse.Namespace) -> int:
     allow, require = _asked(args)
     reports = []
     for path in args.ledger:
-        report = check(_ledger(path))
+        events = _ledger(path)
+        if events and not args.json and (reason := schema.refused(events)):
+            raise Refused(f"{path.name}: {reason}")
+        report = check(events)
         reports.append(report)
         if args.json:
             print(json.dumps({"ledger": path.name, **report.to_json()}))
@@ -198,7 +202,13 @@ def _search(args: argparse.Namespace) -> int:
         raise Refused("--stretch-ms needs --pairs")
     if keep and args.out is None:
         raise Refused("--keep needs --out, the directory to write bundles to")
-    faults = () if args.faults == "none" else tuple(args.faults.split(","))
+    faults = (
+        None
+        if args.faults is None
+        else ()
+        if args.faults == "none"
+        else tuple(args.faults.split(","))
+    )
     case = _case(args.case)
 
     adapter, source = _scenario(args.scenario)
@@ -211,11 +221,13 @@ def _search(args: argparse.Namespace) -> int:
             workers=workers,
             variables=() if args.variables == "none" else tuple(args.variables.split(",")),
             faults=faults,
+            fault_profile=args.fault_profile,
             pairs=args.pairs,
             profiles=args.profiles,
             words=not args.no_words,
             max_runs=args.max_runs,
             planned=lambda plan: print(f"earful: {plan}", file=sys.stderr),
+            metamorphic=args.metamorphic,
             **_in_us(
                 delay_limit_us=args.delay_limit_ms, wait_us=args.wait_ms, stretch_us=args.stretch_ms
             ),
@@ -379,6 +391,81 @@ def _replay(args: argparse.Namespace) -> int:
         return OK
     expected = result.reproduced if args.expect == "reproduced" else result.clean
     return OK if expected else BROKEN
+
+
+def _diff(args: argparse.Namespace) -> int:
+    aspects = tuple(a.strip() for a in args.aspects.split(",") if a.strip())
+    unknown = sorted(set(aspects) - set(diff.DIFF_ASPECTS))
+    if unknown:
+        raise Refused(f"unknown diff aspects {unknown}; choose from {list(diff.DIFF_ASPECTS)}")
+    variables = () if args.variables == "none" else tuple(args.variables.split(","))
+    faults = () if args.faults in (None, "none") else tuple(args.faults.split(","))
+    case = _case(args.case)
+
+    if args.env_a or args.env_b:
+        if not (args.env_a and args.env_b):
+            raise Refused("earful diff requires both --env-a and --env-b for cross-venv diff")
+        if args.other is not None:
+            raise Refused("omit the second positional target when using --env-a and --env-b")
+        result = diff_environments(
+            args.target,
+            args.env_a,
+            args.env_b,
+            case=case,
+            seed=args.seed or 0,
+            aspects=aspects,
+            variables=variables,
+            faults=faults,
+            max_runs=args.max_runs,
+            shrink=not args.no_shrink,
+        )
+    elif args.other is not None and Path(args.target).is_file() and Path(args.other).is_file():
+        events_a, events_b = _ledger(Path(args.target)), _ledger(Path(args.other))
+        for path, events in ((args.target, events_a), (args.other, events_b)):
+            if errors := schema.validate(events):
+                raise Refused(f"{path}: {errors[0]}")
+        found = diff.compare_ledgers(events_a, events_b, aspects=aspects)
+        result = diff.DiffResult(
+            diverged=bool(found),
+            aspects=aspects,
+            label_a=args.target,
+            label_b=args.other,
+            original_diverged=bool(found),
+            differences=tuple(found),
+            candidates_tried=1,
+            runs_a=1,
+            runs_b=1,
+        )
+    elif args.other is not None:
+        adapter_a, source_a = _scenario(args.target)
+        adapter_b, source_b = _scenario(args.other)
+        if adapter_a is not adapter_b:
+            raise Refused(
+                "in-process diff requires both scenarios to use the same framework adapter"
+            )
+        result = adapter_a.diff(
+            source_a,
+            source_b,
+            data=case,
+            seed=args.seed,
+            aspects=aspects,
+            variables=variables,
+            faults=faults,
+            max_runs=args.max_runs,
+            shrink=not args.no_shrink,
+        )
+    else:
+        raise Refused(
+            "provide either --env-a and --env-b for one scenario, or two scenarios/ledgers"
+        )
+
+    if args.json:
+        print(json.dumps(result.to_json(), indent=2))
+    else:
+        print(result.describe())
+    if result.errors:
+        return NO_VERDICT
+    return BROKEN if result.diverged else OK
 
 
 def _crosscheck(args: argparse.Namespace) -> int:
@@ -622,9 +709,20 @@ def _parser() -> argparse.ArgumentParser:
     )
     sub.add_argument(
         "--faults",
-        default=",".join(cases.FAULT_KINDS),
+        default=None,
         metavar="A,B",
-        help='faults to add to each backend write (default: all three; "none" for none)',
+        help='faults to add (default: backend faults, or --fault-profile; "none" for none)',
+    )
+    sub.add_argument(
+        "--fault-profile",
+        choices=tuple(cases.FAULT_PROFILES),
+        default=None,
+        help="named fault set: backend (default), providers, or all",
+    )
+    sub.add_argument(
+        "--metamorphic",
+        action="store_true",
+        help="also run zero-config metamorphic sweeps (noise invariance, keyed retry idempotency)",
     )
     sub.add_argument(
         "--pairs",
@@ -727,6 +825,51 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--json", action="store_true", help="the result as JSON")
 
     sub = command(
+        "diff",
+        _diff,
+        "Compare two implementations, two Python environments, or two recorded ledgers "
+        "and shrink any behavioral divergence.",
+    )
+    sub.add_argument("target", metavar="SCENARIO|LEDGER_A", help="scenario or first ledger")
+    sub.add_argument(
+        "other",
+        nargs="?",
+        default=None,
+        metavar="SCENARIO_B|LEDGER_B",
+        help="second scenario or second ledger (omit when using --env-a/--env-b)",
+    )
+    sub.add_argument("--env-a", type=Path, metavar="PYTHON", help="first Python interpreter")
+    sub.add_argument("--env-b", type=Path, metavar="PYTHON", help="second Python interpreter")
+    sub.add_argument("--case", type=Path, metavar="FILE", help="a saved case (earful.case/1)")
+    sub.add_argument("--seed", type=int, help="seed of the runs (default 0)")
+    sub.add_argument(
+        "--aspects",
+        default="effects",
+        metavar="A,B",
+        help=f"aspects to compare (default: effects; choose from {', '.join(diff.DIFF_ASPECTS)})",
+    )
+    sub.add_argument(
+        "--variables",
+        default=",".join(("speech.position", *cases.DELAY_KINDS, cases.HANGUP)),
+        metavar="A,B",
+        help=(
+            "kinds of time to search (default: speech.position, provider delays, "
+            'user.hangup; "none" for none)'
+        ),
+    )
+    sub.add_argument(
+        "--faults",
+        default="none",
+        metavar="A,B",
+        help='faults to inject during search (default: "none")',
+    )
+    sub.add_argument("--max-runs", type=int, metavar="N", help="maximum runs per side")
+    sub.add_argument(
+        "--no-shrink", action="store_true", help="do not shrink a discovered divergence"
+    )
+    sub.add_argument("--json", action="store_true", help="the result as JSON")
+
+    sub = command(
         "report",
         _report,
         "Draw a run as one HTML page (a timeline, the verdicts and every event), or write "
@@ -753,7 +896,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ.setdefault("LOGURU_LEVEL", "WARNING")
     args = _parser().parse_args(argv)
     try:
-        if args.run in (_init, _run, _search, _replay, _crosscheck):
+        if args.run in (_init, _run, _search, _replay, _crosscheck, _diff):
             _scenario_path()
         return int(args.run(args))
     except SystemExit as exc:

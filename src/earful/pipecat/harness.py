@@ -17,11 +17,23 @@ def validate(case: Case, seed: int) -> None:
         raise ValueError(
             "effects must name the function that writes; a catch-all effect '*' is ambiguous"
         )
-    if not callable(case.bot):
-        raise ValueError(  # noqa: TRY004 - a case that is refused, as check_case refuses one
+    if case.bot is not None and case.entrypoint is not None:
+        raise ValueError("pass either bot or entrypoint, not both")
+    if case.bot is None and case.entrypoint is None:
+        raise ValueError("Case requires either bot=... or entrypoint=...")
+    if case.bot is not None and not callable(case.bot):
+        raise ValueError(
             "bot is a function that is handed the model service and returns the context; "
             f"got an object of {type(case.bot).__name__}"
         )
+    if case.entrypoint is not None:
+        if not (callable(case.entrypoint) or isinstance(case.entrypoint, str)):
+            raise ValueError(
+                "entrypoint must be an async function or module:function reference; "
+                f"got {type(case.entrypoint).__name__}"
+            )
+        if case.pipeline is not None:
+            raise ValueError("pass pipeline with bot, not with entrypoint")
     from .scenario import INLINE, describe
 
     describe(case, INLINE, seed)

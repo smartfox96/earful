@@ -16,8 +16,8 @@ from earful.livekit import providers, user
 from earful.livekit.cases import CASES, LONG_REPLY
 from earful.livekit.harness import Case, run_case
 from earful.livekit.providers import (
+    Replies,
     Reply,
-    ReplyRegister,
     ScriptedLLM,
     StampedTTS,
     ToolCall,
@@ -65,8 +65,8 @@ def test_model_chunks_are_paced_and_tools_arrive_at_generation_end(ttft, duratio
 def test_voice_emits_complete_words_before_input_ends():
     async def main():
         ledger = Ledger(now_us, run="test")
-        register = ReplyRegister(replies={1: ["hello", "world."]})
-        voice = StampedTTS(ledger, register)
+        replies = Replies(texts={1: "hello world."})
+        voice = StampedTTS(ledger, replies)
         stream = voice.stream()
         frames = []
 
@@ -97,7 +97,8 @@ def test_voice_emits_complete_words_before_input_ends():
     assert event["kind"] == "tts.synthesized"
     assert event["data"]["text"] == "hello world."
     assert event["data"]["started_us"] == 100_000
-    assert event["data"]["call"] == 1
+    assert event["data"]["call"] is None
+    assert event["data"]["part"] == 0
     assert [word["text"] for word in words.values()] == ["hello", "world."]
     assert frames[0][0] < event["t_us"]
 
@@ -106,8 +107,8 @@ def test_voice_emits_complete_words_before_input_ends():
 def test_cancelled_voice_records_one_prefix_and_drops_the_incomplete_word(cancel_at):
     async def main():
         ledger = Ledger(now_us, run="test")
-        register = ReplyRegister(replies={1: ["First", "unfinished"]})
-        voice = StampedTTS(ledger, register, ttfb=0.2)
+        replies = Replies(texts={1: "First unfinished"})
+        voice = StampedTTS(ledger, replies, ttfb=0.2)
         stream = voice.stream()
         frames = []
 
@@ -125,7 +126,7 @@ def test_cancelled_voice_records_one_prefix_and_drops_the_incomplete_word(cancel
 
     (event,), frames = run_virtual(main)
     assert event["data"]["text"] == "First"
-    assert event["data"]["attribution"] == "prefix" and event["data"]["call"] == 1
+    assert event["data"]["call"] is None and event["data"]["part"] == 0
     assert len(event["data"]["stamps"]) == 1
     assert bool(frames) == (cancel_at > 0.2)
 
@@ -165,7 +166,7 @@ def test_hangup_during_generation_keeps_a_single_partial_utterance():
     assert validate(events) == []
     (synthesized,) = [e for e in events if e["kind"] == "tts.synthesized"]
     data = synthesized["data"]
-    assert data["call"] == 1 and data["attribution"] == "prefix"
+    assert data["call"] == 1 and data["part"] == 0
     assert 0 < len(data["stamps"]) < 8
     assert synthesized["t_us"] >= data["started_us"]
 
@@ -230,7 +231,7 @@ def test_an_exception_while_a_whole_text_is_synthesized_is_recorded(monkeypatch)
     async def main():
         errors = []
         token = providers.record_errors_in(errors)
-        voice = StampedTTS(Ledger(now_us, run="test"), ReplyRegister())
+        voice = StampedTTS(Ledger(now_us, run="test"), Replies())
         monkeypatch.setattr(Synthesis, "render", _a_bug)
         with pytest.raises(Exception, match="a bug in Earful|failed"):
             async for _ in voice.synthesize("hello"):

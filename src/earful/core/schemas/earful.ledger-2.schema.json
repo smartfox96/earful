@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:earful:ledger:1",
+  "$id": "urn:earful:ledger:2",
   "title": "Earful ledger event",
-  "description": "One line of an earful.ledger/1 file. A ledger is one JSON object per line, in the order events happened. Rules that span lines (order, references between events) are listed in docs/ledger.md.",
+  "description": "One line of an earful.ledger/2 file. A ledger is one JSON object per line, in the order events happened. Rules that span lines (order, references between events) are listed in docs/ledger.md.",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -16,7 +16,7 @@
   ],
   "properties": {
     "schema": {
-      "const": "earful.ledger/1"
+      "const": "earful.ledger/2"
     },
     "run": {
       "description": "Identifies the run: a digest of the data of its run.start event.",
@@ -40,6 +40,7 @@
         "llm",
         "sink",
         "backend",
+        "application",
         "framework",
         "harness"
       ]
@@ -76,7 +77,11 @@
             "effect.committed",
             "effect.deduplicated",
             "effect.failed",
-            "effect.timed_out"
+            "effect.timed_out",
+            "memory.committed",
+            "app.raised",
+            "provider.fault_injected",
+            "realtime.truncated"
           ]
         },
         {
@@ -91,7 +96,7 @@
     "schema_minor": {
       "type": "integer",
       "minimum": 0,
-      "description": "Additive format revision within major version 1. Absent means 0. Unknown optional fields are ignored by readers."
+      "description": "Additive format revision within major version 2. Absent means 0. Unknown optional fields are ignored by readers."
     }
   },
   "allOf": [
@@ -732,6 +737,94 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "memory.committed"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "llm"
+          },
+          "data": {
+            "$ref": "#/$defs/memory.committed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "app.raised"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "application"
+          },
+          "data": {
+            "$ref": "#/$defs/app.raised"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "provider.fault_injected"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "world"
+          },
+          "data": {
+            "$ref": "#/$defs/provider.fault_injected"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "realtime.truncated"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "llm"
+          },
+          "data": {
+            "$ref": "#/$defs/realtime.truncated"
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -959,13 +1052,19 @@
                 "enum": [
                   "backend.error",
                   "backend.timeout",
-                  "backend.drop"
+                  "backend.drop",
+                  "stt.trailing_interim",
+                  "stt.revise",
+                  "tts.drop_word_events",
+                  "tts.reconnect_delay",
+                  "turn.early_eou",
+                  "turn.late_eou"
                 ],
-                "description": "backend.error: the backend rejects the write and tells the caller. backend.timeout: the caller stops waiting; the write still commits at its own latency. backend.drop: the write is lost and the caller is told it timed out."
+                "description": "backend.*: backend write rejection, timeout, or drop. stt.*: trailing interim or revised final transcript. tts.*: dropped word alignment events or reconnection stall. turn.*: early or late end-of-turn perturbation."
               },
               "nth": {
                 "$ref": "#/$defs/ordinal",
-                "description": "Which backend request, from 1."
+                "description": "Which occurrence, from 1."
               },
               "us": {
                 "anyOf": [
@@ -976,7 +1075,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "How long the caller waits before it is told the write timed out. Null for backend.error."
+                "description": "Fault timing parameter in microseconds. Null for backend.error and optional for tts.drop_word_events."
               }
             }
           }
@@ -1210,6 +1309,59 @@
         "interrupted": {
           "type": "boolean",
           "description": "The framework marked the message as cut short."
+        },
+        "parts": {
+          "description": "On an assistant message: the spans of its text and what was said in each, in order. A part names the model call of a reply, or the utterance of a text the application spoke. Empty when nothing said in the run is in it.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "call",
+              "utterance",
+              "from",
+              "to"
+            ],
+            "properties": {
+              "call": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ordinal"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model call whose reply this is."
+              },
+              "utterance": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ordinal"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The utterance of a text the application spoke. Null for a reply."
+              },
+              "from": {
+                "$ref": "#/$defs/count",
+                "description": "First character, from 0."
+              },
+              "to": {
+                "$ref": "#/$defs/count",
+                "description": "One past the last character."
+              }
+            }
+          }
+        },
+        "speeches": {
+          "description": "On a user message: the scripted speeches whose final transcripts it holds, in order. Empty when it holds none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/speech_index"
+          }
         }
       }
     },
@@ -1293,6 +1445,7 @@
         "case",
         "seed",
         "framework",
+        "witnesses",
         "clock",
         "scenario",
         "contracts"
@@ -1346,6 +1499,15 @@
             "type": "object"
           },
           "description": "Contract id to the policy values declared for it. A contract that is absent uses its defaults."
+        },
+        "witnesses": {
+          "description": "The parts of Earful that recorded this run. Each records its own event kinds; a reader refuses a ledger that names one it does not know.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -1365,7 +1527,7 @@
         "items": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/context_item"
+            "$ref": "#/$defs/context_item_said"
           }
         }
       }
@@ -1442,11 +1604,19 @@
           "items": {
             "type": "string"
           }
+        },
+        "stalled": {
+          "description": "True when the framework or application did not settle within the drain timeout.",
+          "type": "boolean"
+        },
+        "stalled_reason": {
+          "description": "Diagnostic note describing what remained active when the run stalled.",
+          "type": "string"
         }
       }
     },
     "user.origin": {
-      "description": "The scripted user's clock starts: the first audio frame a scripted provider receives. Once per run.",
+      "description": "The scripted user's clock starts: the call begins. Once per run.",
       "type": "object",
       "additionalProperties": true,
       "required": [
@@ -1455,10 +1625,10 @@
       "properties": {
         "by": {
           "enum": [
-            "vad",
-            "stt"
+            "microphone",
+            "pipeline"
           ],
-          "description": "The provider that received the frame first."
+          "description": "microphone: the scripted user's microphone opened (LiveKit). pipeline: the pipeline started (Pipecat)."
         }
       }
     },
@@ -1513,8 +1683,8 @@
       "required": [
         "utterance",
         "call",
-        "attribution",
-        "candidates",
+        "part",
+        "handle",
         "text",
         "stamps",
         "word_samples",
@@ -1535,24 +1705,22 @@
               "type": "null"
             }
           ],
-          "description": "The model call whose reply this text belongs to. Set exactly when attribution is unique or prefix."
+          "description": "The model call whose reply this text is, or null for direct spoken utterances."
         },
-        "attribution": {
-          "enum": [
-            "unique",
-            "prefix",
-            "ambiguous",
-            "none"
+        "part": {
+          "$ref": "#/$defs/count",
+          "description": "0-indexed part within the reply. 0 for direct spoken utterances."
+        },
+        "handle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ordinal"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "description": "How the text was matched to a reply not yet synthesized. unique: exactly one reply has this text. prefix: none matches in full and exactly one starts with it. ambiguous: more than one fits. none: nothing fits."
-        },
-        "candidates": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ordinal"
-          },
-          "uniqueItems": true,
-          "description": "Every model call whose reply this text could be, in order. One for unique and prefix, more than one for ambiguous, none for none."
+          "description": "The speech handle ordinal on LiveKit, or null otherwise."
         },
         "text": {
           "type": "string"
@@ -1562,28 +1730,23 @@
           "items": {
             "$ref": "#/$defs/stamp"
           },
-          "description": "One stamp per word, in order."
+          "description": "One stamp per whitespace-separated word of text."
         },
         "word_samples": {
-          "description": "Audio samples carrying each word's stamp, one count per word. A word's length follows its number of letters.",
           "type": "array",
           "items": {
-            "type": "integer",
-            "minimum": 1
-          }
+            "$ref": "#/$defs/ordinal"
+          },
+          "description": "PCM sample count for each word, in the same order as stamps."
         },
         "sample_rate": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "Samples per second."
+          "$ref": "#/$defs/ordinal"
         },
         "ttfb_us": {
-          "$ref": "#/$defs/microseconds",
-          "description": "Delay before the first audio, as scripted."
+          "$ref": "#/$defs/microseconds"
         },
         "started_us": {
-          "$ref": "#/$defs/microseconds",
-          "description": "Absolute time at which synthesis of the first complete word began. First audio cannot precede started_us + ttfb_us."
+          "$ref": "#/$defs/microseconds"
         }
       }
     },
@@ -1709,16 +1872,48 @@
       "additionalProperties": true,
       "required": [
         "call",
+        "handle",
+        "step",
+        "agent",
         "items"
       ],
       "properties": {
         "call": {
           "$ref": "#/$defs/ordinal"
         },
+        "handle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ordinal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The speech handle ordinal this call serves (from 1), or null outside a speech handle."
+        },
+        "step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ordinal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Step of that handle (from 1), or null where handle is null."
+        },
+        "agent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The active agent class name, or null when no agent is active."
+        },
         "items": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/context_item"
+            "$ref": "#/$defs/context_item_said"
           },
           "description": "The context exactly as presented, in order."
         }
@@ -2194,6 +2389,224 @@
       "additionalProperties": true,
       "required": [],
       "properties": {}
+    },
+    "context_message_said": {
+      "description": "A message of a model context or the final history: an assistant message carries parts and a user message carries speeches.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/context_message"
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "assistant"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "parts"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "user"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "speeches"
+            ]
+          }
+        }
+      ]
+    },
+    "context_item_said": {
+      "description": "One item of a model context or chat history, with what was said in it.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The framework's identifier for the item."
+        }
+      },
+      "if": {
+        "properties": {
+          "type": {
+            "const": "message"
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/context_message_said"
+      },
+      "else": {
+        "if": {
+          "properties": {
+            "type": {
+              "const": "function_call"
+            }
+          }
+        },
+        "then": {
+          "$ref": "#/$defs/context_function_call"
+        },
+        "else": {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "function_call_output"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/context_function_call_output"
+          },
+          "else": {
+            "description": "Any other item type carries no further fields.",
+            "additionalProperties": true,
+            "properties": {
+              "type": true,
+              "id": true
+            }
+          }
+        }
+      }
+    },
+    "memory.committed": {
+      "description": "An assistant message committed to conversation memory by the framework's public commit hook.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "item"
+      ],
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/context_message_said"
+        }
+      }
+    },
+    "app.raised": {
+      "description": "An exception that escaped application code outside a witnessed tool, recorded once after cleanup.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "where",
+        "error",
+        "message"
+      ],
+      "properties": {
+        "where": {
+          "type": "string",
+          "description": "The hook, handler or task it raised in."
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exception type name, or null if unavailable."
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "provider.fault_injected": {
+      "description": "A declared provider fault fired during the run.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "of",
+        "nth",
+        "us"
+      ],
+      "properties": {
+        "of": {
+          "enum": [
+            "stt.trailing_interim",
+            "stt.revise",
+            "tts.drop_word_events",
+            "tts.reconnect_delay",
+            "turn.early_eou",
+            "turn.late_eou"
+          ]
+        },
+        "nth": {
+          "$ref": "#/$defs/ordinal"
+        },
+        "us": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/microseconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "realtime.truncated": {
+      "description": "A realtime speech-to-speech session truncated an interrupted assistant item.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "item_id",
+        "audio_end_ms",
+        "call",
+        "utterance"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "audio_end_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "call": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ordinal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "utterance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ordinal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     }
   }
 }

@@ -412,3 +412,51 @@ def test_a_loop_that_never_waits_moves_to_its_last_timer_and_says_so():
     at, passes, never_waits = run_virtual(main)
     assert at == 30.0 and never_waits
     assert passes < 15 * SPIN_PASSES  # a second of moves of the clock, not thirty
+
+
+def test_virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restores(tmp_path):
+    """Direct ``from datetime import datetime`` and ``from uuid import uuid4`` in app modules
+    are deterministically rebound during virtual runs and cleanly restored afterward."""
+    import datetime as real_dt_mod
+    import importlib
+    import uuid as real_uuid_mod
+
+    mod_pre = tmp_path / "earful_direct_pre.py"
+    mod_pre.write_text(
+        "from datetime import datetime\n"
+        "from uuid import uuid4\n"
+        "def sample():\n"
+        "    return (datetime.now().timestamp(), str(uuid4()))\n"
+    )
+    mod_late = tmp_path / "earful_direct_late.py"
+    mod_late.write_text(
+        "from datetime import datetime\n"
+        "from uuid import uuid4\n"
+        "def sample():\n"
+        "    return (datetime.now().timestamp(), str(uuid4()))\n"
+    )
+    sys.path.insert(0, str(tmp_path))
+    try:
+        pre = importlib.import_module("earful_direct_pre")
+        assert pre.datetime is real_dt_mod.datetime
+        assert pre.uuid4 is real_uuid_mod.uuid4
+
+        async def run_once():
+            late = importlib.import_module("earful_direct_late")
+            return pre.sample(), late.sample()
+
+        first = run_virtual(run_once, seed=42)
+        second = run_virtual(run_once, seed=42)
+        assert first == second
+        assert WALL_CLOCK_EPOCH <= first[0][0] < WALL_CLOCK_EPOCH + 60
+        assert WALL_CLOCK_EPOCH <= first[1][0] < WALL_CLOCK_EPOCH + 60
+        # Outside virtual runs, both pre-imported and newly-imported modules use real bindings.
+        late = sys.modules["earful_direct_late"]
+        assert pre.datetime is real_dt_mod.datetime
+        assert pre.uuid4 is real_uuid_mod.uuid4
+        assert late.datetime is real_dt_mod.datetime
+        assert late.uuid4 is real_uuid_mod.uuid4
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.modules.pop("earful_direct_pre", None)
+        sys.modules.pop("earful_direct_late", None)

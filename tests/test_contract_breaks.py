@@ -275,12 +275,28 @@ def test_m2_passes_with_the_unmodified_agent():
     assert _report(_booking(_book_once())).outcome("M2") == PASS
 
 
-def test_a_tool_that_never_returns_makes_the_run_invalid_and_is_named():
-    case = _booking(_book_then_confirm, agent=lambda: _Booker(hang=True), drain_timeout=5.0)
-    result = run_case(case, require_valid=False)
-    (reason,) = result.invalid
-    assert reason.startswith("harness error: the agent was still busy 5 s after the scenario: ")
-    assert reason.endswith("tool create_reservation is running")
+def _hang_policy():
+    calls = 0
+
+    def policy(items):
+        nonlocal calls
+        if _outputs(items):
+            return Reply(text="Your table is booked.", claims=(Claim(INTENT),))
+        calls += 1
+        return Reply(tool_calls=(ToolCall("create_reservation", BOOK, f"c{calls}"),))
+
+    return policy
+
+
+def test_a_tool_that_never_returns_stalls_the_run_as_valid_l1_stalled():
+    case = _booking(_hang_policy(), agent=lambda: _Booker(hang=True), drain_timeout=5.0)
+    result = run_case(case)
+    assert result.invalid == []
+    end = result.events[-1]["data"]
+    assert end["stalled"] is True
+    assert "tool create_reservation is running" in end["stalled_reason"]
+    assert result.report.outcome("L1") == FAIL
+    assert _rules(result.report, "L1") == ["stalled"]
 
 
 def test_l1_passes_when_the_same_tool_returns():
@@ -288,9 +304,7 @@ def test_l1_passes_when_the_same_tool_returns():
 
 
 def _stuck(**kwargs):
-    return _booking(
-        _book_then_confirm, agent=lambda: _Booker(hang=True), drain_timeout=5.0, **kwargs
-    )
+    return _booking(_hang_policy(), agent=lambda: _Booker(hang=True), drain_timeout=5.0, **kwargs)
 
 
 def test_l1_owes_nothing_to_a_user_who_hung_up_before_it_was_due():
@@ -301,7 +315,7 @@ def test_l1_owes_nothing_to_a_user_who_hung_up_before_it_was_due():
 
 def test_l1_still_fails_a_turn_that_was_overdue_when_the_user_left():
     report = _report(_stuck(hangup=20.0))
-    assert report.outcome("L1") == FAIL and _rules(report, "L1") == ["milestone 2"]
+    assert report.outcome("L1") == FAIL and _rules(report, "L1") == ["milestone 3"]
 
 
 def test_l1_budgets_a_reply_with_the_delays_declared_for_it():
@@ -687,7 +701,6 @@ def test_a_reply_the_framework_generates_twice_is_not_unobservable():
             drain_delay=12.0,
         )
     )
-    assert report.readings > 1 and report.reading
     for contract in ("M1", "L1", "A3"):
         assert all(v.outcome != UNOBSERVABLE for v in report.results[contract].verdicts)
     if VERSION >= FIX_3702:
@@ -710,8 +723,8 @@ def test_the_voice_names_no_reply_whose_first_token_is_not_out():
     late = 0
     for text in (e for e in events if e["kind"] == "tts.synthesized"):
         d = text["data"]
-        named = d["candidates"] if d["call"] is None else [d["call"]]
-        assert all(first_token[call] <= d["started_us"] for call in named), d
+        assert d["call"] is not None
+        assert first_token[d["call"]] <= d["started_us"], d
         late += sum(
             e["data"]["text"] == d["text"] and e["t_us"] <= d["started_us"] < first_token[call]
             for call, e in replies.items()

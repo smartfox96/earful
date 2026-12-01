@@ -117,17 +117,14 @@ value that gives no case is skipped and counted as impossible.
 ### An effect names a tool the agent does not have
 
 ```text
-earful: effects are declared for ['create_booking'], which are not function tools of the agent the run starts with; it has ['create_reservation']
+unapplied  effect for 'create_booking' was declared and unused. The starting tools were ['create_reservation'].
 ```
 
-```text
-ValueError: effects are declared for ['create_reservation'], which are not functions the bot registers; it registers []
-```
-
-The first is LiveKit's and the second Pipecat's. A key of `Case.effects` has to be the
-name the model calls the tool by. The message lists the names the agent or the bot has. On
-Pipecat an empty list means `bot` registered no function on the model service it was
-handed.
+A key of `Case.effects` has to be the name the model calls the tool by (either on the
+starting agent or on an agent handed over to during the run). If the run finishes without
+seeing that tool on the starting agent or in any call, the report lists it as `unapplied`
+along with the starting tools. On Pipecat an empty list means `bot` registered no
+function on the model service it was handed.
 
 ### A session or agent option Earful does not model
 
@@ -152,7 +149,7 @@ option and what Earful does with it.
 ### A rule or a contract that does not exist
 
 ```text
-earful: no contract rule 'A3'. A rule is CONTRACT/RULE, one of: A1/rule, A1/in-flight, A2/rule, A3/rule, M1/rule 2, M1/rule 3, M1/rule 4, M1/rule 5, M2/rule a, M2/rule b, M2/rule c, M2/rule d, M2/rule e, M2/rule f, L1/milestone 1, L1/milestone 2, L1/milestone 3, L2/rule a, L2/rule b; or evidence lost, CONTRACT/CODE, one of: A1/outside-backend, A2/outside-backend, A3/outside-backend, A3/audio-unattributed, A3/readings-over-cap, A3/word-start-unknown, M1/audio-unattributed, M1/readings-over-cap, M1/memory-unaligned, M1/history-before-playout, M2/no-stable-text, M2/tool-unwitnessed, L1/audio-unattributed, L1/readings-over-cap, L1/tool-unwitnessed
+earful: no contract rule 'A3'. A rule is CONTRACT/RULE, one of: A1/rule, A1/in-flight, A2/rule, A3/rule, M1/rule 1, M1/rule 2, M1/rule 3, M1/rule 4, M1/rule 5, M2/rule a, M2/rule b, M2/rule c, M2/rule d, M2/rule e, M2/rule f, L1/milestone 3, L1/stalled, L2/rule a, L2/rule b; or evidence lost, CONTRACT/CODE, one of: A1/outside-backend, A2/outside-backend, A2/work-pending, A3/outside-backend, A3/word-start-unknown, M1/memory-unaligned, M1/handoff-context, M1/history-before-playout, M1/undeclared-context-transform, M2/no-stable-text, M2/tool-unwitnessed, M2/handoff-context, M2/undeclared-context-transform, L1/handoff-context, L1/tool-unwitnessed
 ```
 
 ```text
@@ -290,12 +287,15 @@ invalid: harness error: the framework did not end within 30 s after the scenario
 ```
 
 A run without a hangup waits, within `drain_timeout`, for the agent to fall quiet and then
-for the framework to end. The first message names what was still running: a tool that never
-returns, a reply still generated or played, a user turn the pipeline holds open. The second
-comes from a framework that would not end once asked, such as a Pipecat processor that holds
-the `EndFrame`. A tool that awaits an answer nothing gives, or a call to a service the
-scenario does not stand in for, is the usual cause. Give the tool a stand-in, declare it an
-effect, or raise `drain_timeout` if it is only slow.
+for the framework to end. When the event loop is livelocked, these make the run invalid;
+otherwise the run records `stalled` on `run.end` and fails `L1/stalled` so the stall is
+reported as a progress failure rather than discarding the rest of the verdicts. The first
+message names what was still running: a tool that never returns, a reply still generated
+or played, a user turn the pipeline holds open. The second comes from a framework that
+would not end once asked, such as a Pipecat processor that holds the `EndFrame`. A tool
+that awaits an answer nothing gives, or a call to a service the scenario does not stand in
+for, is the usual cause. Give the tool a stand-in, declare it an effect, or raise
+`drain_timeout` if it is only slow.
 
 ### A tool whose calls cannot be recorded
 
@@ -376,10 +376,16 @@ A verdict could not be judged because evidence it needs was lost, and the code a
 slash says which ([`contracts.md`](contracts.md#5-verdicts)). `outside-backend`: a tool
 for an intent was called and nothing reached Earful's backend, so the tool writes some
 other way; declare it an effect, or have it write through `effect`.
-`audio-unattributed`: a reply's text was altered on its way to the voice. `tool-unwitnessed`:
-a tool the model called is not one Earful witnesses. When the loss is expected, name it in
-`allow`, as a rule is named. A search reports each as a rule of its own, with the change
-that caused it.
+`undeclared-context-transform`: the application injected or rewrote context messages
+without declaring a matching `ContextPolicy` or calling `mark_context` / `context_op`:
+
+```text
+item 1 is an uncorrelated user message ('Welcome back'); set ContextPolicy(allow_synthetic_turns=True) or mark it with earful.mark_context() if intentional
+```
+
+`tool-unwitnessed`: a tool the model called is not one Earful witnesses. When the loss is
+expected, name it in `allow`, as a rule is named. A search reports each as a rule of its
+own, with the change that caused it.
 
 ### A required contract had nothing to judge
 
@@ -479,7 +485,7 @@ earful: unknown variables ['speech.start']; choose from ['speech.position', 'spe
 ```
 
 ```text
-earful: unknown faults ['backend.slow']; choose from ['backend.error', 'backend.timeout', 'backend.drop']
+earful: unknown faults ['backend.slow']; choose from ['backend.error', 'backend.timeout', 'backend.drop', 'stt.trailing_interim', 'stt.revise', 'tts.drop_word_events', 'tts.reconnect_delay', 'turn.early_eou', 'turn.late_eou']
 ```
 
 ### Nothing was kept
@@ -602,7 +608,7 @@ the case exercises, and the replay cannot show it is gone.
 ### A bundle that does not show the failure it names
 
 ```text
-earful: failures/lk-1.9.0.booking.A2-rule/minimal.ledger.jsonl does not break A2/rule under earful.contracts/2: the bundle does not show the failure it names
+earful: failures/lk-1.9.0.booking.A2-rule/minimal.ledger.jsonl does not break A2/rule under earful.contracts/3: the bundle does not show the failure it names
 ```
 
 The recorded ledger of the reduced case does not break the rule the manifest names. The

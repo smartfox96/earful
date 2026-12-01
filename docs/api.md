@@ -12,6 +12,7 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 
 | Name | `earful` | `earful.livekit` | `earful.pipecat` |
 | --- | --- | --- | --- |
+| `AspectDiff` | yes | | |
 | `BackendError` | yes | yes | yes |
 | `BackendTimeout` | yes | yes | yes |
 | `Case` | | yes | yes |
@@ -19,13 +20,20 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `ClockedSink` | | yes | |
 | `Condition` | | yes | yes |
 | `Context` | | yes | yes |
+| `ContextPolicy` | yes | yes | yes |
 | `ContractFailure` | yes | yes | yes |
+| `DIFF_ASPECTS` | yes | | |
 | `Delay` | | yes | yes |
+| `DiffResult` | yes | | |
 | `Effect` | yes | yes | yes |
 | `Ends` | | | yes |
+| `Expectation` | yes | yes | yes |
+| `ExpectationPredicate` | yes | yes | yes |
 | `Fault` | | yes | yes |
 | `Intent` | | yes | yes |
 | `InvalidRun` | | yes | yes |
+| `MetamorphicFinding` | yes | | |
+| `MetamorphicReport` | yes | | |
 | `Policy` | | yes | yes |
 | `Predicate` | yes | yes | yes |
 | `Reply` | | yes | yes |
@@ -40,12 +48,20 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `WorkersUnavailable` | | yes | yes |
 | `__version__` | yes | | |
 | `check` | yes | | |
+| `compare_ledgers` | yes | | |
+| `context_op` | yes | yes | yes |
 | `cross_check` | | yes | yes |
+| `diff` | | yes | yes |
+| `diff_environments` | yes | | |
+| `diff_runs` | yes | | |
 | `effect` | yes | yes | yes |
 | `effect_tool` | | yes | |
+| `expect` | yes | yes | yes |
 | `explore` | | yes | yes |
 | `keep` | | yes | yes |
 | `ledger_hash` | yes | | |
+| `mark_context` | yes | yes | yes |
+| `metamorphic` | yes | yes | yes |
 | `read_ledger` | yes | | |
 | `replay` | | yes | yes |
 | `reply` | | yes | yes |
@@ -59,26 +75,29 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `witnessed` | | yes | |
 | `write_ledger` | yes | | |
 
-A name in more than one column is one object, imported from any of them. Nine names are
+A name in more than one column is one object, imported from any of them. Eleven names are
 the exception: `Case`, `RunResult`, `Scenario`, `run`, `run_case`, `explore`,
-`cross_check`, `keep` and `replay` are each adapter's own. The six functions among them
-have the same signature in both adapters, and the three classes are described per adapter
-below.
+`cross_check`, `keep`, `replay`, `diff` and `metamorphic` are each adapter's own. The
+eight functions among them have the same signature in both adapters (with `earful.metamorphic`
+dispatching to the scenario's adapter or a custom runner), and the three classes are
+described per adapter below.
 
 ## A scenario
 
 ### `Case` for LiveKit
 
-Everything that defines a run of a LiveKit `AgentSession`. The same case and seed give
+Everything that defines a run of a LiveKit `AgentSession`. Supply either `agent` (a
+no-argument factory returning an `Agent`) or `entrypoint` (an unmodified async
+`entrypoint(ctx)` function or `module:function` reference). The same case and seed give
 the same ledger. `case.check()` raises `ValueError` for a case that contradicts itself,
 and every run calls it first.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `name` | required | Names the case in the ledger and in messages |
-| `agent` | required | Builds the agent under test. Called with no arguments, once for each run: an agent class, or a function that returns an agent |
-| `speeches` | required | The scripted user, a list of `UserSpeech` |
-| `policy` | required | The scripted model: a `ScriptedModel`, or any `Policy` |
+| `agent` | `None` | Builds the agent under test. Called with no arguments, once for each run: an agent class, or a function that returns an agent. Mutually exclusive with `entrypoint` |
+| `speeches` | `[]` | The scripted user, a list of `UserSpeech` |
+| `policy` | `None` | The scripted model: a `ScriptedModel`, or any `Policy` (required to be callable at run time) |
 | `intents` | `[]` | `Intent` declarations. Needed for an intent no declared effect names, or to authorize more than one effect |
 | `effects` | `{}` | Tool name to the `Effect` a call of that tool makes in place of its body |
 | `contracts` | `{}` | Contract id to its policy values, such as `{"L1": {"slack_us": 3_000_000}}` ([`contracts.md`](contracts.md#6-the-seven-contracts)) |
@@ -88,6 +107,7 @@ and every run calls it first.
 | `backend_mode` | `'plain'` | `'plain'` commits every write. `'keyed'` deduplicates a write whose idempotency key has committed |
 | `seconds_per_letter` | `0.06` | How long the scripted voice takes for each letter of a word |
 | `tts_ttfb` | `0.2` | The scripted voice's time to first audio |
+| `context_policy` | `ContextPolicy()` | Declared intentional context transformations for M1 and M2 |
 | `vad_min_speech` | `0.05` | How much speech the scripted VAD hears before it reports the start |
 | `vad_min_silence` | `0.5` | How much silence it hears before it reports the end |
 | `sink_can_pause` | `True` | Whether the audio output says it can pause |
@@ -98,7 +118,12 @@ and every run calls it first.
 | `min_endpointing_delay` | `0.5` | The session's endpointing `min_delay` |
 | `max_endpointing_delay` | `6.0` | The session's endpointing `max_delay` |
 | `drain_delay` | `5.0` | How long the run goes on after the last transcript, or after a hangup. Without a hangup the run then waits, within `drain_timeout`, until the agent is quiet (no tool running, no reply generated or played), every backend write under way has its outcome and every L1 deadline has passed. The session is then asked to finish and close |
-| `drain_timeout` | `30.0` | How long the agent has to fall quiet, and the session to close. Work still running at that point makes the run invalid and is named. An L1 deadline later than it is not waited for (`run-ended`) |
+| `drain_timeout` | `30.0` | How long the agent has to fall quiet, and the session to close. A run that does not settle in time records `stalled` on `run.end` and fails `L1/stalled`. An L1 deadline later than it is not waited for (`run-ended`) |
+| `entrypoint` | `None` | Unmodified async `entrypoint(ctx)` callable or `module:function` reference. Runs inside an in-memory `JobContext` and `Room`, substituting providers (including `RealtimeModel`) in place. Mutually exclusive with `agent` |
+| `room_name` | `'earful-room'` | Virtual room name supplied to `entrypoint(ctx)` |
+| `job_metadata` | `''` | Job metadata string supplied on `ctx.job.metadata` |
+| `participant_identity` | `'caller'` | Identity of the virtual remote participant |
+| `participant_attributes` | `{}` | Attributes dict on the virtual remote participant |
 | `sink` | `ClockedSink` | The class of the audio output. A subclass models a faulty output |
 | `session_kwargs` | `{}` | Further `AgentSession` options, of those [`compatibility.md`](compatibility.md#the-options-earful-models-on-livekit) lists. Any other is refused |
 | `scripted_turns` | `True` | Earful uses separate scripted providers and silence-based turn detection. The result describes the session. Setting this to `False` refuses a session whose turn detector Earful cannot run. |
@@ -106,15 +131,16 @@ and every run calls it first.
 ### `Case` for Pipecat
 
 Everything that defines a run of a Pipecat pipeline
-([`pipecat.md`](pipecat.md#a-first-scenario)). The fields `name` to `tts_ttfb`, and the
-two `drain` fields, mean what they mean for LiveKit.
+([`pipecat.md`](pipecat.md#a-first-scenario)). Supply either `bot` or `entrypoint`. The
+fields `name` to `context_policy`, and the two `drain` fields, mean what they mean for
+LiveKit.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `name` | required | Names the case in the ledger and in messages |
-| `bot` | required | The application. Called once for each run with Earful's model service: it registers its function handlers there and returns the `LLMContext` the bot starts with |
-| `speeches` | required | The scripted user |
-| `policy` | required | The scripted model |
+| `bot` | `None` | The application. Called once for each run with Earful's model service: it registers its function handlers there and returns the `LLMContext` the bot starts with. Mutually exclusive with `entrypoint` |
+| `speeches` | `[]` | The scripted user |
+| `policy` | `None` | The scripted model (required to be callable at run time) |
 | `intents` | `[]` | `Intent` declarations |
 | `effects` | `{}` | Function name to the `Effect` a call of that function makes in its place |
 | `contracts` | `{}` | Contract id to its policy values |
@@ -124,14 +150,18 @@ two `drain` fields, mean what they mean for LiveKit.
 | `backend_mode` | `'plain'` | `'plain'` or `'keyed'` |
 | `seconds_per_letter` | `0.06` | How long the scripted voice takes for each letter of a word |
 | `tts_ttfb` | `0.2` | The scripted voice's time to first audio |
+| `context_policy` | `ContextPolicy()` | Declared intentional context transformations for M1 and M2 |
 | `vad_start_secs` | `0.2` | Pipecat's `VADParams.start_secs`, for the scripted VAD |
 | `vad_stop_secs` | `0.2` | Pipecat's `VADParams.stop_secs`, for the scripted VAD |
 | `tts_word_timestamps` | `False` | Whether the scripted voice sends the time each word starts |
 | `user_speech_timeout` | `0.6` | The timeout of `SpeechTimeoutUserTurnStopStrategy`. A pipeline of the case's own has to be built with the same value |
 | `user_turn_stop_timeout` | `5.0` | The user aggregator's `user_turn_stop_timeout`, held to the same rule |
 | `drain_delay` | `5.0` | How long the run goes on after the last transcript, or after a hangup. Without a hangup the run then waits as on LiveKit, and the pipeline is sent an `EndFrame` |
-| `drain_timeout` | `30.0` | How long the bot has to fall quiet, and the pipeline to end. Work still running at that point makes the run invalid and is named |
+| `drain_timeout` | `30.0` | How long the bot has to fall quiet, and the pipeline to end. A run that does not settle in time records `stalled` on `run.end` and fails `L1/stalled` |
 | `pipeline` | `None` | A function from `Ends` to the pipeline's processors in order, or to a `Pipeline` of them. `None` runs Earful's standard seven ([`pipecat.md`](pipecat.md#your-own-pipeline)) |
+| `entrypoint` | `None` | Unmodified async `run_bot(transport, runner_args)` (or 1-arg `run_bot(transport)`) callable or `module:function` reference. Virtualizes transport, STT/LLM/TTS, VAD, turn analyzer and `OpenAIRealtimeLLMService` in place. Mutually exclusive with `bot` |
+| `runner_args_body` | `{}` | Initial `runner_args.body` payload passed to `entrypoint` |
+| `session_id` | `'earful-session'` | Session identifier supplied on `runner_args.session_id` |
 
 ### `UserSpeech`
 
@@ -172,14 +202,40 @@ A provider delay declared as data, in place of what the scenario's code asks for
 
 ### `Fault`
 
-A fault declared for one backend write
+A fault declared for one backend write or provider event
 ([`search.md`](search.md#faults) says what each does).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `of` | required | `'backend.error'`, `'backend.timeout'` or `'backend.drop'` |
-| `nth` | required | Which backend write, counted from 1 |
-| `seconds` | `None` | How long the caller waits before it is told of a timeout. Required for a timeout or a drop, and refused for an error |
+| `of` | required | Backend: `'backend.error'`, `'backend.timeout'`, `'backend.drop'`. Provider: `'stt.trailing_interim'`, `'stt.revise'`, `'tts.drop_word_events'`, `'tts.reconnect_delay'`, `'turn.early_eou'`, `'turn.late_eou'` |
+| `nth` | required | Which occurrence, counted from 1 |
+| `seconds` | `None` | Fault timing parameter in seconds (caller wait for backend timeout/drop, offset or delay for provider faults). Refused for `'backend.error'`, optional for `'tts.drop_word_events'` |
+
+### `ContextPolicy`, `mark_context` and `context_op`
+
+Declares intentional transformations an application makes to its model context so M1 and
+M2 distinguish them from unintended corruption (`undeclared-context-transform`).
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `window` | `'all'` | `'all'` keeps every turn; `'sliding'` permits evicting older turns |
+| `min_kept_turns` | `1` | Minimum delivered user turns retained when `window='sliding'` |
+| `allow_system_injections` | `True` | Whether injected system/developer messages beyond item 0 are allowed |
+| `allow_synthetic_turns` | `False` | Whether uncorrelated user or assistant messages are allowed |
+| `allow_synthetic_tools` | `False` | Whether tool call/result items without matching model/tool events are allowed |
+| `redact_patterns` | `()` | Sequence of `(regex_pattern, replacement)` pairs applied before M1/M2 text comparison |
+| `compact_tool_outputs` | `False` | Whether modified/compacted tool result text is accepted by M2 rule d |
+| `handoff` | `'inherit'` | `'inherit'` expects shared context across handoffs; `'fresh_allowed'` permits fresh contexts on handoff |
+
+```python
+def mark_context(items, *, reason="custom"): ...
+def context_op(reason="custom"): ...
+```
+
+`mark_context` annotates one or more chat items in place and returns them unchanged so it
+can be used inline when mutating a context. `context_op` is a context manager that marks
+context edits made within its block. Both attach `reason` as `context_op` on the recorded
+ledger item.
 
 ### `Scenario`
 
@@ -460,7 +516,8 @@ def explore(
         "backend.latency",
         "user.hangup",
     ),
-    faults=("backend.error", "backend.timeout", "backend.drop"),
+    faults=None,
+    fault_profile=None,
     pairs=False,
     profiles=0,
     speeches=None,
@@ -471,6 +528,8 @@ def explore(
     delay_limit_us=10000000,
     wait_us=1000000,
     stretch_us=1500000,
+    expect=(),
+    metamorphic=False,
 ): ...
 ```
 
@@ -483,7 +542,8 @@ Searches a scenario for the timings and faults at which it breaks a contract
 | `seed` | The seed of the scenario as written, 0 when left out. A case given as `data` holds its own, and a different `seed` with it is refused |
 | `workers` | Worker processes to run the cases in. 0 runs them in this process, and more needs a scenario that can be imported ([`testing.md`](testing.md#6-where-a-scenario-lives)). Left out, a scenario that can be imported gets one per processor, or what `EARFUL_WORKERS` says, and this process where workers cannot start |
 | `variables` | The kinds of time to move. `'speech.end'` and `'speech.stt_delay'` can be added |
-| `faults` | The faults to add to each backend write |
+| `faults` | Explicit sequence of faults to inject (`None` selects `fault_profile` or `'backend'` defaults) |
+| `fault_profile` | Named fault set: `'backend'` (default), `'providers'`, or `'all'` |
 | `pairs` | Also try two changes at once |
 | `profiles` | How many seeded redraws of the provider delays to move the speeches under, 0 or more |
 | `speeches` | The indices of the speeches to move, from 0. `None` moves every one. An index the case does not have raises `ValueError` |
@@ -494,11 +554,110 @@ Searches a scenario for the timings and faults at which it breaks a contract
 | `delay_limit_us` | The longest a delay or a wait is made ([`search.md`](search.md#3-the-boundary-scheduler)) |
 | `wait_us` | How long the caller of a write with a timeout or a drop waits |
 | `stretch_us` | How long `pairs` makes a slow write or generation, up to `delay_limit_us`. 0 makes none slow |
+| `expect` | Sequence of `Expectation` objects evaluated on every candidate alongside the seven contracts |
+| `metamorphic` | `True` (or a sequence of relation names) to also run zero-config metamorphic checks on the scenario |
 
 It raises `ValueError` for an unknown variable or fault, for a negative wait or stretch,
 for a delay limit below 1, for a negative `workers`, for
 `workers` with a scenario that cannot be imported, and for a case that cannot be run as
 given. It raises `WorkersUnavailable` where worker processes cannot be used.
+
+### `metamorphic`
+
+```python
+def metamorphic(
+    source,
+    *,
+    data=None,
+    seed=None,
+    relations=("noise-invariance", "retry-idempotency"),
+    shrink=True,
+    max_runs=None,
+    wait_us=1000000,
+): ...
+```
+
+Runs zero-config metamorphic relations (`'noise-invariance'` and `'retry-idempotency'`) on
+a scenario and returns a `MetamorphicReport` containing a `MetamorphicFinding` per
+relation (with `predicate`, `status`, `reasons`, `case`, `minimal`, `windows`, `steps` and
+`candidates_tried`). `earful.metamorphic` accepts either a scenario (dispatching to its
+adapter) or `(case_dict, run_fn)`.
+
+### `diff`, `compare_ledgers`, `diff_runs` and `diff_environments`
+
+```python
+def diff(
+    source_a,
+    source_b,
+    *,
+    data=None,
+    seed=None,
+    aspects=("effects",),
+    variables=(
+        "speech.position",
+        "llm.ttft",
+        "llm.duration",
+        "tts.ttfb",
+        "backend.latency",
+        "user.hangup",
+    ),
+    faults=(),
+    max_runs=None,
+    shrink=True,
+): ...
+def compare_ledgers(events_a, events_b, *, aspects=("effects",)): ...
+def diff_runs(
+    case,
+    run_a,
+    run_b,
+    *,
+    aspects=("effects",),
+    variables=(
+        "speech.position",
+        "llm.ttft",
+        "llm.duration",
+        "tts.ttfb",
+        "backend.latency",
+        "user.hangup",
+    ),
+    faults=(),
+    offsets_us=(-10000, 0, 10000),
+    wait_us=1000000,
+    max_runs=None,
+    shrink=True,
+    label_a="A",
+    label_b="B",
+): ...
+def diff_environments(
+    scenario,
+    env_a,
+    env_b,
+    *,
+    case=None,
+    seed=0,
+    aspects=("effects",),
+    variables=(
+        "speech.position",
+        "llm.ttft",
+        "llm.duration",
+        "tts.ttfb",
+        "backend.latency",
+        "user.hangup",
+    ),
+    faults=(),
+    offsets_us=(-10000, 0, 10000),
+    wait_us=1000000,
+    max_runs=None,
+    shrink=True,
+): ...
+```
+
+Compares two implementations, two recorded ledgers, or two Python interpreters across any
+subset of `DIFF_ASPECTS` (`('effects', 'spoken', 'liveness', 'verdicts', 'memory')`).
+`compare_ledgers` returns a list of `AspectDiff` (`aspect`, `detail`); `diff`, `diff_runs`
+and `diff_environments` return a `DiffResult` (`diverged`, `aspects`, `label_a`,
+`label_b`, `original_diverged`, `differences`, `found_case`, `minimal_case`, `steps`,
+`windows`, `candidates_tried`, `runs_a`, `runs_b`, `errors`, `describe()`, `to_json()`).
 
 ### `WorkersUnavailable`
 
@@ -553,9 +712,12 @@ What the checker returns for one ledger.
 | `session_scope` | What the LiveKit ledger records about the scripted session. Empty when the header does not identify one. |
 | `valid` | Whether the run is valid evidence |
 | `invalid` | Why it is not. An invalid run has no results |
-| `results` | Contract id to its result: `outcome`, `policy`, `verdicts` and `notes` |
-| `reading` | The reading taken, utterance to model call ([`contracts.md`](contracts.md#25-when-the-ledger-allows-more-than-one-reading)) |
-| `readings` | How many readings the ledger allows |
+| `results` | Contract id to its result: `outcome`, `policy`, `verdicts` and `notes` (plus `"expect"` when custom expectations were checked) |
+| `tool_errors` | Lines naming exceptions raised inside witnessed tools |
+| `app_errors` | Lines naming exceptions that escaped application code outside witnessed tools (`app.raised`) |
+| `unheard` | Speeches whose audio reached no active recognizer |
+| `pending` | Application tasks and timers still running when the run ended |
+| `unapplied` | Declared effects, delays and faults the run never reached |
 | `outcome` | A method: the outcome of one contract |
 | `outcomes` | A method: contract id to outcome |
 | `failures` | Every failed `Verdict`. Empty for an invalid run, which has no verdicts: read `valid` first, or use `assert_contracts`, which fails on an invalid run |
@@ -564,7 +726,7 @@ What the checker returns for one ledger.
 | `lines` | A method: the report as lines of text |
 | `unjudged` | A method: each contract of those named that has no pass or fail, and why |
 | `assert_contracts` | A method: as on a `RunResult`. It also raises for an invalid run |
-| `to_json` | A method: the report as plain data (`earful.report/2`) |
+| `to_json` | A method: the report as plain data (`earful.report/3`) |
 
 An outcome is `'pass'`, `'fail'`, `'unobservable'` (evidence lost) or `'not_exercised'`
 (nothing to judge) ([`contracts.md`](contracts.md#5-verdicts)).
@@ -583,17 +745,27 @@ The outcome of one contract for one instance.
 | `evidence` | The `seq` of every event the verdict rests on |
 | `witnesses` | The sources of those events |
 | `measures` | What was measured |
-| `flags` | Qualifications, such as `reading_split` |
+| `flags` | Qualifications, such as `judged_on_final_history` or `silenced_by_a_tool` |
 
 ### `ContractFailure`
 
 An `AssertionError`, raised by `assert_contracts`. Its text is the report.
 
-### `Predicate`
+### `Predicate`, `expect`, `Expectation` and `ExpectationPredicate`
 
-A contract rule that a run breaks: `Predicate("A2", "rule")`.
+A `Predicate` names a contract rule that a run breaks: `Predicate("A2", "rule")`.
 `Predicate.parse("A2/rule")` gives the same and raises `ValueError` for a rule no
 contract has. `str` of one is `CONTRACT/RULE`.
+
+`expect` builds named temporal properties (`Expectation(name, formula)`) over ledger
+events, using selectors (`expect.event`, `expect.user_speech`, `expect.model_call`,
+`expect.tool_call`, `expect.effect_committed`, `expect.word_played`,
+`expect.sink_audible`, `expect.agent_state`) and combinators (`expect.always`,
+`expect.never`, `expect.eventually`, `expect.within`, `expect.before`,
+`expect.previously`, `expect.henceforth`, `expect.holds_until`, plus `&`, `|`, `~`,
+`>>`). Pass expectations to `check(events, expect=[...])` or
+`explore(..., expect=[...])`. `ExpectationPredicate` adapts an `Expectation` into a
+searchable `Predicate` named `expect/<name>`.
 
 ### `Exploration`
 
@@ -617,6 +789,7 @@ What `explore` returns.
 | `unread` | The runs made to find where to put things that could not be judged, each with its `run` (which one) and its `outcome` |
 | `unreadable` | How many of those raised or were not valid evidence |
 | `no_verdict` | Whether the search cannot pass whatever it found: `nothing_judged`, `errored`, `unreadable`, or not `complete` |
+| `metamorphic` | The `MetamorphicReport` when `explore(..., metamorphic=True)` ran, or `None` |
 
 A `Break` has the `predicate`, how many `candidates` break it, whether it breaks
 `everywhere`, what was `changed`, its `windows`, an `example` case as data with `what`
@@ -657,17 +830,18 @@ the methods `lines()` and `to_json()`.
 ## Ledgers without a framework
 
 ```python
-def check(events) -> Report: ...
+def check(events, *, expect=()) -> Report: ...
 def read_ledger(path): ...
 def write_ledger(events, path, *, normalized=False): ...
 def ledger_hash(events) -> str: ...
 ```
 
-`check` judges every contract against one ledger, given as its list of events. An invalid
-run gives a report with no results. It raises `PolicyError`, a `ValueError`, for a policy
-value its contract does not define. `read_ledger` reads a ledger file, one event for each
-line. `write_ledger` writes one, and `normalized=True` writes the form that is hashed.
-`ledger_hash` is the SHA-256 of that form.
+`check` judges every contract (and any `Expectation`s in `expect`) against one ledger,
+given as its list of events. An invalid run gives a report with no results. It raises
+`PolicyError`, a `ValueError`, for a policy value its contract does not define.
+`read_ledger` reads a ledger file, one event for each line. `write_ledger` writes one, and
+`normalized=True` writes the form that is hashed. `ledger_hash` is the SHA-256 of that
+form.
 
 ```python
 from earful import check, read_ledger
@@ -765,7 +939,9 @@ application still running at the end is named on a `left running` line, and unde
 | `--case FILE` | Search from a saved case |
 | `--seed N` | The seed. Default 0, or the one the case holds: a different one is refused |
 | `--variables A,B` | The kinds of time to move, or `none` |
-| `--faults A,B` | The faults to add to each backend write, or `none` |
+| `--faults A,B` | The faults to add, or `none` |
+| `--fault-profile PROFILE` | Named fault set: `backend` (default), `providers`, or `all` |
+| `--metamorphic` | Also run zero-config metamorphic sweeps (`noise-invariance`, `retry-idempotency`) |
 | `--pairs` | Also try two changes at once |
 | `--profiles N` | Seeded provider-timing profiles |
 | `--no-words` | The end of a played word is not a boundary |
@@ -804,6 +980,26 @@ real one.
 | `--tolerance-ms MS` | How far an event may be from its virtual time. Default 100 |
 | `--words N` | Words a segment that was cut short may differ by. Default 1 |
 | `--out DIR` | Write every run's ledger there |
+| `--json` | The result as JSON |
+
+### `earful diff`
+
+`earful diff SCENARIO SCENARIO_B` searches two scenarios for behavioral divergence,
+`earful diff LEDGER_A LEDGER_B` compares two recorded ledgers, and
+`earful diff SCENARIO --env-a PYTHON --env-b PYTHON` compares one scenario across two
+Python environments (such as two framework releases).
+
+| Option | Meaning |
+| --- | --- |
+| `--env-a PYTHON` | First Python interpreter for a cross-environment diff |
+| `--env-b PYTHON` | Second Python interpreter for a cross-environment diff |
+| `--case FILE` | Start from a saved case (`earful.case/1`) |
+| `--seed N` | Seed of the runs. Default 0 |
+| `--aspects A,B` | Aspects to compare: `effects` (default), `spoken`, `liveness`, `verdicts`, `memory` |
+| `--variables A,B` | Kinds of time to search, or `none` |
+| `--faults A,B` | Faults to inject during search. Default `none` |
+| `--max-runs N` | Maximum runs per side |
+| `--no-shrink` | Do not shrink a discovered divergence |
 | `--json` | The result as JSON |
 
 ### `earful report`

@@ -72,13 +72,13 @@ def test_minor_version_must_be_a_nonnegative_integer(ledger, minor):
 
 def test_a_ledger_cannot_mix_minor_versions(ledger):
     events = copy.deepcopy(ledger)
-    events[1]["schema_minor"] = events[0]["schema_minor"] + 1
+    events[1]["schema_minor"] = events[0].get("schema_minor", 0) + 1
     assert any("schema_minor differs" in error for error in validate(events))
 
 
 def test_unknown_major_versions_and_missing_required_fields_are_rejected(ledger):
     events = copy.deepcopy(ledger)
-    events[0]["schema"] = "earful.ledger/2"
+    events[0]["schema"] = "earful.ledger/3"
     assert validate(events)
     data = _case()
     data["schema"] = "earful.case/2"

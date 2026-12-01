@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..outcome import decide
@@ -13,12 +13,11 @@ from .contracts import DECLARED
 if TYPE_CHECKING:
     from ..predicate import Predicate
 
-CONTRACTS = "earful.contracts/2"
-REPORT = "earful.report/2"
+CONTRACTS = "earful.contracts/3"
+REPORT = "earful.report/3"
 
 PASS, FAIL, UNOBSERVABLE, NOT_EXERCISED = "pass", "fail", "unobservable", "not_exercised"
 _SEVERITY = {NOT_EXERCISED: 0, PASS: 0, UNOBSERVABLE: 1, FAIL: 2}  # from best to worst
-SPLIT = "reading_split"  # the flag on a verdict that another reading makes worse
 
 Event = dict[str, Any]
 
@@ -34,8 +33,6 @@ CODES: dict[str, str] = {
     "no-reply-under-way": NOTHING,
     "no-interruption-point": NOTHING,
     "outside-backend": LOST,
-    "audio-unattributed": LOST,
-    "readings-over-cap": LOST,
     "word-start-unknown": LOST,
     "memory-unaligned": LOST,
     "handoff-context": LOST,
@@ -43,6 +40,7 @@ CODES: dict[str, str] = {
     "no-stable-text": LOST,
     "tool-unwitnessed": LOST,
     "work-pending": LOST,
+    "undeclared-context-transform": LOST,
 }
 MISSING: dict[str, tuple[str, ...]] = {name: c.codes for name, c in DECLARED.items()}
 
@@ -83,7 +81,13 @@ def allowed(allow: Iterable[Predicate | str] | str) -> set[str]:
     """The rules a caller lets break, each as ``CONTRACT/RULE`` text.
     Raises ``ValueError`` for a rule that does not exist."""
     names = [allow] if isinstance(allow, str) else [str(one) for one in allow]
-    return {"/".join(parse_rule(name)) for name in names}
+    out: set[str] = set()
+    for name in names:
+        if name.startswith("expect/") and len(name) > len("expect/"):
+            out.add(name)
+        else:
+            out.add("/".join(parse_rule(name)))
+    return out
 
 
 def required(require: Iterable[str] | str) -> list[str]:
@@ -158,15 +162,14 @@ class Report:
     valid: bool
     invalid: tuple[str, ...]  # why the run yields no verdicts; empty when valid
     results: dict[str, ContractResult]
-    # utterance -> model call for each ambiguous text, and how many such readings exist.
-    reading: dict[int, int] = field(default_factory=dict)
-    readings: int = 1
     schema: str = REPORT
     contracts: str = CONTRACTS
     session_scope: str = ""
     tool_errors: tuple[str, ...] = ()
+    app_errors: tuple[str, ...] = ()  # exceptions escaping application code outside tools
+    unheard: tuple[str, ...] = ()  # speeches whose audio reached no active recognizer
     pending: tuple[str, ...] = ()  # the application's work still running at the end
-    unapplied: tuple[str, ...] = ()  # declared delays and faults the run never reached
+    unapplied: tuple[str, ...] = ()  # declared effects, delays and faults the run never reached
 
     def outcome(self, contract: str) -> str:
         return self.results[contract].outcome
@@ -182,7 +185,7 @@ class Report:
 
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
-        for name in ("tool_errors", "pending", "unapplied"):
+        for name in ("tool_errors", "app_errors", "unheard", "pending", "unapplied"):
             if not data[name]:
                 del data[name]
         if not self.session_scope:
@@ -209,6 +212,8 @@ class Report:
         """The report as text: one line per contract and per verdict that is not a plain pass."""
         out = [self.session_scope] if self.session_scope else []
         out.extend(self.tool_errors)
+        out.extend(self.app_errors)
+        out += [f"unheard  {line}" for line in self.unheard]
         out += [f"unapplied  {line}" for line in self.unapplied]
         out += [f"left running  {name}" for name in self.pending]
         if not self.valid:
@@ -344,37 +349,3 @@ def result(
     outcomes = {v.outcome for v in verdicts}
     outcome = next((o for o in (FAIL, UNOBSERVABLE, PASS) if o in outcomes), NOT_EXERCISED)
     return ContractResult(contract, outcome, asdict(policy), tuple(verdicts), tuple(notes))
-
-
-def split(
-    reported: dict[str, ContractResult], checked: list[dict[str, ContractResult]]
-) -> dict[str, ContractResult]:
-    """Flag each verdict of ``reported`` that another reading in ``checked`` makes worse."""
-
-    def marked(v: Verdict) -> Verdict:
-        worse = any(
-            other.instance == v.instance and _SEVERITY[other.outcome] > _SEVERITY[v.outcome]
-            for results in checked
-            for other in results[v.contract].verdicts
-        )
-        return replace(v, flags=(*v.flags, SPLIT)) if worse else v
-
-    def unseen(r: ContractResult) -> list[str]:
-        judged = [v.instance for v in r.verdicts]
-        notes: list[str] = []
-        for results in checked:
-            for other in results[r.contract].verdicts:
-                if other.outcome == PASS or other.instance in judged:
-                    continue
-                what = ", ".join(f"{key} {value}" for key, value in sorted(other.instance.items()))
-                note = f"another reading judges {what}, which this one does not: {other.outcome}"
-                if note not in notes:
-                    notes.append(note)
-        return notes
-
-    return {
-        name: replace(
-            r, verdicts=tuple(marked(v) for v in r.verdicts), notes=(*r.notes, *unseen(r))
-        )
-        for name, r in reported.items()
-    }

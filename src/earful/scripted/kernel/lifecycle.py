@@ -71,6 +71,13 @@ class _Ending:
         if not self.run.errors:
             self.error(message)
 
+    def stalled(self, message: str) -> None:
+        """The conversation stalled before settling: valid evidence for L1/stalled."""
+        self.stuck = True
+        if not self.run.errors and not self.run.stalled:
+            self.run.stalled = True
+            self.run.stalled_reason = message
+
     async def start(self) -> bool:
         started, closed = await within(self.ports.start(), self.timeout)
         if not started:
@@ -129,9 +136,11 @@ class _Ending:
                 return
             if not quieted.done() and self.busy():
                 doing = self.doing()
-                self.stopped(
-                    f"the agent was still busy {self.timeout:g} s after the scenario: {doing}"
-                )
+                msg = f"the agent was still busy {self.timeout:g} s after the scenario: {doing}"
+                if livelocked(loop):
+                    self.stopped(msg)
+                else:
+                    self.stalled(msg)
                 return
             if not await self.writes(settle_by - loop.time()):
                 return
@@ -163,10 +172,13 @@ class _Ending:
             await asyncio.wait({self.closed}, timeout=self.timeout)
         if not self.closed.done():
             doing = self.doing()
-            self.stopped(
-                f"the framework did not end within {self.timeout:g} s after the scenario"
-                + (f": {doing}" if doing else "")
+            msg = f"the framework did not end within {self.timeout:g} s after the scenario" + (
+                f": {doing}" if doing else ""
             )
+            if livelocked(asyncio.get_running_loop()):
+                self.stopped(msg)
+            else:
+                self.stalled(msg)
 
 
 async def drive(case: Case, drain: DrainOptions, run: RunContext, ports: RunPorts) -> Ended | None:

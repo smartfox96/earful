@@ -36,5 +36,5 @@ if CLOSE_AWAITS_THE_TOOL:
     # The close waits for the tool, which waits for the close: the tool never finishes.
     DEFECT = invalid("end_call")
 else:
-    # The session takes 7 s to close, and the turn is held to a reply that never plays.
-    DEFECT = judged(L1="milestone 2, milestone 3")
+    # The session takes 7 s to close without making the reply audible.
+    DEFECT = judged(L1="milestone 3")

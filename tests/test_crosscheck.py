@@ -167,6 +167,8 @@ def remembered(words):
             for item in event["data"].get("items", []):
                 if item.get("role") == "assistant" and item.get("interrupted"):
                     item["text"] = " ".join(item["text"].split()[:-words])
+                    for part in item.get("parts", ()):
+                        part["to"] = min(part["to"], len(item["text"]))
 
     return change
 

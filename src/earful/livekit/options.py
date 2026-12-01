@@ -10,7 +10,17 @@ import livekit.agents as lk
 from livekit.agents.utils import is_given
 
 from . import seams
-from .application import realtime_provider_refusal
+
+
+def realtime_provider_refusal(provider: object) -> str:
+    if seams.is_realtime_model(provider):
+        model = type(provider)
+        return (
+            f"{model.__module__}.{model.__qualname__} is a speech-to-speech model. "
+            "Earful runs a separate recognizer, model and voice."
+        )
+    return ""
+
 
 # AgentSession options a case passes in session_kwargs as they are. The header lists them.
 PASSED = {

@@ -7,7 +7,7 @@ import itertools
 from dataclasses import dataclass
 from typing import Any
 
-from .checker import _judge
+from .checker import judge
 from .checker.report import broken_rules
 from .ledger import session_scope
 from .schema import validity
@@ -271,7 +271,7 @@ def _effects(virtual: list[Event], real: list[Event]) -> list[Difference]:
 
 
 def _broken(events: list[Event]) -> tuple[str, ...]:
-    _reading, _readings, results = _judge(events)
+    results = judge(events)
     return tuple(broken_rules(v for result in results.values() for v in result.failures))
 
 

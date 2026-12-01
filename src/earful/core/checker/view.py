@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
-from .attribution import Reading, candidates, possible_readings
+from ..context_policy import ContextPolicy
+from .memory import Holds, holds
+from .playing import Playing
 from .records import (
     Effect,
     Event,
@@ -16,26 +19,24 @@ from .records import (
     Spoken,
     ToolInvocation,
     Utterance,
-    could_be,
     unseeded,
 )
 
-MAX_READINGS = 512
+
+@dataclass(frozen=True)
+class Shown:
+    """One model context or the final history, with what it holds read by id."""
+
+    label: str
+    event: Event
+    items: list[dict[str, Any]]
+    holds: Holds
+    call: int | None = None  # None for history.final
 
 
-def readings(events: list[Event]) -> list[Reading]:
-    return possible_readings(events, MAX_READINGS)
-
-
-class View:
-    def __init__(self, events: list[Event], reading: Reading | None = None) -> None:
+class View(Playing):
+    def __init__(self, events: list[Event]) -> None:
         self.events = events
-        self.reading = reading or {}
-        # Replies that some ambiguous text could be: what is said of them rests on a reading.
-        self.read_calls: set[int] = set()
-        could_be = candidates(events)
-        # Ambiguous texts and no reading of them: there were more readings than the cap.
-        self.capped: set[int] = set(could_be) if could_be and not self.reading else set()
         self.header = events[0]["data"]
         self.scenario = self.header["scenario"]
         self.session = self.scenario["session"]
@@ -48,6 +49,15 @@ class View:
         self.pending: list[str] = (
             list(self.end["data"].get("pending", ())) if self.end["kind"] == "run.end" else []
         )
+        self.stalled: bool = (
+            bool(self.end["data"].get("stalled")) if self.end["kind"] == "run.end" else False
+        )
+        self.stalled_reason: str | None = (
+            self.end["data"].get("stalled_reason") if self.end["kind"] == "run.end" else None
+        )
+        self.context_policy: ContextPolicy = ContextPolicy.from_json(
+            self.scenario.get("context_policy")
+        )
         self.origin: Event | None = None
         self.hangup: Event | None = None
         self.calls: dict[int, ModelCall] = {}
@@ -56,6 +66,8 @@ class View:
         self.tools: dict[int, ToolInvocation] = {}
         self.effects: dict[int, Effect] = {}
         self.commands: list[Event] = []
+        self.commits: list[Event] = []
+        self.raised: list[Event] = []
         self.history: Event | None = None
         self.seeded: list[dict[str, Any]] = [dict(i) for i in self.scenario.get("history", [])]
         self.intents: dict[str, dict[str, Any]] = {
@@ -84,12 +96,8 @@ class View:
                     self.request_of[tool_call["call_id"]] = self.calls[d["call"]]
                     self.asked[tool_call["call_id"]] = tool_call
             elif kind == "tts.synthesized":
-                call = d["call"]
-                if d["attribution"] == "ambiguous":
-                    call = self.reading.get(d["utterance"])
-                    self.read_calls |= set(could_be[d["utterance"]]) if call is not None else set()
                 self.utterances[d["utterance"]] = Utterance(
-                    d["utterance"], e, call, d["attribution"], d["text"].split(), d["stamps"]
+                    d["utterance"], e, d["call"], d["part"], d["text"].split(), d["stamps"]
                 )
             elif kind == "playout.started":
                 self._segment(d["segment"]).started = e
@@ -112,6 +120,10 @@ class View:
                 self.effects[d["request"]].outcome = e
             elif kind == "effect.timed_out":
                 self.effects[d["request"]].timed_out = e
+            elif kind == "memory.committed":
+                self.commits.append(e)
+            elif kind == "app.raised":
+                self.raised.append(e)
             elif kind == "history.final":
                 self.history = e
 
@@ -156,37 +168,81 @@ class View:
         return [c for c in self.calls.values() if c.words]
 
     @cached_property
+    def parts_of(self) -> dict[int, list[Utterance]]:
+        """Model call -> its synthesized utterances, in part order."""
+        by_call: dict[int, list[Utterance]] = {}
+        for u in self.utterances.values():
+            if u.call is not None:
+                by_call.setdefault(u.call, []).append(u)
+        for parts in by_call.values():
+            parts.sort(key=lambda u: (u.part, u.utterance))
+        return by_call
+
+    @cached_property
     def spoken(self) -> list[Spoken]:
         out = [
-            Spoken(f"reply {c.call}", {"reply": c.call}, c.words, c.answer, c.call)
+            Spoken(
+                f"reply {c.call}",
+                {"reply": c.call},
+                c.words,
+                c.answer,
+                c.call,
+                list(self.parts_of.get(c.call, ())),
+            )
             for c in self.replies
         ]
         out += [
-            Spoken(f"utterance {u.utterance}", {"utterance": u.utterance}, u.words, u.event, None)
+            Spoken(
+                f"utterance {u.utterance}",
+                {"utterance": u.utterance},
+                u.words,
+                u.event,
+                None,
+                [u],
+            )
             for u in self.utterances.values()
-            if u.attribution == "none" and u.words
+            if u.call is None and u.words
         ]
         return sorted(out, key=lambda item: item.born["seq"])
 
-    def end_us(self, item: Spoken, utterance: Utterance | None, words: int) -> int:
+    @cached_property
+    def spoken_by_key(self) -> dict[str, Spoken]:
+        return {item.key: item for item in self.spoken}
+
+    def end_us(self, item: Spoken, words: int) -> int:
         """Microseconds of audio in the first ``words`` words; unsynthesized words are estimated."""
-        if utterance is not None:
-            d = utterance.event["data"]
-            samples, rate = d["word_samples"], d["sample_rate"]
-            known = -(-sum(samples[:words]) * 1_000_000 // rate)
-        else:
-            samples, known = [], 0
+        left = words
+        known = 0
+        taken = 0
+        for part in item.parts:
+            if left <= 0:
+                break
+            d = part.event["data"]
+            samples = d["word_samples"][:left]
+            known += -(-sum(samples) * 1_000_000 // d["sample_rate"])
+            taken += len(samples)
+            left -= len(samples)
         per_letter = self.providers["tts"]["seconds_per_letter_us"]
-        rest = item.words[len(samples) : words]
+        rest = item.words[taken:words]
         return known + sum((sum(ch.isalnum() for ch in word) or 1) * per_letter for word in rest)
 
     def audio_us(self, call: ModelCall) -> int:
         """Microseconds of audio in a reply: as synthesized, else estimated."""
-        utterance = next((u for u in self.utterances.values() if u.call == call.call), None)
-        if utterance is not None:
-            return utterance.audio_us
+        parts = self.parts_of.get(call.call)
+        if parts:
+            return sum(part.audio_us for part in parts)
         per_letter = self.providers["tts"]["seconds_per_letter_us"]
         return sum((sum(ch.isalnum() for ch in word) or 1) * per_letter for word in call.words)
+
+    def agent_of(self, event: Event) -> str | None:
+        """The active agent class name for a model request or response, if known."""
+        if event["kind"] == "llm.request":
+            agent = event["data"].get("agent")
+            return agent if isinstance(agent, str) else None
+        if event["kind"] == "llm.response":
+            call = self.calls.get(event["data"]["call"])
+            return self.agent_of(call.request) if call is not None else None
+        return None
 
     @cached_property
     def witnessed_tools(self) -> set[str]:
@@ -257,6 +313,20 @@ class View:
         return sorted((s for s in self.speeches if s.final), key=lambda s: s.delivery["seq"])
 
     @cached_property
+    def unheard(self) -> list[Speech]:
+        """Speeches with words that no recognizer heard: the framework or application did not
+        deliver audio to an active recognizer."""
+        if self.origin is None:
+            return []
+        ended = (self.history or self.end)["t_us"]
+        delay = {s["speech"]: s["stt_delay_us"] for s in self.scenario["speeches"]}
+        return [
+            s
+            for s in self.speeches
+            if s.words and s.final is None and s.end + delay[s.index] <= ended
+        ]
+
+    @cached_property
     def handoffs(self) -> list[Event]:
         return sorted(
             (
@@ -270,205 +340,39 @@ class View:
         )
 
     @cached_property
-    def contexts(self) -> list[tuple[str, Event, list[dict[str, Any]]]]:
-        """Each model context, then the final chat history, as ``(label, event, items)``, each
-        without the history the agent started with."""
-        out = [(f"call {c.call}", c.request, c.items) for c in self.calls.values()]
+    def committed(self) -> list[Shown]:
+        """Each assistant message recorded at its public framework commit hook."""
+        out: list[Shown] = []
+        for idx, event in enumerate(self.commits, 1):
+            items = [event["data"]["item"]]
+            out.append(Shown(f"commit {idx}", event, items, holds(items), None))
+        return out
+
+    @cached_property
+    def contexts(self) -> list[Shown]:
+        """Each model context, then the final chat history, without starting seeded items."""
+        out: list[Shown] = []
+        for c in self.calls.values():
+            items = c.items
+            out.append(Shown(f"call {c.call}", c.request, items, holds(items), c.call))
         if self.history is not None:
             items = unseeded(self.history["data"]["items"], self.seeded)
-            out.append(("final history", self.history, items))
+            out.append(Shown("final history", self.history, items, holds(items), None))
         return out
-
-    @cached_property
-    def stamp_owner(self) -> dict[int, tuple[int, int]]:
-        """stamp -> (utterance, word index)."""
-        return {
-            stamp: (u.utterance, index)
-            for u in self.utterances.values()
-            for index, stamp in enumerate(u.stamps)
-        }
-
-    def asked_to_pause(self, paused: Event, resumed: Event | None) -> bool:
-        """Whether the output had been asked to pause at some time during this silence."""
-        asked, until = False, resumed["seq"] if resumed else self.end["seq"]
-        for e in self.commands:
-            if e["seq"] > until:
-                break
-            if e["kind"] == "sink.pause":
-                asked = True
-            elif e["kind"] == "sink.resume" and e["seq"] < paused["seq"]:
-                asked = False
-        return asked
-
-    def runs(self) -> list[tuple[list[tuple[int, int]], Segment]]:
-        """Each stretch a segment was under way, as its audible spans. A gap left by an empty
-        buffer does not end a stretch; a pause the output was asked for does."""
-        until = self.end["t_us"]
-        out = []
-        for segment in self.segments.values():
-            spans = segment.audible(until)
-            if not spans:
-                continue
-            run = [spans[0]]
-            for (paused, resumed), span in zip(segment.gaps(), spans[1:]):
-                if self.asked_to_pause(paused, resumed):
-                    out.append((run, segment))
-                    run = []
-                run.append(span)
-            out.append((run, segment))
-        return sorted(out, key=lambda run: run[0][0][0])
-
-    def resumes(self) -> list[Event]:
-        """Each time a segment became audible again after a pause the output was asked for."""
-        return [
-            resumed
-            for segment in self.segments.values()
-            for paused, resumed in segment.gaps()
-            if resumed is not None and self.asked_to_pause(paused, resumed)
-        ]
-
-    @cached_property
-    def playouts(self) -> dict[str, Playout]:
-        by_call = {u.call: u for u in self.utterances.values() if u.call is not None}
-        loose = [u for u in self.utterances.values() if u.call is None]
-        unsynthesized = [r for r in self.replies if r.call not in by_call]
-        out: dict[str, Playout] = {}
-
-        def code(texts: list[Utterance]) -> str:
-            capped = any(u.utterance in self.capped for u in texts)
-            return "readings-over-cap" if capped else "audio-unattributed"
-
-        for item in self.spoken:
-            unattributable = None
-            if item.call is not None:
-                utterance = by_call.get(item.call)
-                later = [
-                    u
-                    for u in loose
-                    if u.event["data"]["started_us"] >= item.born["t_us"]
-                    and could_be(u.words, item.words)
-                ]
-                if utterance is None and later:
-                    # Its text may have been altered on the way to the voice; Earful does not guess.
-                    unattributable = (
-                        code(later),
-                        "a synthesized text that was not attributed could be this reply",
-                    )
-            else:
-                utterance = self.utterances[item.instance["utterance"]]
-                if any(
-                    r.answer["t_us"] <= utterance.event["data"]["started_us"]
-                    and could_be(utterance.words, r.words)
-                    for r in unsynthesized
-                ):
-                    unattributable = (
-                        code([utterance]),
-                        "this text could be a model reply altered before it was synthesized",
-                    )
-            playout = Playout(item.key, utterance, unattributable)
-            if utterance is not None:
-                self._account(playout, utterance)
-                # With none of it in a finished segment, any segment still open may hold it.
-                playout.pending |= not playout.segments and bool(self.open_segments())
-            out[item.key] = playout
-        return out
-
-    def playout(self, call: int) -> Playout:
-        return self.playouts[f"reply {call}"]
-
-    def _account(self, playout: Playout, utterance: Utterance) -> None:
-        index_of = {stamp: i for i, stamp in enumerate(utterance.stamps)}
-        first_stamp = utterance.stamps[0] if utterance.stamps else None
-        # What the user heard ends when they leave.
-        left = self.hangup["t_us"] if self.hangup else None
-
-        def heard(at: int | None) -> int | None:
-            return None if at is None or (left is not None and at >= left) else at
-
-        began: list[int] = []  # each instant a segment began to play audio of it
-        for segment in self.segments.values():
-            # A started segment names its first utterance even if the run ends before it finishes.
-            if (
-                segment.started is not None
-                and segment.started["data"]["utterance"] == utterance.utterance
-            ):
-                began.append(segment.started["t_us"])
-                playout.pending |= segment.finished is None
-            done = segment.finished
-            # What a segment played is known only once it has finished.
-            if done is None or utterance.utterance not in done["data"]["utterances"]:
-                continue
-            playout.segments.append(segment)
-            d = done["data"]
-            playout.interrupted = playout.interrupted or d["interrupted"]
-            for stamp, at in zip(d["words_played"], d["words_completed_us"]):
-                if stamp not in index_of:
-                    continue
-                if left is not None and at > left:
-                    playout.outlasted_hangup = True
-                    continue
-                playout.played += 1
-                playout.completed_us[index_of[stamp]] = at
-            if d["word_cut"] in index_of:
-                playout.cut = 1
-            if playout.outlasted_hangup:
-                playout.cut = 1  # the word under way when the user left is the one they heard cut
-            if segment.started is not None:
-                if d["utterances"][0] == utterance.utterance:
-                    # First in its segment: it began when the segment did.
-                    began.append(segment.started["t_us"])
-                elif first_stamp in d["words_played"]:
-                    # Not first in its segment: it began when the word before it completed.
-                    position = d["words_played"].index(first_stamp)
-                    if position > 0:
-                        began.append(d["words_completed_us"][position - 1])
-                elif d["word_cut"] == first_stamp and d["words_completed_us"]:
-                    began.append(d["words_completed_us"][-1])
-            if playout.settled is None or done["seq"] > playout.settled["seq"]:
-                playout.settled = done
-        # One text can play in several segments; it was first audible at the earliest.
-        playout.first_audible_us = heard(min(began, default=None))
-
-    def open_segments(self) -> list[int]:
-        seen = {e["data"]["segment"] for e in self.commands if e["data"]["segment"] is not None}
-        seen |= set(self.segments)
-        return sorted(
-            n for n in seen if n not in self.segments or self.segments[n].finished is None
-        )
-
-    def word_start_us(self, playout: Playout, index: int) -> int | None:
-        """When word ``index`` of a reply started playing, if it completed."""
-        if index not in playout.completed_us:
-            return None
-        if index == 0:
-            start = playout.first_audible_us
-        else:
-            start = playout.completed_us.get(index - 1)
-        if start is None:
-            return None
-        # A pause that began exactly as the previous word completed delays this word's start.
-        for segment in playout.segments:
-            for paused, resumed in segment.pauses:
-                if paused["t_us"] == start and resumed is not None and index > 0:
-                    start = resumed["t_us"]
-        return start
 
 
 __all__ = [
-    "MAX_READINGS",
     "Effect",
     "Event",
+    "Holds",
     "ModelCall",
     "Playout",
-    "Reading",
     "Segment",
+    "Shown",
     "Speech",
     "Spoken",
     "ToolInvocation",
     "Utterance",
     "View",
-    "candidates",
-    "could_be",
-    "readings",
     "unseeded",
 ]

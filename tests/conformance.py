@@ -61,12 +61,19 @@ def _raise_recorded(seen: list[Seen]) -> str | None:
 
 def _ends_judged(seen: list[Seen]) -> str | None:
     (run,) = seen
-    return None if run.ended == "judged" else f"{run}"
+    if run.ended != "judged":
+        return f"{run}"
+    (end,) = [e["data"] for e in run.events if e["kind"] == "run.end"]
+    if end.get("closed") is None or end.get("stalled"):
+        return f"the run did not end when the session closed: {end}"
+    return None
 
 
 def _ends_invalid(seen: list[Seen]) -> str | None:
     (run,) = seen
-    return None if run.ended == "invalid" else f"{run}"
+    if run.ended == "invalid" or (run.ended == "judged" and "L1/stalled" in run.broken):
+        return None
+    return f"{run}"
 
 
 def _tool_choice_kept(seen: list[Seen]) -> str | None:

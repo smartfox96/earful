@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -34,7 +34,7 @@ def bot_context(
 
 @dataclass
 class BotFactory(Application):
-    bot: Callable[[LLMService], LLMContext]
+    bot: Callable[[LLMService], LLMContext] | None = None
 
 
 @dataclass
@@ -48,9 +48,12 @@ class PipelineOptions:
 
 @dataclass
 class Case(DrainOptions, PipelineOptions, ScriptedCase, BotFactory):
-    """A scenario for a Pipecat bot. ``bot`` is the application: handed the model
-    service, it registers its functions and returns the context the bot starts with.
-    ``pipeline`` is the application's pipeline around Earful's ends."""
+    """A scenario for a Pipecat bot. Supply either ``bot`` (handed the model service,
+    registering functions and returning ``LLMContext``) or ``entrypoint`` (an unmodified
+    async ``run_bot(transport, runner_args)`` callable or ``module:function`` reference)."""
 
     # The application's processors in order, around Earful's ends. None: the standard seven.
     pipeline: pipelines.Build | None = None
+    entrypoint: Callable[..., Any] | str | None = None
+    runner_args_body: dict[str, Any] = field(default_factory=dict)
+    session_id: str = "earful-session"

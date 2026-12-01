@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import os
 import random
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .. import case as cases
 from ..case import Variable
 from .coverage import Exploration, Plan, Tried, Unread
 from .runner import Each, Event, Outcome, Run, Runner
+
+if TYPE_CHECKING:
+    from ..temporal import Expectation
 from .space import (
     _MOVED_BY,
     DELAY_LIMIT_US,
@@ -23,6 +27,7 @@ from .space import (
     candidates,
     delay_handles,
     hangup_handle,
+    provider_fault_specs,
     speech_handles,
     transitions,
 )
@@ -50,7 +55,11 @@ def default_workers() -> int:
 
 
 def check_arguments(
-    case: cases.Case, variables: Iterable[str], faults: Iterable[str]
+    case: cases.Case,
+    variables: Iterable[str],
+    faults: Iterable[str] | None,
+    *,
+    fault_profile: str | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Check what a search is asked for before anything runs. Returns the variables and the
     faults. Raises ``ValueError`` for an invalid case or an unknown variable or fault."""
@@ -62,34 +71,44 @@ def check_arguments(
     unknown = sorted(set(kinds) - set(known))
     if unknown:
         raise ValueError(f"unknown variables {unknown}; choose from {list(known)}")
-    fault_kinds = tuple(faults)
-    unknown = sorted(set(fault_kinds) - set(cases.FAULT_KINDS))
+    if fault_profile is not None and fault_profile not in cases.FAULT_PROFILES:
+        raise ValueError(
+            f"unknown fault_profile {fault_profile!r}; choose from {list(cases.FAULT_PROFILES)}"
+        )
+    if faults is None:
+        fault_kinds = cases.FAULT_PROFILES[fault_profile or "backend"]
+    else:
+        fault_kinds = tuple(faults)
+        if fault_profile is not None:
+            fault_kinds = tuple(dict.fromkeys((*fault_kinds, *cases.FAULT_PROFILES[fault_profile])))
+    unknown = sorted(set(fault_kinds) - set(cases.ALL_FAULT_KINDS))
     if unknown:
-        raise ValueError(f"unknown faults {unknown}; choose from {list(cases.FAULT_KINDS)}")
+        raise ValueError(f"unknown faults {unknown}; choose from {list(cases.ALL_FAULT_KINDS)}")
     return kinds, fault_kinds
 
 
 @dataclass(frozen=True)
 class Faulted:
-    """A case with a fault added to one write of its run."""
+    """A case with a fault added to one occurrence of its run."""
 
     label: str  # what was added, such as "backend.timeout 1, commit first"
-    nth: int  # the write
+    nth: int  # the occurrence
     case: cases.Case
     as_written: bool = False  # a timeout whose write keeps the latency the run gave it
+    backend: bool = True
 
 
 def faulted_versions(
     case: cases.Case, events: list[Event], kinds: Iterable[str], wait_us: int, after: int = 0
 ) -> list[Faulted]:
-    """``case`` with each of ``kinds`` added to each write that its run, ``events``, made
-    after write ``after``. A timeout comes in both orders: the write commits before its
-    caller gives up, and after."""
+    """``case`` with each of ``kinds`` added to each matching occurrence in ``events``."""
     out: list[Faulted] = []
     kinds = tuple(kinds)
+    backend_kinds = tuple(k for k in kinds if k.startswith("backend."))
+    provider_kinds = tuple(k for k in kinds if not k.startswith("backend."))
     for request in (e["data"] for e in events if e["kind"] == "effect.requested"):
         nth, latency = request["request"], request["latency_us"]
-        for of in kinds if nth > after else ():
+        for of in backend_kinds if nth > after else ():
             with_one = cases.with_fault(case, of, nth, None if of == "backend.error" else wait_us)
             if with_one is None:
                 continue  # the write already has a fault
@@ -105,6 +124,11 @@ def faulted_versions(
                 patient = cases.with_value(with_one, Variable(cases.WAIT, nth), latency + 1_000_000)
                 out.append(Faulted(f"{of} {nth}, commit later", nth, with_one, as_written=True))
                 out += [Faulted(f"{of} {nth}, commit first", nth, patient)] if patient else []
+    if after == 0 and provider_kinds:
+        for of, nth, us in provider_fault_specs(case, events, provider_kinds):
+            with_one = cases.with_fault(case, of, nth, us)
+            if with_one is not None:
+                out.append(Faulted(f"{of} {nth}", nth, with_one, backend=False))
     return out
 
 
@@ -113,7 +137,8 @@ def explore(
     run: Run,
     *,
     variables: Iterable[str] = DEFAULT_VARIABLES,
-    faults: Iterable[str] = cases.FAULT_KINDS,
+    faults: Iterable[str] | None = None,
+    fault_profile: str | None = None,
     pairs: bool = False,
     profiles: int = 0,
     speeches: Iterable[int] | None = None,
@@ -126,17 +151,19 @@ def explore(
     each: Each = map,
     max_runs: int | None = None,
     planned: Callable[[Plan], None] | None = None,
+    expect: Sequence[Expectation] = (),
+    metamorphic: bool | Iterable[str] = False,
 ) -> Exploration:
     """Search ``case`` for the timings and faults at which it breaks a contract.
 
     Moves each of ``variables`` beside every transition and adds each of ``faults`` to each
-    backend write. ``pairs`` also tries two changes at once, and ``profiles`` moves the
-    speeches again under that many seeded redraws of the provider delays. ``planned`` is
-    told what is about to run. Once ``max_runs`` runs are made no further case is run and
-    no further window measured, and the result is not ``complete``.
-    Raises ``ValueError`` if ``case`` is not earful.case/1 or cannot be run as given, or for
-    an unknown variable, fault, speech or moment."""
-    kinds, fault_kinds = check_arguments(case, variables, faults)
+    backend write (and provider occurrences when ``fault_profile="providers"``/``"all"`` or
+    explicit provider faults are named). ``pairs`` also tries two changes at once, and
+    ``profiles`` moves the speeches again under that many seeded redraws of the provider delays.
+    ``metamorphic=True`` additionally runs zero-config metamorphic sweeps. ``planned`` is told
+    what is about to run. Once ``max_runs`` runs are made no further case is run and no further
+    window measured, and the result is not ``complete``."""
+    kinds, fault_kinds = check_arguments(case, variables, faults, fault_profile=fault_profile)
     wanted_speeches, wanted_moments = _wanted(case, speeches, moments, profiles, max_runs)
     for name, value, least in (
         ("delay_limit_us", delay_limit_us, 1),
@@ -145,7 +172,7 @@ def explore(
     ):
         if type(value) is not int or value < least:
             raise ValueError(f"{name} is a number of microseconds, at least {least}; got {value!r}")
-    runner = Runner(run)
+    runner = Runner(run, expect=expect)
     runner.purpose = "read"
     events = runner.ledger(case)
     original = runner.outcome(case)
@@ -170,7 +197,32 @@ def explore(
     if pairs:
         placer.in_pairs(events, faulted, under, fault_kinds, wait_us, stretch_us)
     placer.under_profiles(events, profiles)
-    return _run_found(placer, original, max_runs, planned)
+    found = _run_found(placer, original, max_runs, planned)
+    if metamorphic:
+        from ..metamorphic import RELATIONS
+        from ..metamorphic import metamorphic as run_metamorphic
+
+        rels = RELATIONS if metamorphic is True else tuple(metamorphic)
+        m_report = run_metamorphic(case, runner, relations=rels, max_runs=max_runs, wait_us=wait_us)
+        found.metamorphic = m_report
+        for mf in m_report.failures:
+            fail_case = mf.minimal or mf.case or case
+            base_outcome = runner.outcome(fail_case)
+            merged = Outcome(
+                fail_case,
+                tuple(sorted({*base_outcome.failures, mf.predicate})),
+                {**base_outcome.outcomes, "METAMORPHIC": "fail"},
+                base_outcome.hash,
+                base_outcome.missing,
+                base_outcome.invalid,
+                base_outcome.refused,
+                base_outcome.error,
+                base_outcome.session_scope,
+            )
+            found.tried.append(
+                Tried(Candidate(fail_case, None, None, base=f"metamorphic {mf.relation}"), merged)
+            )
+    return found
 
 
 def _wanted(
@@ -316,6 +368,8 @@ class _Placer:
             if produced is None:
                 continue
             under[one.label] = produced
+            if not one.backend:
+                continue
             gave_up = next(
                 (
                     e
@@ -357,6 +411,8 @@ class _Placer:
                 self.move_speeches(one.case, under[one.label], one.label)
                 self.move_hangup(one.case, under[one.label], one.label)
         for one in faulted:
+            if not one.backend:
+                continue
             # A second fault goes on a later write of the run with the first: a retry is one.
             with_first = under.get(one.label, [])
             for two in faulted_versions(one.case, with_first, fault_kinds, wait_us, after=one.nth):

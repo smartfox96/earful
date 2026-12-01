@@ -31,6 +31,7 @@ from . import seams
 from .case import Case, bot_context
 from .clock import VirtualClock
 from .config import _header
+from .memory import Memory, summarize
 from .pipeline import Ends
 from .providers import (
     SAMPLE_RATE,
@@ -38,7 +39,6 @@ from .providers import (
     ScriptedSTT,
     ScriptedUser,
     StampedTTS,
-    summarize,
 )
 from .sink import ClockedOutput
 from .tools import ToolWitness
@@ -93,9 +93,17 @@ class _Scripted:
     output: ClockedOutput
 
 
-def _scripted(case: Case, context: RunContext) -> _Scripted:
+def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = False) -> _Scripted:
     ledger, errors, virtual = context.ledger, context.errors, context.virtual
-    backend, declared_us = context.backend, context.declared_us
+    backend, declared_us, declared_faults = (
+        context.backend,
+        context.declared_us,
+        context.declared_faults,
+    )
+
+    def _int_faults(of: str) -> dict[int, int]:
+        return {k: v for k, v in declared_faults(of).items() if v is not None}
+
     origin = context.origin
     witness = ToolWitness(ledger, case.effects)
     left = context.disconnected
@@ -106,8 +114,17 @@ def _scripted(case: Case, context: RunContext) -> _Scripted:
         left,
         start_secs=case.vad_start_secs,
         stop_secs=case.vad_stop_secs,
+        early_eou=_int_faults("turn.early_eou"),
+        late_eou=_int_faults("turn.late_eou"),
     )
-    stt = ScriptedSTT(ledger, case.speeches, origin, left)
+    stt = ScriptedSTT(
+        ledger,
+        case.speeches,
+        origin,
+        left,
+        trailing_interim=_int_faults("stt.trailing_interim"),
+        revise=_int_faults("stt.revise"),
+    )
     model = ScriptedLLM(
         ledger,
         case.policy,
@@ -115,30 +132,26 @@ def _scripted(case: Case, context: RunContext) -> _Scripted:
         witness,
         ttft_us=declared_us("llm.ttft"),
         duration_us=declared_us("llm.duration"),
+        allow_dynamic_tools=allow_dynamic_tools,
     )
     voice = StampedTTS(
         ledger,
-        model.register,
+        model.replies,
         seconds_per_letter=case.seconds_per_letter,
         ttfb=case.tts_ttfb,
         ttfb_us=declared_us("tts.ttfb"),
         word_timestamps=case.tts_word_timestamps,
+        drop_word_events=declared_faults("tts.drop_word_events"),
+        reconnect_delay=_int_faults("tts.reconnect_delay"),
     )
     output = ClockedOutput(ledger, voice.table, late_us=0 if virtual else REAL_CLOCK_LATE_US)
     return _Scripted(backend, origin, witness, left, user, stt, model, voice, output)
 
 
-def _built(case: Case, s: _Scripted) -> tuple[LLMContext, pipelines.Plan, dict[str, Any]]:
-    """The bot's context, the pipeline as inspected, and the header of the run."""
-    model, witness = s.model, s.witness
-    context = bot_context(case.bot, model)
-    ends = Ends(s.user, s.stt, model, s.voice, s.output, context)
-    timeouts = (case.user_speech_timeout, case.user_turn_stop_timeout)
-    build = case.pipeline or pipelines.standard(*timeouts)
-    plan = pipelines.inspect(build(ends), ends, *timeouts, own=case.pipeline is not None)
-    # Manual summary frames reach this aggregator even when automatic summaries are off.
-    params = seams.aggregator_params(plan.assistant)
-    process = plan.assistant.process_frame
+def attach_summary_guard(assistant: FrameProcessor, witness: ToolWitness) -> None:
+    """Refuse manual ``LLMSummarizeContextFrame`` requests targeting an external model."""
+    params = seams.aggregator_params(assistant)
+    process = assistant.process_frame
 
     async def guard_summary(frame: Frame, direction: FrameDirection) -> None:
         if isinstance(frame, LLMSummarizeContextFrame) and seams.external_summary_model(
@@ -150,27 +163,63 @@ def _built(case: Case, s: _Scripted) -> tuple[LLMContext, pipelines.Plan, dict[s
             return
         await process(frame, direction)
 
-    plan.assistant.process_frame = guard_summary  # type: ignore[method-assign]
+    assistant.process_frame = guard_summary  # type: ignore[method-assign]
+
+
+def attach_pipeline_error(
+    worker: PipelineWorker,
+    witness: ToolWitness,
+    ledger: Ledger,
+    errors: list[str],
+    reported: list[str],
+) -> None:
+    """Record processor exceptions and framework error frames on ``worker``."""
+
+    def pipeline_error(_worker: PipelineWorker, frame: ErrorFrame) -> None:
+        if any(exc is frame.exception for exc in witness.exceptions):
+            return  # a tool raised: the witness has recorded it
+        if frame.exception is not None or frame.fatal:
+            message = _UNSTABLE.sub("#", frame.error)
+            if frame.processor is not None:
+                message = f"{type(frame.processor).__name__}: {message}"
+            if message not in errors:
+                errors.append(message)
+            return
+        # Something Pipecat says of itself, such as a voice that sent no audio in time.
+        reported.append(frame.error)
+        ledger.append(
+            "framework",
+            "fw.error",
+            error=_UNSTABLE.sub("#", frame.error),
+        )
+
+    worker.add_event_handler("on_pipeline_error", pipeline_error)
+
+
+def _built(
+    case: Case, s: _Scripted, ledger: Ledger, errors: list[str]
+) -> tuple[LLMContext, pipelines.Plan, dict[str, Any]]:
+    """The bot's context, the pipeline as inspected, and the header of the run."""
+    assert case.bot is not None
+    model, witness = s.model, s.witness
+    context = bot_context(case.bot, model)
+    ends = Ends(s.user, s.stt, model, s.voice, s.output, context)
+    timeouts = (case.user_speech_timeout, case.user_turn_stop_timeout)
+    build = case.pipeline or pipelines.standard(*timeouts)
+    plan = pipelines.inspect(build(ends), ends, *timeouts, own=case.pipeline is not None)
+    # Manual summary frames reach this aggregator even when automatic summaries are off.
+    attach_summary_guard(plan.assistant, witness)
     seams.check_service(model)
     model.witness_tools(context.tools)
     header = _header(case, witness.names, plan.options)
-    history = summarize(context.get_messages(), {}, {})
+    history = summarize(context.get_messages(), {}, None)
     if history:
         header["history"] = history
     model.listed = frozenset(witness.names)
-
-    def committed(_aggregator: Any, message: Any) -> None:
-        if message.interrupted and message.content:
-            for item in reversed(context.get_messages()):
-                if (
-                    isinstance(item, dict)
-                    and item.get("role") == "assistant"
-                    and item.get("content") == message.content
-                ):
-                    model.interrupted[id(item)] = item
-                    break
-
-    plan.assistant.add_event_handler("on_assistant_turn_stopped", committed)
+    memory = Memory(context, errors, s.voice.spoken_for, ledger=ledger)
+    memory.seed()
+    memory.watch(plan.user, plan.assistant)
+    model.memory = memory
     return context, plan, header
 
 
@@ -194,24 +243,5 @@ def _worker(
         enable_turn_tracking=False,
         idle_timeout_secs=None,
     )
-
-    def pipeline_error(_worker: PipelineWorker, frame: ErrorFrame) -> None:
-        if any(exc is frame.exception for exc in s.witness.exceptions):
-            return  # a tool raised: the witness has recorded it
-        if frame.exception is not None or frame.fatal:
-            message = _UNSTABLE.sub("#", frame.error)
-            if frame.processor is not None:
-                message = f"{type(frame.processor).__name__}: {message}"
-            if message not in errors:
-                errors.append(message)
-            return
-        # Something Pipecat says of itself, such as a voice that sent no audio in time.
-        reported.append(frame.error)
-        ledger.append(
-            "framework",
-            "fw.error",
-            error=_UNSTABLE.sub("#", frame.error),
-        )
-
-    worker.add_event_handler("on_pipeline_error", pipeline_error)
+    attach_pipeline_error(worker, s.witness, ledger, errors, reported)
     return worker, tap
