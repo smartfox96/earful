@@ -255,13 +255,12 @@ class ScriptedSTT(lk_stt.STT[NoReturn]):
         trailing_interim: dict[int, int] | None = None,
         revise: dict[int, int] | None = None,
     ) -> None:
-        # It sends one interim transcript per speech, half way through the recognizer's delay.
+        # Progressive mid-speech interims followed by the final transcript.
         super().__init__(capabilities=lk_stt.STTCapabilities(streaming=True, interim_results=True))
         self._ledger = ledger
         self._origin = origin
         self.script = Recognition(
             _check_speeches(speeches),
-            chronological=False,
             trailing_interim=trailing_interim,
             revise=revise,
         )
@@ -300,7 +299,11 @@ class ScriptedSTT(lk_stt.STT[NoReturn]):
         self._ledger.append("world", "provider.fault_injected", of=of, nth=nth, us=us)
 
     def _hearers(self, at_us: int) -> list[_ScriptedRecognizeStream]:
-        return [stream for stream, ears in self._listening if ears.heard(at_us)]
+        return [
+            stream
+            for stream, ears in self._listening
+            if ears.heard(at_us) or (at_us > 0 and ears.heard(at_us - 1))
+        ]
 
     async def _send(self, stream: _ScriptedRecognizeStream, event: Transcript) -> None:
         stream._send(event.text, final=event.final)

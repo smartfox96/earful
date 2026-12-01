@@ -4894,7 +4894,7 @@ MUTANTS = [
     Mutant(
         "pipecat: a late transcript holds up subsequent transcripts",
         "src/earful/scripted/parties/stt.py",
-        "    ordered = sorted(items, key=lambda row: (row[0], row[1], row[2])) if chronological else items\n",
+        "    ordered = sorted(items, key=lambda row: (row[0], row[1], row[2]))\n",
         "    ordered = items\n",
         first="transcripts_arrive_at_their_own_deadlines",
     ),
@@ -4985,8 +4985,8 @@ MUTANTS = [
     Mutant(
         "stt: a transcript goes to a recognizer that did not hear its speech end",
         "src/earful/scripted/parties/stt.py",
-        "hearers(origin_us + self.speeches[event.speech].end_us)",
-        "hearers(origin_us)",
+        "                listeners = hearers(origin_us + check_at)\n",
+        "                listeners = hearers(origin_us)\n",
         first="heard_its_speech_end",
     ),
     Mutant(
@@ -5006,8 +5006,8 @@ MUTANTS = [
     Mutant(
         "stt: only the first recognizer that heard a speech gets its transcript",
         "src/earful/scripted/parties/stt.py",
-        "                listeners = hearers(origin_us + self.speeches[event.speech].end_us)\n",
-        "                listeners = hearers(origin_us + self.speeches[event.speech].end_us)[:1]\n",
+        "                listeners = hearers(origin_us + check_at)\n",
+        "                listeners = hearers(origin_us + check_at)[:1]\n",
         first="heard_its_speech_end",
     ),
     Mutant(
@@ -6847,7 +6847,7 @@ MUTANTS = [
     Mutant(
         "metamorphic: noise candidate uses zero duration",
         "src/earful/core/metamorphic.py",
-        "    duration_us = max(20_000, min_int // 2)\n",
+        "    duration_us = max(20_000, min_speech, min_int // 2)\n",
         "    duration_us = 0\n",
         first="metamorphic_noise_invariance_catches_pause_and_shrinks",
     ),
@@ -7277,5 +7277,19 @@ MUTANTS = [
         '            elif speech["end_us"] - speech["start_us"] >= min_speech:\n',
         "            else:\n",
         first="vad_sub_threshold_filtering_ticks_and_anchors",
+    ),
+    Mutant(
+        "stt: progressive mid-speech interims capped wrong",
+        "src/earful/scripted/parties/stt.py",
+        "            steps = min(len(words), 4)\n",
+        "            steps = 1\n",
+        first="stt_progressive_mid_speech_interims_and_mid_speech_hearer_check",
+    ),
+    Mutant(
+        "stt: mid-speech interims check speech.end_us instead of event.at_us",
+        "src/earful/scripted/parties/stt.py",
+        "                    if (not event.final and event.at_us < speech.end_us)\n",
+        "                    if False\n",
+        first="stt_progressive_mid_speech_interims_and_mid_speech_hearer_check",
     ),
 ]

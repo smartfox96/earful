@@ -221,7 +221,12 @@ def test_timed_parties_deliver_their_events_without_framework_scheduling():
         return events, chunks
 
     events, chunks = run_virtual(deliver)
-    assert events == [("one two", False, 400_000), ("one two three", True, 500_000)]
+    assert events == [
+        ("one", False, 75_000),
+        ("one two", False, 150_000),
+        ("one two three", False, 225_000),
+        ("one two three", True, 500_000),
+    ]
     assert chunks == [("abc", 600_000), ("def", 800_000)]
 
 
@@ -268,8 +273,10 @@ def test_a_transcript_goes_to_each_recognizer_that_heard_its_speech_end_and_none
 
     sent, finished, ended_us = run_virtual(deliver)
     assert sent == [
-        ("a", 0, False, 1_100_000),
-        ("b", 0, False, 1_100_000),
+        ("a", 0, False, 333_333),
+        ("b", 0, False, 333_333),
+        ("a", 0, False, 666_666),
+        ("b", 0, False, 666_666),
         ("a", 0, True, 1_200_000),
         ("b", 0, True, 1_200_000),
     ]
@@ -556,3 +563,47 @@ def test_l2_interruption_point_never_precedes_vad_start():
     report = check(ledger.events)
     assert report.results["L2"].outcome == "pass"
     assert report.results["L2"].verdicts[0].measures["interruption_point_us"] == 450_000
+
+
+def test_stt_progressive_mid_speech_interims_and_mid_speech_hearer_check():
+    from earful.scripted.parties.stt import transcripts
+
+    speech = UserSpeech(1.0, 2.0, "one two three four five", stt_delay=0.2)
+    evs = list(transcripts([speech]))
+    interims = [(e.at_us, e.text) for e in evs if not e.final]
+    assert interims == [
+        (1_200_000, "one"),
+        (1_400_000, "one two"),
+        (1_600_000, "one two three"),
+        (1_800_000, "one two three four five"),
+    ]
+    finals = [(e.at_us, e.text) for e in evs if e.final]
+    assert finals == [(2_200_000, "one two three four five")]
+
+    # Revised speech prefixes mid-speech interims with "uh ".
+    rev_evs = list(transcripts([speech], revise={1: 100_000}))
+    assert next(e.text for e in rev_evs if not e.final) == "uh one"
+
+    # Mid-speech interims check hearers(origin_us + event.at_us), while finals check speech.end_us.
+    async def run_check():
+        script = Recognition([UserSpeech(0.0, 1.0, "hello world", stt_delay=0.2)])
+        checked_at: list[tuple[bool, int]] = []
+        sent: list[tuple[bool, str, int]] = []
+
+        def hearers(at_us: int):
+            checked_at.append((at_us >= 1_000_000, at_us))
+            return ["listener"] if at_us <= 1_000_000 else []
+
+        async def send(_listener, event):
+            sent.append((event.final, event.text, now_us()))
+
+        await script.deliver(0, hearers, send)
+        return checked_at, sent
+
+    checked_at, sent = run_virtual(run_check)
+    assert [t for _, t in checked_at] == [333_333, 666_666, 1_000_000]
+    assert sent == [
+        (False, "hello", 333_333),
+        (False, "hello world", 666_666),
+        (True, "hello world", 1_200_000),
+    ]

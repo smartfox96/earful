@@ -25,21 +25,26 @@ class Transcript:
 def transcripts(
     speeches: list[UserSpeech],
     *,
-    chronological: bool,
+    chronological: bool = True,
     trailing_interim: dict[int, int] | None = None,
     revise: dict[int, int] | None = None,
 ) -> Iterator[Transcript]:
+    _ = chronological
     trailing = trailing_interim or {}
     revised = revise or {}
     items: list[tuple[int, int, bool, str, tuple[str, int, int | None] | None]] = []
     for index, speech in enumerate(speeches):
         nth = index + 1
         text = speech.transcript
-        partial = " ".join(text.split()[:2])
-        if text:
-            interim_text = f"uh {partial}".strip() if nth in revised else partial
-            at_interim = speech.end_us + speech.stt_delay_us // 2
-            items.append((at_interim, index, False, interim_text, None))
+        words = text.split()
+        if words:
+            span_us = speech.end_us - speech.start_us
+            steps = min(len(words), 4)
+            for m in range(1, steps + 1):
+                prefix = " ".join(words[: (len(words) * m) // steps])
+                interim_text = f"uh {prefix}".strip() if nth in revised else prefix
+                at_interim = speech.start_us + (span_us * m) // (steps + 1)
+                items.append((at_interim, index, False, interim_text, None))
         if nth in revised:
             delta = revised[nth]
             final_at = speech.end_us + speech.stt_delay_us + delta
@@ -49,11 +54,11 @@ def transcripts(
             items.append((final_at, index, True, text, None))
         if text and nth in trailing:
             delta = trailing[nth]
-            tail = text.split()[-1] if text.split() else text
+            tail = words[-1] if words else text
             items.append(
                 (final_at + delta, index, False, tail, ("stt.trailing_interim", nth, delta))
             )
-    ordered = sorted(items, key=lambda row: (row[0], row[1], row[2])) if chronological else items
+    ordered = sorted(items, key=lambda row: (row[0], row[1], row[2]))
     for at_us, index, final, text, fault in ordered:
         yield Transcript(at_us, index, final, text, fault)
 
@@ -63,7 +68,7 @@ class Recognition(Schedule):
         self,
         speeches: list[UserSpeech],
         *,
-        chronological: bool,
+        chronological: bool = True,
         trailing_interim: dict[int, int] | None = None,
         revise: dict[int, int] | None = None,
     ) -> None:
@@ -110,7 +115,13 @@ class Recognition(Schedule):
         injected: set[tuple[str, int]] = set()
         async for event in self.events(origin_us):
             if event.text:
-                listeners = hearers(origin_us + self.speeches[event.speech].end_us)
+                speech = self.speeches[event.speech]
+                check_at = (
+                    event.at_us
+                    if (not event.final and event.at_us < speech.end_us)
+                    else speech.end_us
+                )
+                listeners = hearers(origin_us + check_at)
                 if listeners and event.fault is not None and on_fault is not None:
                     key = (event.fault[0], event.fault[1])
                     if key not in injected:
