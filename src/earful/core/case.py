@@ -77,6 +77,8 @@ def validate(case: Any) -> list[str]:
             else:
                 errors.append(f"faults: {scope} occurrence {fault['nth']} has more than one fault")
             break
+    if sum(f["of"] == "user.mid_speech_hangup" for f in case["faults"]) > 1:
+        errors.append("faults: user.mid_speech_hangup may be declared at most once")
     for n, fault in enumerate(case["faults"]):
         if rules.wrong_wait(fault["of"], fault["us"]):
             errors.append(
@@ -130,10 +132,16 @@ PROVIDER_FAULT_KINDS = (
     "turn.early_eou",
     "turn.late_eou",
 )
-ALL_FAULT_KINDS = (*FAULT_KINDS, *PROVIDER_FAULT_KINDS)
+LIFECYCLE_FAULT_KINDS = (
+    "user.mid_speech_hangup",
+    "client.duplicate_write",
+    "session.close_with_write_pending",
+)
+ALL_FAULT_KINDS = (*FAULT_KINDS, *PROVIDER_FAULT_KINDS, *LIFECYCLE_FAULT_KINDS)
 FAULT_PROFILES: dict[str, tuple[str, ...]] = {
     "backend": FAULT_KINDS,
     "providers": PROVIDER_FAULT_KINDS,
+    "lifecycle": LIFECYCLE_FAULT_KINDS,
     "all": ALL_FAULT_KINDS,
 }
 
@@ -269,7 +277,7 @@ def unapplied(events: list[dict[str, Any]]) -> list[str]:
         if e["kind"] == "provider.fault_injected"
     }
     for declared in [*scenario.get("delays", []), *scenario.get("faults", [])]:
-        if declared["of"] in PROVIDER_FAULT_KINDS:
+        if declared["of"] in (*PROVIDER_FAULT_KINDS, *LIFECYCLE_FAULT_KINDS):
             if (declared["of"], declared["nth"]) not in injected:
                 out.append(f"{declared['of']} {declared['nth']}: the fault was never injected")
             continue
@@ -286,6 +294,7 @@ __all__ = [
     "FAULT_KINDS",
     "FAULT_PROFILES",
     "HANGUP",
+    "LIFECYCLE_FAULT_KINDS",
     "PROVIDER_FAULT_KINDS",
     "SCHEMA",
     "SPEECH_KINDS",

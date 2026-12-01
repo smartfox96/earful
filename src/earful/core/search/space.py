@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,14 +20,76 @@ DELAY_LIMIT_US = 10_000_000
 STRETCH_US = 1_500_000
 STRETCHED = ("backend.latency", "llm.duration")
 
-# Default timing parameters when a search injects declarative provider faults.
+
+@dataclass(frozen=True)
+class FaultPlacementSpec:
+    """Declarative placement rule for one non-backend fault kind."""
+
+    of: str
+    default_us: int | None
+    occurrences: Callable[[cases.Case, list[Event]], Iterable[int]]
+
+
+def _transcribed_speeches(case: cases.Case, _events: list[Event]) -> list[int]:
+    return [idx for idx, speech in enumerate(case["speeches"], 1) if speech["transcript"]]
+
+
+def _all_speeches(case: cases.Case, _events: list[Event]) -> range:
+    return range(1, len(case["speeches"]) + 1)
+
+
+def _llm_calls(_case: cases.Case, events: list[Event]) -> list[int]:
+    return [e["data"]["call"] for e in events if e["kind"] == "llm.response"]
+
+
+def _llm_text_and_tool_calls(_case: cases.Case, events: list[Event]) -> list[int]:
+    return [
+        e["data"]["call"]
+        for e in events
+        if e["kind"] == "llm.response" and e["data"]["text"] and e["data"]["tool_calls"]
+    ]
+
+
+def _synthesized_utterances(_case: cases.Case, events: list[Event]) -> list[int]:
+    return [
+        e["data"]["utterance"]
+        for e in events
+        if e["kind"] == "tts.synthesized" and not e["data"].get("supplied_audio")
+    ]
+
+
+def _reconnect_slots(_case: cases.Case, events: list[Event]) -> range:
+    utterances = sum(e["kind"] == "tts.synthesized" for e in events)
+    return range(1, max(utterances, 1) + 1)
+
+
+def _effect_requests(_case: cases.Case, events: list[Event]) -> list[int]:
+    return [e["data"]["request"] for e in events if e["kind"] == "effect.requested"]
+
+
+FAULT_PLACEMENT_SPECS: tuple[FaultPlacementSpec, ...] = (
+    FaultPlacementSpec("stt.trailing_interim", 150_000, _transcribed_speeches),
+    FaultPlacementSpec("stt.revise", 200_000, _transcribed_speeches),
+    FaultPlacementSpec("turn.early_eou", 200_000, _all_speeches),
+    FaultPlacementSpec("turn.late_eou", 500_000, _all_speeches),
+    FaultPlacementSpec("llm.stall", 1_500_000, _llm_calls),
+    FaultPlacementSpec("llm.cancelled_stream", None, _llm_calls),
+    FaultPlacementSpec("llm.tool_only", None, _llm_text_and_tool_calls),
+    FaultPlacementSpec("tts.drop_word_events", 100_000, _synthesized_utterances),
+    FaultPlacementSpec("tts.burst", None, _synthesized_utterances),
+    FaultPlacementSpec("tts.stall", 500_000, _synthesized_utterances),
+    FaultPlacementSpec("tts.reconnect_delay", 500_000, _reconnect_slots),
+    FaultPlacementSpec("user.mid_speech_hangup", None, _all_speeches),
+    FaultPlacementSpec("client.duplicate_write", 10_000, _effect_requests),
+    FaultPlacementSpec("session.close_with_write_pending", 50_000, _effect_requests),
+)
+_FAULT_SPECS_BY_KIND: dict[str, FaultPlacementSpec] = {
+    spec.of: spec for spec in FAULT_PLACEMENT_SPECS
+}
+
+# Default timing parameters when a search injects declarative provider and lifecycle faults.
 PROVIDER_FAULT_DEFAULTS_US: dict[str, int | None] = {
-    "stt.trailing_interim": 150_000,
-    "stt.revise": 200_000,
-    "tts.drop_word_events": 100_000,
-    "tts.reconnect_delay": 500_000,
-    "turn.early_eou": 200_000,
-    "turn.late_eou": 500_000,
+    spec.of: spec.default_us for spec in FAULT_PLACEMENT_SPECS
 }
 
 _NOT_TRANSITIONS = {"run.start", "run.end", "user.origin", "history.final", "fw.close"}
@@ -209,27 +271,14 @@ class Candidate:
 def provider_fault_specs(
     case: cases.Case, events: list[Event], kinds: Iterable[str]
 ) -> list[tuple[str, int, int | None]]:
-    """``(fault_of, nth, us)`` tuples to try on ``case`` for each provider fault in ``kinds``."""
+    """``(fault_of, nth, us)`` tuples to try on ``case`` for each non-backend fault in ``kinds``."""
     out: list[tuple[str, int, int | None]] = []
-    speeches = case["speeches"]
-    utterances = sum(e["kind"] == "tts.synthesized" for e in events)
     for of in kinds:
-        if of not in PROVIDER_FAULT_DEFAULTS_US:
+        spec = _FAULT_SPECS_BY_KIND.get(of)
+        if spec is None:
             continue
-        default_us = PROVIDER_FAULT_DEFAULTS_US[of]
-        if of in ("stt.trailing_interim", "stt.revise"):
-            for idx, speech in enumerate(speeches, 1):
-                if speech["transcript"]:
-                    out.append((of, idx, default_us))
-        elif of == "tts.drop_word_events":
-            for nth in range(1, utterances + 1):
-                out.append((of, nth, default_us))
-        elif of == "tts.reconnect_delay":
-            for nth in range(1, max(utterances, 1) + 1):
-                out.append((of, nth, default_us))
-        elif of in ("turn.early_eou", "turn.late_eou"):
-            for idx in range(1, len(speeches) + 1):
-                out.append((of, idx, default_us))
+        for nth in spec.occurrences(case, events):
+            out.append((of, nth, spec.default_us))
     return out
 
 

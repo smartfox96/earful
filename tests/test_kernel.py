@@ -658,3 +658,186 @@ def test_voice_pacer_tts_synthesis_rate_validation_and_pacing_faults():
     times_s, faults_s = run_virtual(lambda: run_pacer(stall_us=300_000))
     assert times_s[0][0] == 200_000 and times_s[1][0] == 500_000 and times_s[2][0] == 510_000
     assert faults_s == [("tts.stall", 300_000)]
+
+
+def test_lifecycle_fault_profiles_validation_schema_and_declarative_placement():
+    from earful.core import case as cases
+    from earful.core import case_rules, schema
+    from earful.core.ledger import WITNESSES, Ledger
+    from earful.core.search.space import PROVIDER_FAULT_DEFAULTS_US, provider_fault_specs
+    from earful.scripted.case import Fault
+
+    assert cases.FAULT_PROFILES["backend"] == ("backend.error", "backend.timeout", "backend.drop")
+    assert cases.FAULT_PROFILES["lifecycle"] == (
+        "user.mid_speech_hangup",
+        "client.duplicate_write",
+        "session.close_with_write_pending",
+    )
+    assert cases.FAULT_PROFILES["all"] == cases.ALL_FAULT_KINDS
+    assert set(cases.LIFECYCLE_FAULT_KINDS) <= set(cases.ALL_FAULT_KINDS)
+
+    for kind in cases.LIFECYCLE_FAULT_KINDS:
+        assert case_rules.fault_scope(kind) == kind
+        assert case_rules.wrong_wait(kind, None) is False
+        assert case_rules.wrong_wait(kind, 50_000) is False
+
+    # user.mid_speech_hangup may appear at most once (core.case + scripted.case)
+    raw_case = {
+        "schema": cases.SCHEMA,
+        "scenario": "test:dup_mid",
+        "seed": 0,
+        "speeches": [
+            {
+                "start_us": 500_000,
+                "end_us": 1_500_000,
+                "transcript": "Hello.",
+                "stt_delay_us": 0,
+                "expects_reply": True,
+                "backchannel": False,
+                "retires": [],
+            },
+            {
+                "start_us": 2_000_000,
+                "end_us": 3_000_000,
+                "transcript": "Again.",
+                "stt_delay_us": 0,
+                "expects_reply": True,
+                "backchannel": False,
+                "retires": [],
+            },
+        ],
+        "delays": [],
+        "faults": [
+            {"of": "user.mid_speech_hangup", "nth": 1, "us": None},
+            {"of": "user.mid_speech_hangup", "nth": 2, "us": None},
+        ],
+        "hangup_us": 4_000_000,
+        "settings": {},
+        "contracts": {},
+    }
+    assert any("user.mid_speech_hangup" in err for err in cases.validate(raw_case))
+    with pytest.raises(ValueError, match="user.mid_speech_hangup"):
+        check_case(
+            Case(
+                name="dup_mid",
+                speeches=[UserSpeech(0.5, 1.5, "Hello."), UserSpeech(2.0, 3.0, "Again.")],
+                policy=lambda _: Reply(),
+                faults=[Fault("user.mid_speech_hangup", 1), Fault("user.mid_speech_hangup", 2)],
+            )
+        )
+
+    # Single user.mid_speech_hangup is valid even alongside a later post-speech hangup
+    raw_case["faults"] = [{"of": "user.mid_speech_hangup", "nth": 1, "us": None}]
+    assert cases.validate(raw_case) == []
+    check_case(
+        Case(
+            name="mid_plus_post",
+            speeches=[UserSpeech(0.5, 1.5, "Hello.")],
+            policy=lambda _: Reply(),
+            hangup=3.0,
+            faults=[Fault("user.mid_speech_hangup", 1)],
+        )
+    )
+
+    # unapplied() checks lifecycle faults via provider.fault_injected
+    now = [0]
+    ledger = Ledger(lambda: now[0])
+    scenario = {
+        "speeches": [
+            {
+                "speech": 0,
+                "start_us": 500_000,
+                "end_us": 1_500_000,
+                "transcript": "Hello.",
+                "stt_delay_us": 0,
+                "expects_reply": True,
+                "backchannel": False,
+                "retires": [],
+            }
+        ],
+        "hangup_us": None,
+        "intents": [],
+        "witnessed_tools": [],
+        "delays": [],
+        "faults": [{"of": "user.mid_speech_hangup", "nth": 1, "us": None}],
+        "session": {
+            "min_interruption_duration_us": 500_000,
+            "false_interruption_timeout_us": None,
+            "min_endpointing_delay_us": 500_000,
+            "max_endpointing_delay_us": 3_000_000,
+            "turn_end_delay_us": 500_000,
+            "turn_detection": None,
+            "extra_options": {},
+        },
+        "providers": {
+            "vad": {"min_speech_us": 50_000, "min_silence_us": 550_000},
+            "tts": {"seconds_per_letter_us": 60_000, "ttfb_us": 200_000},
+            "sink": {"can_pause": False},
+            "backend": {"mode": "plain"},
+        },
+    }
+    ledger.append(
+        "harness",
+        "run.start",
+        case="mid",
+        seed=0,
+        framework={"name": "test", "version": "0"},
+        witnesses=list(WITNESSES),
+        clock="virtual",
+        scenario=scenario,
+        contracts={},
+    )
+    ledger.append("world", "user.origin", by="microphone")
+    now[0] = 1_000_000
+    ledger.append("world", "provider.fault_injected", of="user.mid_speech_hangup", nth=1, us=None)
+    ledger.append("world", "user.hangup")
+    ledger.append("harness", "history.final", read_from="test", items=[])
+    ledger.append(
+        "harness",
+        "run.end",
+        stamp_errors=0,
+        executor_calls=0,
+        underruns=0,
+        harness_errors=[],
+        framework_warnings=0,
+    )
+    assert schema.validate(ledger.events) == []
+    assert cases.unapplied(ledger.events) == []
+
+    # Without provider.fault_injected, lifecycle fault is reported unapplied
+    without_inj = [e for e in ledger.events if e["kind"] != "provider.fault_injected"]
+    assert any("user.mid_speech_hangup 1" in msg for msg in cases.unapplied(without_inj))
+
+    # Declarative fault placement covers all 14 non-backend faults with exact defaults,
+    # filters llm.tool_only to text+tool calls, and skips supplied_audio utterances
+    baseline = [
+        {"kind": "llm.response", "data": {"call": 1, "text": "One moment.", "tool_calls": [{}]}},
+        {"kind": "llm.response", "data": {"call": 2, "text": "Done.", "tool_calls": []}},
+        {"kind": "tts.synthesized", "data": {"utterance": 1, "supplied_audio": True}},
+        {"kind": "tts.synthesized", "data": {"utterance": 2}},
+        {"kind": "effect.requested", "data": {"request": 1, "latency_us": 0}},
+    ]
+    specs = provider_fault_specs(raw_case, baseline, cases.ALL_FAULT_KINDS)
+    assert PROVIDER_FAULT_DEFAULTS_US == {
+        "stt.trailing_interim": 150_000,
+        "stt.revise": 200_000,
+        "turn.early_eou": 200_000,
+        "turn.late_eou": 500_000,
+        "llm.stall": 1_500_000,
+        "llm.cancelled_stream": None,
+        "llm.tool_only": None,
+        "tts.drop_word_events": 100_000,
+        "tts.burst": None,
+        "tts.stall": 500_000,
+        "tts.reconnect_delay": 500_000,
+        "user.mid_speech_hangup": None,
+        "client.duplicate_write": 10_000,
+        "session.close_with_write_pending": 50_000,
+    }
+    assert ("llm.tool_only", 1, None) in specs and ("llm.tool_only", 2, None) not in specs
+    for tts_fault in ("tts.drop_word_events", "tts.burst", "tts.stall"):
+        assert (tts_fault, 1, PROVIDER_FAULT_DEFAULTS_US[tts_fault]) not in specs
+        assert (tts_fault, 2, PROVIDER_FAULT_DEFAULTS_US[tts_fault]) in specs
+    assert ("user.mid_speech_hangup", 1, None) in specs
+    assert ("client.duplicate_write", 1, 10_000) in specs
+    assert ("session.close_with_write_pending", 1, 50_000) in specs

@@ -109,3 +109,150 @@ def test_pipecat_realtime_barge_in_truncation_and_reconnect_fault():
     assert res.report.results["L1"].outcome == "pass"
     assert res.report.results["L2"].outcome == "pass"
     assert res.report.results["M1"].outcome == "pass"
+
+
+def test_pipecat_lifecycle_faults_and_realtime_tts_faults():
+    from earful.pipecat import explore
+    from earful.pipecat.cases import greeting
+
+    def _cascade_booking(*, keyed: bool = False, **kwargs: Any) -> Case:
+        def build(llm: Any) -> LLMContext:
+            async def book(params: FunctionCallParams) -> None:
+                seats = params.arguments["seats"]
+                receipt = await effect(
+                    "table",
+                    {"seats": seats},
+                    key=f"seats-{seats}" if keyed else None,
+                )
+                await params.result_callback(f"Booked {receipt}.")
+
+            llm.register_function("book", book)
+            return LLMContext()
+
+        return Case(
+            "pc_cascade_booking",
+            build,
+            [UserSpeech(0.5, 1.2, "Book a table for two.")],
+            ScriptedModel()
+            .when(tool_succeeded(), say="Your table is booked.", claims=["table"])
+            .otherwise(say="One moment.", call=("book", {"seats": 2})),
+            intents=[Intent("table", tools=("book",))],
+            **kwargs,
+        )
+
+    # 1. user.mid_speech_hangup
+    mid_case = greeting()
+    mid_case.faults = [Fault("user.mid_speech_hangup", 1)]
+    mid = run_case(mid_case)
+    assert mid.report.valid
+    origin = next(e["t_us"] for e in mid.events if e["kind"] == "user.origin")
+    (hangup_ev,) = [e for e in mid.events if e["kind"] == "user.hangup"]
+    speech0 = mid_case.speeches[0]
+    assert hangup_ev["t_us"] == origin + speech0.start_us + (speech0.end_us - speech0.start_us) // 2
+    assert any(
+        e["kind"] == "provider.fault_injected"
+        and e["source"] == "world"
+        and e["data"] == {"of": "user.mid_speech_hangup", "nth": 1, "us": None}
+        for e in mid.events
+    )
+
+    # 2. client.duplicate_write: plain commits twice (A2=fail), keyed deduplicates (A2=pass)
+    dup_plain = run_case(
+        _cascade_booking(backend_mode="plain", faults=[Fault("client.duplicate_write", 1, 0.01)])
+    )
+    assert dup_plain.report.valid
+    assert dup_plain.report.results["A2"].outcome == "fail"
+    assert sum(e["kind"] == "effect.committed" for e in dup_plain.events) == 2
+
+    dup_keyed = run_case(
+        _cascade_booking(
+            keyed=True, backend_mode="keyed", faults=[Fault("client.duplicate_write", 1, 0.01)]
+        )
+    )
+    assert dup_keyed.report.valid
+    assert dup_keyed.report.results["A2"].outcome == "pass"
+    assert sum(e["kind"] == "effect.deduplicated" for e in dup_keyed.events) == 1
+
+    # 3. session.close_with_write_pending
+    pending = run_case(
+        _cascade_booking(faults=[Fault("session.close_with_write_pending", 1, 0.05)])
+    )
+    assert pending.report.valid
+    (req_ev,) = [e for e in pending.events if e["kind"] == "effect.requested"]
+    (commit_ev,) = [e for e in pending.events if e["kind"] == "effect.committed"]
+    (inj_ev,) = [
+        e
+        for e in pending.events
+        if e["kind"] == "provider.fault_injected"
+        and e["data"]["of"] == "session.close_with_write_pending"
+    ]
+    assert req_ev["data"]["latency_us"] >= 150_000
+    assert req_ev["t_us"] <= inj_ev["t_us"] < commit_ev["t_us"]
+
+    # 4. Pipecat realtime honors tts.drop_word_events, tts.burst, and tts.stall
+    for fault in (
+        Fault("tts.drop_word_events", 1, 0.1),
+        Fault("tts.burst", 1),
+        Fault("tts.stall", 1, 0.3),
+    ):
+        res_rt = run_case(
+            Case(
+                name=f"pc_rt_{fault.of}",
+                entrypoint=_realtime_menu_bot,
+                speeches=[UserSpeech(start=0.5, end=1.2, transcript="Tell me the menu.")],
+                policy=ScriptedModel().otherwise(say=MENU),
+                faults=[fault],
+            )
+        )
+        assert res_rt.report.valid
+        assert any(
+            e["kind"] == "provider.fault_injected"
+            and e["source"] == "world"
+            and e["data"]["of"] == fault.of
+            for e in res_rt.events
+        )
+
+    # 5. explore(..., fault_profile="all") on Pipecat cascade and Pipecat realtime
+    cascade_res = explore(_cascade_booking(), variables=(), fault_profile="all")
+    cascade_faults = {
+        f["of"]
+        for cand in cascade_res.tried
+        if cand.outcome.ran
+        for f in cand.candidate.case["faults"]
+    }
+    assert {
+        "llm.stall",
+        "llm.cancelled_stream",
+        "llm.tool_only",
+        "tts.burst",
+        "tts.stall",
+        "user.mid_speech_hangup",
+        "client.duplicate_write",
+        "session.close_with_write_pending",
+    } <= cascade_faults
+
+    rt_case = Case(
+        name="pc_explore_realtime",
+        entrypoint=_realtime_booking_bot,
+        speeches=[UserSpeech(start=0.5, end=1.2, transcript="Book a table for two.")],
+        policy=ScriptedModel()
+        .when(tool_succeeded(), say="Your table is booked.", claims=["book-table"])
+        .otherwise(say="One moment.", call=("create_booking", {"guests": 2})),
+        intents=[Intent("book-table", tools=("create_booking",))],
+        context_policy=ContextPolicy(allow_synthetic_turns=True),
+    )
+    rt_res = explore(rt_case, variables=(), fault_profile="all")
+    rt_faults = {
+        f["of"] for cand in rt_res.tried if cand.outcome.ran for f in cand.candidate.case["faults"]
+    }
+    assert {
+        "llm.stall",
+        "llm.cancelled_stream",
+        "llm.tool_only",
+        "tts.drop_word_events",
+        "tts.burst",
+        "tts.stall",
+        "user.mid_speech_hangup",
+        "client.duplicate_write",
+        "session.close_with_write_pending",
+    } <= rt_faults

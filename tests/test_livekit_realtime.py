@@ -181,3 +181,196 @@ def test_livekit_realtime_metamorphic_runs_unchanged():
     )
     rep = metamorphic(case, relations=("retry-idempotency",), max_runs=5)
     assert rep.passed
+
+
+def test_livekit_lifecycle_faults_and_realtime_tts_faults():
+    class _KeyedBookingAgent(lk.Agent):
+        def __init__(self, *, keyed: bool) -> None:
+            super().__init__(instructions="Book tables.")
+            self._keyed = keyed
+
+        @lk.function_tool
+        async def create_booking(self, guests: int) -> str:
+            """Book a table.
+
+            Args:
+                guests: Number of guests
+            """
+            receipt = await effect(
+                "book-table",
+                {"guests": guests},
+                key=f"guests-{guests}" if self._keyed else None,
+            )
+            return f"Confirmed {receipt}."
+
+    def _booking_policy(items: list[dict[str, Any]]) -> Reply:
+        if any(i["type"] == "function_call_output" for i in items):
+            return Reply(text="Your table is booked.", claims=(Claim("book-table"),))
+        return Reply(
+            text="One moment.",
+            tool_calls=(ToolCall("create_booking", '{"guests": 2}'),),
+        )
+
+    # 1. user.mid_speech_hangup cuts speech 1 at midpoint and emits valid user.hangup
+    mid = run_case(
+        Case(
+            name="lk_mid_speech",
+            agent=lambda: lk.Agent(instructions="Help."),
+            speeches=[UserSpeech(0.5, 1.5, "Tell me about the specials tonight.")],
+            policy=ScriptedModel().otherwise(say="Sure."),
+            hangup=3.0,
+            faults=[Fault("user.mid_speech_hangup", 1)],
+        )
+    )
+    assert mid.report.valid
+    origin = next(e["t_us"] for e in mid.events if e["kind"] == "user.origin")
+    (hangup_ev,) = [e for e in mid.events if e["kind"] == "user.hangup"]
+    assert hangup_ev["t_us"] == origin + 1_000_000
+    assert any(
+        e["kind"] == "provider.fault_injected"
+        and e["source"] == "world"
+        and e["data"] == {"of": "user.mid_speech_hangup", "nth": 1, "us": None}
+        for e in mid.events
+    )
+
+    # 2. client.duplicate_write: plain commits twice (A2=fail), keyed deduplicates (A2=pass)
+    dup_plain = run_case(
+        Case(
+            name="lk_dup_plain",
+            agent=lambda: _KeyedBookingAgent(keyed=False),
+            speeches=[UserSpeech(0.5, 1.5, "Book a table for two.")],
+            policy=_booking_policy,
+            intents=[Intent("book-table", tools=("create_booking",))],
+            backend_mode="plain",
+            faults=[Fault("client.duplicate_write", 1, 0.01)],
+        )
+    )
+    assert dup_plain.report.valid
+    assert dup_plain.report.results["A2"].outcome == "fail"
+    assert sum(e["kind"] == "effect.committed" for e in dup_plain.events) == 2
+
+    dup_keyed = run_case(
+        Case(
+            name="lk_dup_keyed",
+            agent=lambda: _KeyedBookingAgent(keyed=True),
+            speeches=[UserSpeech(0.5, 1.5, "Book a table for two.")],
+            policy=_booking_policy,
+            intents=[Intent("book-table", tools=("create_booking",))],
+            backend_mode="keyed",
+            faults=[Fault("client.duplicate_write", 1, 0.01)],
+        )
+    )
+    assert dup_keyed.report.valid
+    assert dup_keyed.report.results["A2"].outcome == "pass"
+    assert sum(e["kind"] == "effect.deduplicated" for e in dup_keyed.events) == 1
+
+    # 3. session.close_with_write_pending stretches latency, closes session, settles write
+    pending_close = run_case(
+        Case(
+            name="lk_close_pending",
+            agent=lambda: _KeyedBookingAgent(keyed=False),
+            speeches=[UserSpeech(0.5, 1.5, "Book a table for two.")],
+            policy=_booking_policy,
+            intents=[Intent("book-table", tools=("create_booking",))],
+            faults=[Fault("session.close_with_write_pending", 1, 0.05)],
+        )
+    )
+    assert pending_close.report.valid
+    (req_ev,) = [e for e in pending_close.events if e["kind"] == "effect.requested"]
+    (commit_ev,) = [e for e in pending_close.events if e["kind"] == "effect.committed"]
+    (inj_ev,) = [
+        e
+        for e in pending_close.events
+        if e["kind"] == "provider.fault_injected"
+        and e["data"]["of"] == "session.close_with_write_pending"
+    ]
+    assert req_ev["data"]["latency_us"] >= 150_000
+    assert req_ev["t_us"] <= inj_ev["t_us"] < commit_ev["t_us"]
+
+    # 4. ScriptedRealtimeServer honors tts.drop_word_events, tts.burst, and tts.stall
+    async def _menu_rt(ctx: Any) -> None:
+        await ctx.connect()
+        session: Any = lk.AgentSession(llm=_StubRealtimeModel())
+        await session.start(lk.Agent(instructions="Menu."), room=ctx.room)
+
+    for fault in (
+        Fault("tts.drop_word_events", 1, 0.1),
+        Fault("tts.burst", 1),
+        Fault("tts.stall", 1, 0.3),
+    ):
+        res_rt = run_case(
+            Case(
+                name=f"lk_rt_{fault.of}",
+                entrypoint=_menu_rt,
+                speeches=[UserSpeech(0.5, 1.2, "Tell me the menu.")],
+                policy=ScriptedModel().otherwise(say=LONG_REPLY),
+                faults=[fault],
+            )
+        )
+        assert res_rt.report.valid
+        assert any(
+            e["kind"] == "provider.fault_injected"
+            and e["source"] == "world"
+            and e["data"]["of"] == fault.of
+            for e in res_rt.events
+        )
+
+
+def test_livekit_explore_all_profile_cascade_and_realtime():
+    from earful.livekit import explore
+
+    def _policy(items: list[dict[str, Any]]) -> Reply:
+        if any(i["type"] == "function_call_output" for i in items):
+            return Reply(text="Booked.", claims=(Claim("book-table"),))
+        return Reply(
+            text="One moment.",
+            tool_calls=(ToolCall("create_booking", '{"guests": 2}'),),
+        )
+
+    cascade = Case(
+        name="lk_explore_cascade",
+        agent=_BookingRealtimeAgent,
+        speeches=[UserSpeech(0.5, 1.2, "Book a table.")],
+        policy=_policy,
+        intents=[Intent("book-table", tools=("create_booking",))],
+    )
+    cascade_res = explore(cascade, variables=(), fault_profile="all")
+    cascade_faults = {
+        f["of"]
+        for cand in cascade_res.tried
+        if cand.outcome.ran
+        for f in cand.candidate.case["faults"]
+    }
+    assert {
+        "llm.stall",
+        "llm.cancelled_stream",
+        "llm.tool_only",
+        "tts.burst",
+        "tts.stall",
+        "user.mid_speech_hangup",
+        "client.duplicate_write",
+        "session.close_with_write_pending",
+    } <= cascade_faults
+
+    realtime = Case(
+        name="lk_explore_realtime",
+        entrypoint=_realtime_entrypoint,
+        speeches=[UserSpeech(0.5, 1.2, "Book a table.")],
+        policy=_policy,
+        intents=[Intent("book-table", tools=("create_booking",))],
+    )
+    rt_res = explore(realtime, variables=(), fault_profile="all")
+    rt_faults = {
+        f["of"] for cand in rt_res.tried if cand.outcome.ran for f in cand.candidate.case["faults"]
+    }
+    assert {
+        "llm.stall",
+        "llm.cancelled_stream",
+        "llm.tool_only",
+        "tts.drop_word_events",
+        "tts.burst",
+        "tts.stall",
+        "user.mid_speech_hangup",
+        "client.duplicate_write",
+        "session.close_with_write_pending",
+    } <= rt_faults

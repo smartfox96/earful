@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from collections.abc import Callable
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
@@ -49,10 +50,39 @@ class EffectBackend:
         self._faults = dict(faults or {})
         self._ledger = ledger
         self._requests = 0
+        self._primary_requests = 0
         self._receipts = 0
         self._commits: dict[str, int] = {}
         self._by_key: dict[str, str] = {}
         self._in_flight: dict[int, tuple[asyncio.TimerHandle, asyncio.Future[None]]] = {}
+        self._duplicate_writes: dict[int, int | None] = {}
+        self._close_with_pending: dict[int, int | None] = {}
+        self._on_close_request: Callable[[], None] | None = None
+        self._duplicate_timers: list[tuple[asyncio.TimerHandle, asyncio.Future[None]]] = []
+        self._close_timers: list[asyncio.TimerHandle] = []
+
+    def configure_lifecycle(
+        self,
+        *,
+        duplicate_writes: dict[int, int | None] | None = None,
+        close_with_pending: dict[int, int | None] | None = None,
+        on_close_request: Callable[[], None] | None = None,
+    ) -> None:
+        """Install lifecycle write faults driven by the run kernel."""
+        self._duplicate_writes = dict(duplicate_writes or {})
+        self._close_with_pending = dict(close_with_pending or {})
+        self._on_close_request = on_close_request
+
+    def cancel_lifecycle(self) -> None:
+        """Cancel any unfired lifecycle timers once the run is over."""
+        for handle in self._close_timers:
+            handle.cancel()
+        self._close_timers.clear()
+        for handle, done in self._duplicate_timers:
+            handle.cancel()
+            if not done.done():
+                done.set_result(None)
+        self._duplicate_timers.clear()
 
     async def write(
         self,
@@ -72,9 +102,17 @@ class EffectBackend:
         if key is not None and not isinstance(key, str):
             raise TypeError("effect key must be a string")
         seconds("effect latency", latency)
+        primary = self._primary_requests + 1
         request = self._requests + 1
         latency_us = self._latencies_us.get(request, to_us(latency))
+        close_after_us: int | None = None
+        close_raw_us: int | None = None
+        if primary in self._close_with_pending:
+            close_raw_us = self._close_with_pending[primary]
+            close_after_us = close_raw_us if close_raw_us is not None else 50_000
+            latency_us = max(latency_us, close_after_us + 100_000)
         fault, give_up_us = self._faults.get(request, (None, None))
+        tool_id = current_tool.get()
         self._ledger.append(
             "backend",
             "effect.requested",
@@ -82,16 +120,32 @@ class EffectBackend:
             intent=intent,
             key=key,
             payload=payload,
-            tool=current_tool.get(),
+            tool=tool_id,
             latency_us=latency_us,
         )
+        self._primary_requests = primary
         self._requests = request
         # The outcome is scheduled now, whatever becomes of the caller. A dropped write has none.
-        outcome: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        outcome: asyncio.Future[str] = loop.create_future()
         if fault != "backend.drop":
             self._schedule(
                 outcome, request, intent, key, latency_us, rejected=fault == "backend.error"
             )
+        if primary in self._duplicate_writes:
+            dup_raw_us = self._duplicate_writes[primary]
+            self._ledger.append(
+                "world",
+                "provider.fault_injected",
+                of="client.duplicate_write",
+                nth=primary,
+                us=dup_raw_us,
+            )
+            self._schedule_duplicate(
+                intent, copy.deepcopy(payload), key, latency_us, tool_id, dup_raw_us or 0
+            )
+        if close_after_us is not None:
+            self._schedule_close(primary, close_raw_us, close_after_us)
         if fault in ("backend.timeout", "backend.drop"):
             assert give_up_us is not None
             await asyncio.sleep(to_seconds(give_up_us))
@@ -105,6 +159,58 @@ class EffectBackend:
             )
             raise BackendTimeout(f"write {request} timed out after {give_up_us} us")
         return await outcome
+
+    def _schedule_duplicate(
+        self,
+        intent: str,
+        payload: dict[str, Any],
+        key: str | None,
+        latency_us: int,
+        tool_id: int | None,
+        delay_us: int,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        done: asyncio.Future[None] = loop.create_future()
+
+        def fire() -> None:
+            self._duplicate_timers[:] = [
+                pair for pair in self._duplicate_timers if pair[1] is not done
+            ]
+            request = self._requests + 1
+            self._ledger.append(
+                "backend",
+                "effect.requested",
+                request=request,
+                intent=intent,
+                key=key,
+                payload=payload,
+                tool=tool_id,
+                latency_us=latency_us,
+            )
+            self._requests = request
+            dup_outcome: asyncio.Future[str] = loop.create_future()
+            self._schedule(dup_outcome, request, intent, key, latency_us, rejected=False)
+            if not done.done():
+                done.set_result(None)
+
+        handle = loop.call_later(to_seconds(delay_us), fire)
+        self._duplicate_timers.append((handle, done))
+
+    def _schedule_close(self, primary: int, raw_us: int | None, close_after_us: int) -> None:
+        loop = asyncio.get_running_loop()
+
+        def fire() -> None:
+            self._ledger.append(
+                "world",
+                "provider.fault_injected",
+                of="session.close_with_write_pending",
+                nth=primary,
+                us=raw_us,
+            )
+            if self._on_close_request is not None:
+                self._on_close_request()
+
+        self._close_timers.append(loop.call_later(to_seconds(close_after_us), fire))
 
     def _schedule(
         self,
@@ -172,9 +278,12 @@ class EffectBackend:
         return receipt
 
     async def settle_in_flight(self) -> None:
-        """Wait until every write under way has had its outcome."""
-        while self._in_flight:
-            await next(iter(self._in_flight.values()))[1]
+        """Wait until every write under way (including scheduled duplicates) has had its outcome."""
+        while self._in_flight or self._duplicate_timers:
+            if self._in_flight:
+                await next(iter(self._in_flight.values()))[1]
+            else:
+                await self._duplicate_timers[0][1]
 
     def in_flight(self) -> list[int]:
         """The request numbers of the writes still under way."""

@@ -349,8 +349,8 @@ MUTANTS = [
     Mutant(
         "backend: a refused payload consumes a request number",
         "src/earful/core/backend.py",
-        "request = self._requests + 1",
-        "self._requests += 1\n        request = self._requests",
+        "        primary = self._primary_requests + 1\n        request = self._requests + 1",
+        "        primary = self._primary_requests + 1\n        self._requests += 1\n        request = self._requests",
         first="a_write_refused_for_its_payload",
     ),
     Mutant(
@@ -2129,8 +2129,8 @@ MUTANTS = [
     Mutant(
         "case: a timeout needs no wait",
         "src/earful/core/case_rules.py",
-        '    if kind in ("tts.drop_word_events", "llm.cancelled_stream"):\n        return False\n    return wait is None',
-        '    if kind in ("tts.drop_word_events", "llm.cancelled_stream"):\n        return False\n    return False',
+        '        "session.close_with_write_pending",\n    ):\n        return False\n    return wait is None',
+        '        "session.close_with_write_pending",\n    ):\n        return False\n    return False',
         first="test_a_fault_is_data_for_one_write",
     ),
     Mutant(
@@ -2405,11 +2405,11 @@ MUTANTS = [
         "validator: an undeclared hangup validates",
         "src/earful/core/schema.py",
         (
-            '        if scenario["hangup_us"] is None:\n'
+            "        if expected_hangup_us is None:\n"
             '            errors.append(f"{where}: the scenario declares no hangup")\n'
             "        elif"
         ),
-        ('        if scenario["hangup_us"] is None:\n            pass\n        elif'),
+        ("        if expected_hangup_us is None:\n            pass\n        elif"),
         first="test_validator_rejects_a_hangup_that_cannot_have_happened",
     ),
     Mutant(
@@ -4908,8 +4908,8 @@ MUTANTS = [
     Mutant(
         "kernel: the input can hang past the scenario deadline",
         "src/earful/scripted/kernel/lifecycle.py",
-        "await _first(until, self.closed, allowed)",
-        "await _first(until, self.closed, 1e9)",
+        "await _first(until, self.closed, self._close_requested, seconds=allowed)",
+        "await _first(until, self.closed, self._close_requested, seconds=1e9)",
         first="a_stalled_input_yields_invalid_evidence",
     ),
     Mutant(
@@ -7347,5 +7347,68 @@ MUTANTS = [
         "                if not ws.turn_detection_disabled:\n                    ws.on_speech_started(had_response=self._last_call is not None)\n",
         "                if False:\n                    pass\n",
         first="pipecat_realtime_barge_in_truncation_and_reconnect_fault",
+    ),
+    Mutant(
+        "case: multiple user.mid_speech_hangup faults validate",
+        "src/earful/core/case.py",
+        '    if sum(f["of"] == "user.mid_speech_hangup" for f in case["faults"]) > 1:\n',
+        "    if False:\n",
+        first="lifecycle_fault_profiles_validation_schema_and_declarative_placement",
+    ),
+    Mutant(
+        "scripted case: multiple user.mid_speech_hangup faults pass check_case",
+        "src/earful/scripted/case.py",
+        '    if sum(f.of == "user.mid_speech_hangup" for f in case.faults) > 1:\n',
+        "    if False:\n",
+        first="lifecycle_fault_profiles_validation_schema_and_declarative_placement",
+    ),
+    Mutant(
+        "case: unapplied ignores lifecycle faults",
+        "src/earful/core/case.py",
+        '        if declared["of"] in (*PROVIDER_FAULT_KINDS, *LIFECYCLE_FAULT_KINDS):\n',
+        '        if declared["of"] in PROVIDER_FAULT_KINDS:\n',
+        first="lifecycle_fault_profiles_validation_schema_and_declarative_placement",
+    ),
+    Mutant(
+        "schema: _check_hangup rejects user.mid_speech_hangup",
+        "src/earful/core/schema.py",
+        '    if mid_hangup is not None and 1 <= mid_hangup["nth"] <= len(speeches):\n',
+        "    if False:\n",
+        first="lifecycle_fault_profiles_validation_schema_and_declarative_placement",
+    ),
+    Mutant(
+        "backend: client.duplicate_write is ignored",
+        "src/earful/core/backend.py",
+        "        if primary in self._duplicate_writes:\n",
+        "        if False:\n",
+        first="livekit_lifecycle_faults_and_realtime_tts_faults",
+    ),
+    Mutant(
+        "backend: session.close_with_write_pending does not extend write latency",
+        "src/earful/core/backend.py",
+        "            latency_us = max(latency_us, close_after_us + 100_000)\n",
+        "            latency_us = latency_us\n",
+        first="livekit_lifecycle_faults_and_realtime_tts_faults",
+    ),
+    Mutant(
+        "lifecycle: user.mid_speech_hangup is ignored",
+        "src/earful/scripted/kernel/lifecycle.py",
+        "        if self._mid_hangup is not None:\n            _nth, _offset_us, hangup_us = self._mid_hangup\n",
+        "        if False:\n            _nth, _offset_us, hangup_us = (0, None, 0)\n",
+        first="livekit_lifecycle_faults_and_realtime_tts_faults",
+    ),
+    Mutant(
+        "search: llm.tool_only placement does not require text and tool_calls",
+        "src/earful/core/search/space.py",
+        '        if e["kind"] == "llm.response" and e["data"]["text"] and e["data"]["tool_calls"]\n',
+        '        if e["kind"] == "llm.response"\n',
+        first="lifecycle_fault_profiles_validation_schema_and_declarative_placement",
+    ),
+    Mutant(
+        "search: TTS fault placement includes supplied_audio utterances",
+        "src/earful/core/search/space.py",
+        '        if e["kind"] == "tts.synthesized" and not e["data"].get("supplied_audio")\n',
+        '        if e["kind"] == "tts.synthesized"\n',
+        first="lifecycle_fault_profiles_validation_schema_and_declarative_placement",
     ),
 ]

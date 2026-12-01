@@ -1086,7 +1086,10 @@
                   "tts.stall",
                   "tts.reconnect_delay",
                   "turn.early_eou",
-                  "turn.late_eou"
+                  "turn.late_eou",
+                  "user.mid_speech_hangup",
+                  "client.duplicate_write",
+                  "session.close_with_write_pending"
                 ],
                 "description": "backend.*: backend write rejection, timeout, or drop. stt.*: trailing interim or revised final transcript. tts.*: dropped word alignment events or reconnection stall. turn.*: early or late end-of-turn perturbation."
               },
@@ -2662,7 +2665,10 @@
             "tts.stall",
             "tts.reconnect_delay",
             "turn.early_eou",
-            "turn.late_eou"
+            "turn.late_eou",
+            "user.mid_speech_hangup",
+            "client.duplicate_write",
+            "session.close_with_write_pending"
           ]
         },
         "nth": {

@@ -174,6 +174,8 @@ def check_case(case: Case) -> None:
             if scope == "backend":
                 raise ValueError(f"backend write #{fault.nth} has more than one fault")
             raise ValueError(f"{scope} #{fault.nth} has more than one fault")
+    if sum(f.of == "user.mid_speech_hangup" for f in case.faults) > 1:
+        raise ValueError("user.mid_speech_hangup may be declared at most once")
     if case.hangup is not None:
         seconds("hangup", case.hangup)
         if not case.speeches:
