@@ -9,7 +9,7 @@ import livekit.agents as lk
 from livekit import rtc
 
 from earful.livekit import Case, ScriptedModel, UserSpeech
-from shapes.corpus import invalid, judged
+from shapes.corpus import judged
 
 
 class Greeter(lk.Agent):
@@ -37,5 +37,3 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# Recorded audio carries no identity, and is taken for altered audio.
-DEFECT = invalid("reached the sink altered")

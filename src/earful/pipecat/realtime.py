@@ -96,6 +96,14 @@ class _InMemoryRealtimeWebSocket:
             cancel(self._response_task)
         self._response_task = None
 
+    def on_speech_started(self, *, had_response: bool) -> None:
+        """Server VAD cancels any active response when user speech begins."""
+        if self._response_task is not None and not self._response_task.done():
+            self._cancel_response()
+            self._server.note_interrupted()
+        elif had_response:
+            self._server.note_interrupted()
+
     def trigger_response(
         self,
         *,
@@ -361,6 +369,8 @@ class PipecatRealtimeBridge:
             if ws is None or self._left.is_set():
                 return
             if ev.kind == "vad_start":
+                if not ws.turn_detection_disabled:
+                    ws.on_speech_started(had_response=self._last_call is not None)
                 self.server.record_vad("start", ev.speech)
                 ws.push_server_event(
                     {

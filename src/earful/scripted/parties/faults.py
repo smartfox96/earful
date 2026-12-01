@@ -29,6 +29,8 @@ class FaultPlan:
     llm_cancelled_stream: dict[int, int | None] = field(default_factory=dict)
     llm_tool_only: frozenset[int] = field(default_factory=frozenset)
     drop_word_events: dict[int, int | None] = field(default_factory=dict)
+    tts_burst: frozenset[int] = field(default_factory=frozenset)
+    tts_stall: dict[int, int] = field(default_factory=dict)
     reconnect_delay: dict[int, int] = field(default_factory=dict)
 
     @classmethod
@@ -54,6 +56,8 @@ class FaultPlan:
             llm_cancelled_stream=dict(declared_faults("llm.cancelled_stream")),
             llm_tool_only=frozenset(declared_faults("llm.tool_only")),
             drop_word_events=dict(declared_faults("tts.drop_word_events")),
+            tts_burst=frozenset(declared_faults("tts.burst")),
+            tts_stall=_int_faults(declared_faults("tts.stall")),
             reconnect_delay=_int_faults(declared_faults("tts.reconnect_delay")),
         )
 

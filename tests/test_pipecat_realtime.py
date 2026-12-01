@@ -16,7 +16,7 @@ from pipecat.services.llm_service import FunctionCallParams
 from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
 from pipecat.workers.runner import WorkerRunner
 
-from earful import expect
+from earful import ContextPolicy, expect
 from earful.pipecat import (
     Case,
     Fault,
@@ -66,6 +66,7 @@ def test_pipecat_realtime_booking_tool_call_and_determinism():
         .when(tool_succeeded(), say="Your table for two is booked.", claims=["book-table"])
         .otherwise(say="One moment.", call=("create_booking", {"guests": 2})),
         intents=[Intent("book-table", tools=("create_booking",))],
+        context_policy=ContextPolicy(allow_synthetic_turns=True),
     )
     res1 = run_case(case, seed=3)
     res2 = run_case(case, seed=3)

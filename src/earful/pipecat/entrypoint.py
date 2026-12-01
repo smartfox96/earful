@@ -147,6 +147,7 @@ async def start_entrypoint(
                 sample_rate=SAMPLE_RATE,
                 seconds_per_letter=case.seconds_per_letter,
                 tts_ttfb=case.tts_ttfb,
+                tts_synthesis_rate=case.tts_synthesis_rate,
                 vad_min_speech_us=to_us(vp.vad_start_secs),
                 vad_min_silence_us=to_us(vp.vad_stop_secs),
             )

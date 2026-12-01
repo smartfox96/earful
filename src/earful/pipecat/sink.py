@@ -62,6 +62,7 @@ class ClockedOutput(BaseOutputTransport):
             TransportParams(
                 audio_out_enabled=True,
                 audio_out_sample_rate=SAMPLE_RATE,
+                audio_out_10ms_chunks=2,
                 audio_out_end_silence_secs=0,
             )
         )

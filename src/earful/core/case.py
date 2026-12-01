@@ -124,6 +124,8 @@ PROVIDER_FAULT_KINDS = (
     "llm.cancelled_stream",
     "llm.tool_only",
     "tts.drop_word_events",
+    "tts.burst",
+    "tts.stall",
     "tts.reconnect_delay",
     "turn.early_eou",
     "turn.late_eou",

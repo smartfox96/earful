@@ -231,9 +231,7 @@ Earful is right. A test holds this list to them.
 
 ### LiveKit applications
 
-| Application | Earful reports | A correct result |
-| --- | --- | --- |
-| [A greeting from recorded audio: `session.say` with the text and its audio frames](../tests/shapes/livekit/recorded_greeting.py) | The run is invalid: the audio reached the sink altered | None fails |
+None.
 
 ### Pipecat applications
 

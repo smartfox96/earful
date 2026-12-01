@@ -332,3 +332,11 @@ def completion_usage(input_tokens: int, output_tokens: int) -> lk_llm.Completion
         prompt_tokens=input_tokens,
         total_tokens=input_tokens + output_tokens,
     )
+
+
+def current_agent(session: Any) -> Any:
+    """Return ``session.current_agent`` when active, or ``None``."""
+    try:
+        return getattr(session, "current_agent", None)
+    except RuntimeError:
+        return None

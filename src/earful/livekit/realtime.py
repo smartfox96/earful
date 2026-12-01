@@ -14,11 +14,11 @@ from ..scripted.ceilings import cancel
 from ..scripted.clock import now_us
 from ..scripted.parties.model import validate_tool_calls
 from ..scripted.parties.realtime import (
-    CHUNK_MS,
     RealtimeResponse,
     ScriptedRealtimeServer,
     ServerTimelineEvent,
 )
+from ..scripted.parties.voice import VoicePacer
 from ..scripted.timing import WorldOrigin, sleep_until
 from . import seams
 from .memory import EXTRA, Handles, Memory
@@ -316,10 +316,21 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         t0 = now_us()
         if resp.ttft_us > 0:
             await sleep_until(t0, resp.ttft_us)
-        for idx, (word, _pcm, _end_ms) in enumerate(resp.word_chunks):
+        if resp.drop_words and resp.utterance is not None:
+            self._server.record_fault(
+                "tts.drop_word_events", resp.utterance, resp.drop_word_cutoff_us
+            )
+        prev_end_ms = 0
+        for idx, (word, _pcm, end_ms) in enumerate(resp.word_chunks):
+            word_start_us = prev_end_ms * 1000
+            prev_end_ms = end_ms
             if cancel_ev.is_set() or self._closed:
                 return
-            yield word if idx == 0 else f" {word}"
+            keep = not resp.drop_words or (
+                resp.drop_word_cutoff_us is not None and word_start_us < resp.drop_word_cutoff_us
+            )
+            if keep:
+                yield word if idx == 0 else f" {word}"
             if idx == 0 and resp.stall_us is not None:
                 self._server.record_fault("llm.stall", resp.call, resp.stall_us)
                 await sleep_until(now_us(), resp.stall_us)
@@ -329,17 +340,25 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
     ) -> AsyncIterator[rtc.AudioFrame]:
         t0 = now_us()
         rate = self._server.sample_rate
-        chunk_samples = rate * CHUNK_MS // 1000
-        chunk_bytes = chunk_samples * 2
+        pacer = VoicePacer(
+            t0_us=t0,
+            ttfb_us=resp.ttfb_us,
+            sample_rate=rate,
+            rate=self._server.tts_synthesis_rate,
+            burst=resp.tts_burst,
+            stall_us=resp.tts_stall_us,
+        )
+
+        def _on_pacing_fault(of: str, us: int | None) -> None:
+            if resp.utterance is not None:
+                self._server.record_fault(of, resp.utterance, us)
+
         with self._server.activity.working():
             await self._server.maybe_reconnect()
-            if resp.ttfb_us > 0:
-                await sleep_until(t0, resp.ttfb_us)
             for idx, (_word, pcm, _end_ms) in enumerate(resp.word_chunks):
-                for off in range(0, len(pcm), chunk_bytes):
+                async for piece in pacer.chunks(pcm, _on_pacing_fault):
                     if cancel_ev.is_set() or self._closed:
                         return
-                    piece = pcm[off : off + chunk_bytes]
                     yield rtc.AudioFrame(
                         data=piece,
                         sample_rate=rate,

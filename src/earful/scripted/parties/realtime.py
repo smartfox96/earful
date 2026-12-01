@@ -43,6 +43,10 @@ class RealtimeResponse:
     usage: dict[str, int]
     stall_us: int | None = None
     incomplete: bool = False
+    tts_burst: bool = False
+    tts_stall_us: int | None = None
+    drop_word_cutoff_us: int | None = None
+    drop_words: bool = False
 
 
 @dataclass
@@ -75,6 +79,7 @@ class ScriptedRealtimeServer:
         sample_rate: int = SAMPLE_RATE,
         seconds_per_letter: float = 0.06,
         tts_ttfb: float = 0.2,
+        tts_synthesis_rate: float = 2.0,
         ttft_us: dict[int, int] | None = None,
         duration_us: dict[int, int] | None = None,
         ttfb_us: dict[int, int] | None = None,
@@ -98,6 +103,7 @@ class ScriptedRealtimeServer:
         if (sample_rate * self._letter_us + 500_000) // 1_000_000 < SHORTEST:
             raise ValueError(f"seconds_per_letter is shorter than {SHORTEST} audio samples")
         self._ttfb_us = to_us(tts_ttfb)
+        self.tts_synthesis_rate = tts_synthesis_rate
         self._ttft_override = dict(ttft_us if ttft_us is not None else plan.ttft_us)
         self._duration_override = dict(duration_us if duration_us is not None else plan.duration_us)
         self._ttfb_override = dict(ttfb_us if ttfb_us is not None else plan.ttfb_us)
@@ -378,6 +384,12 @@ class ScriptedRealtimeServer:
             usage=eff.usage,
             stall_us=eff.stall_us,
             incomplete=eff.incomplete,
+            tts_burst=utterance is not None and utterance in self._faults.tts_burst,
+            tts_stall_us=self._faults.tts_stall.get(utterance) if utterance is not None else None,
+            drop_words=utterance is not None and utterance in self._faults.drop_word_events,
+            drop_word_cutoff_us=self._faults.drop_word_events.get(utterance)
+            if utterance is not None
+            else None,
         )
 
     def stream_openai_events(

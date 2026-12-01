@@ -34,6 +34,7 @@ from .providers import (
     stop_recording_errors,
 )
 from .scaffold import scaffold
+from .voice import watch_session_say
 from .wiring import build_kit, session_ports
 from .witness import _tap, _WarningCollector
 
@@ -140,6 +141,7 @@ async def _session(
         session.on("close", on_close)
         watch_session_events(session, context.raised)
         watch_session_options(session, ledger, witness)
+        watch_session_say(session, kit.tts, kit.handles)
         watch_agent(agent, context.raised, kit.handles)
         prev_update = session.update_agent
 

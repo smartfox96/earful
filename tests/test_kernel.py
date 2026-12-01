@@ -607,3 +607,54 @@ def test_stt_progressive_mid_speech_interims_and_mid_speech_hearer_check():
         (False, "hello world", 666_666),
         (True, "hello world", 1_200_000),
     ]
+
+
+def test_voice_pacer_tts_synthesis_rate_validation_and_pacing_faults():
+    from earful.core import case_rules
+    from earful.scripted.parties.voice import VoicePacer
+
+    assert case_rules.fault_scope("tts.burst") == "tts.pacing"
+    assert case_rules.fault_scope("tts.stall") == "tts.pacing"
+    assert case_rules.wrong_wait("tts.burst", None) is False
+    assert case_rules.wrong_wait("tts.burst", 10_000) is True
+    assert case_rules.wrong_wait("tts.stall", None) is True
+    assert case_rules.wrong_wait("tts.stall", 10_000) is False
+
+    for bad in (0, -1.0, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="tts_synthesis_rate"):
+            check_case(
+                Case(
+                    name="bad_rate",
+                    speeches=[],
+                    policy=lambda _: Reply(),
+                    tts_synthesis_rate=bad,
+                )
+            )
+
+    # 100 ms of 24 kHz mono PCM = 2400 samples = 4800 bytes = five 20 ms chunks
+    pcm = b"\x00\x00" * 2400
+
+    async def run_pacer(*, rate=2.0, burst=False, stall_us=None):
+        pacer = VoicePacer(
+            t0_us=0, ttfb_us=200_000, sample_rate=24_000, rate=rate, burst=burst, stall_us=stall_us
+        )
+        faults = []
+        times = []
+        async for piece in pacer.chunks(pcm, lambda of, us: faults.append((of, us))):
+            times.append((now_us(), len(piece)))
+        return times, faults
+
+    # Default rate=2.0: chunk 0 at ttfb (200 ms), then +10 ms per 20 ms chunk
+    times, faults = run_virtual(lambda: run_pacer(rate=2.0))
+    assert [t for t, _ in times] == [200_000, 210_000, 220_000, 230_000, 240_000]
+    assert faults == []
+
+    # tts.burst: all chunks at ttfb with zero inter-chunk sleep
+    times_b, faults_b = run_virtual(lambda: run_pacer(burst=True))
+    assert [t for t, _ in times_b] == [200_000] * 5
+    assert faults_b == [("tts.burst", None)]
+
+    # tts.stall: chunk 0 at ttfb, then +stall_us before chunk 1, then paced
+    times_s, faults_s = run_virtual(lambda: run_pacer(stall_us=300_000))
+    assert times_s[0][0] == 200_000 and times_s[1][0] == 500_000 and times_s[2][0] == 510_000
+    assert faults_s == [("tts.stall", 300_000)]

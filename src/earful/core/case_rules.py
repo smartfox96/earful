@@ -33,13 +33,15 @@ def fault_scope(kind: str) -> str:
         return "backend"
     if kind.startswith("llm."):
         return "llm"
+    if kind in ("tts.burst", "tts.stall"):
+        return "tts.pacing"
     if kind.startswith("turn."):
         return "turn"
     return kind
 
 
 def wrong_wait(kind: str, wait: float | None) -> bool:
-    if kind in ("backend.error", "llm.tool_only"):
+    if kind in ("backend.error", "llm.tool_only", "tts.burst"):
         return wait is not None
     if kind in ("tts.drop_word_events", "llm.cancelled_stream"):
         return False

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+import math
 from dataclasses import dataclass, field
 from typing import Any, get_args
 
@@ -82,6 +83,7 @@ class Case(Application):
     backend_mode: BackendMode = "plain"
     seconds_per_letter: float = 0.06  # the scripted voice: a five-letter word takes 0.3 s
     tts_ttfb: float = 0.2
+    tts_synthesis_rate: float = 2.0
     context_policy: ContextPolicy = field(default_factory=ContextPolicy)
 
 
@@ -100,6 +102,13 @@ def check_case(case: Case) -> None:
             "policy must be callable (such as a ScriptedModel or function)"
         )
     parse_all(case.contracts)  # raises PolicyError, a ValueError, on anything undefined
+    if (
+        isinstance(case.tts_synthesis_rate, bool)
+        or not isinstance(case.tts_synthesis_rate, (int, float))
+        or not math.isfinite(case.tts_synthesis_rate)
+        or case.tts_synthesis_rate <= 0
+    ):
+        raise ValueError("tts_synthesis_rate must be a finite positive number")
     for speech in case.speeches:
         for name in ("start", "end", "stt_delay"):
             seconds(name, getattr(speech, name))

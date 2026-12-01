@@ -1,5 +1,7 @@
 """Direct contract tests for every private framework touchpoint in ``earful.livekit.seams``."""
 
+import asyncio
+
 import pytest
 
 pytest.importorskip("livekit.agents")
@@ -144,3 +146,10 @@ def test_option_normalization_tool_specs_and_usage_seams():
     assert usage.prompt_tokens == 12
     assert usage.completion_tokens == 7
     assert usage.total_tokens == 19
+
+    loop = asyncio.new_event_loop()
+    try:
+        session = lk.AgentSession(loop=loop)
+        assert seams.current_agent(session) is None
+    finally:
+        loop.close()

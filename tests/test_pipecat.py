@@ -957,7 +957,7 @@ def test_pipecat_a_user_who_speaks_over_a_reply_cuts_it_and_the_bot_remembers_wh
     origin = next(e["t_us"] for e in result.events if e["kind"] == "user.origin")
     cut, after = events(result, "playout.finished")
     assert cut["interrupted"] and cut["text_played"] == "Tonight we have a"
-    assert (cut["word_cut"], cut["word_cut_samples"]) == (5, 9600) and not after["interrupted"]
+    assert (cut["word_cut"], cut["word_cut_samples"]) == (5, 9120) and not after["interrupted"]
     clears = [e["t_us"] - origin for e in result.events if e["kind"] == "sink.clear"]
     assert clears[-1] == 3_200_000  # the VAD reports the second speech 0.2 s after it starts
     history = events(result, "history.final")[0]["items"]
@@ -967,7 +967,7 @@ def test_pipecat_a_user_who_speaks_over_a_reply_cuts_it_and_the_bot_remembers_wh
     assert outcomes["M1"] == outcomes["M2"] == outcomes["L1"] == outcomes["L2"] == "pass"
 
 
-@pytest.mark.parametrize(("stop_at", "cut"), [(4.2, "roaste"), (5.6, "se")])
+@pytest.mark.parametrize(("stop_at", "cut"), [(4.2, "roaste"), (6.8, "sl")])
 def test_pipecat_a_reply_cut_inside_a_word_while_it_is_generated_keeps_its_attribution(
     stop_at, cut
 ):
@@ -1037,7 +1037,7 @@ def test_pipecat_a_reply_spoken_across_two_audio_contexts_is_one_utterance():
     """Pipecat ends an audio context that waits 3 s for its next sentence."""
     built = greeting()
     built.policy = pc.ScriptedModel().otherwise(say="Good morning to you. How are you today?")
-    built.delays = [pc.Delay("llm.duration", 1, 8.0)]
+    built.delays = [pc.Delay("llm.duration", 1, 9.0)]
     result = pc.run(built)
     result.assert_contracts()
     (utterance,) = events(result, "tts.synthesized")
@@ -1052,13 +1052,13 @@ def test_pipecat_a_reply_waits_for_its_first_audio_once_whatever_audio_contexts_
     """The second sentence is synthesized as the model finishes, in a new audio context."""
     built = greeting()
     built.policy = pc.ScriptedModel().otherwise(say="Good morning to you. How are you today?")
-    built.delays = [pc.Delay("llm.duration", 1, 8.0)]
+    built.delays = [pc.Delay("llm.duration", 1, 9.0)]
     result = pc.run(built)
     (utterance,) = events(result, "tts.synthesized")
     (answered,) = [e["t_us"] for e in result.events if e["kind"] == "llm.response"]
     first, second = [e["t_us"] for e in result.events if e["kind"] == "playout.started"]
     assert first == utterance["started_us"] + utterance["ttfb_us"]
-    assert second == answered + 8_000_000
+    assert second == answered + 9_000_000
 
 
 def test_pipecat_a_voice_slower_than_pipecat_waits_is_judged():
@@ -1277,3 +1277,42 @@ def test_pipecat_llm_faults_and_token_usage():
     res_s = pc.run(stalled)
     assert {"of": "llm.stall", "nth": 1, "us": 400_000} in events(res_s, "provider.fault_injected")
     assert events(res_s, "llm.response")[0]["duration_us"] == 300_000
+
+
+def test_pipecat_tts_pacing_rate_burst_and_stall():
+    base = greeting()
+    base.policy = pc.ScriptedModel().otherwise(say=MENU)
+    res_default = pc.run(base)
+    assert "chunk_interval_us" not in res_default.events[0]["data"]["scenario"]["providers"]["tts"]
+    synth_default = next(e for e in res_default.events if e["kind"] == "tts.synthesized")
+    play_default = next(e for e in res_default.events if e["kind"] == "playout.started")
+
+    slow = replace(base, tts_synthesis_rate=1.0)
+    res_slow = pc.run(slow)
+    assert res_slow.events[0]["data"]["scenario"]["providers"]["tts"]["chunk_interval_us"] == 20_000
+    synth_slow = next(e for e in res_slow.events if e["kind"] == "tts.synthesized")
+    play_slow = next(e for e in res_slow.events if e["kind"] == "playout.started")
+    assert play_slow["t_us"] == play_default["t_us"]
+    assert synth_slow["t_us"] > synth_default["t_us"]
+
+    burst = replace(base, faults=[pc.Fault("tts.burst", 1)])
+    res_burst = pc.run(burst)
+    synth_burst = next(e for e in res_burst.events if e["kind"] == "tts.synthesized")
+    assert synth_burst["t_us"] < synth_default["t_us"]
+    assert any(
+        e["kind"] == "provider.fault_injected"
+        and e["source"] == "world"
+        and e["data"] == {"of": "tts.burst", "nth": 1, "us": None}
+        for e in res_burst.events
+    )
+
+    stalled = replace(base, faults=[pc.Fault("tts.stall", 1, 0.4)])
+    res_stall = pc.run(stalled)
+    synth_stall = next(e for e in res_stall.events if e["kind"] == "tts.synthesized")
+    assert synth_stall["t_us"] >= synth_default["t_us"] + 350_000
+    assert any(
+        e["kind"] == "provider.fault_injected"
+        and e["source"] == "world"
+        and e["data"] == {"of": "tts.stall", "nth": 1, "us": 400_000}
+        for e in res_stall.events
+    )

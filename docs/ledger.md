@@ -122,7 +122,7 @@ ledger that names a witness it does not know.
 | `session` | The framework options the contracts depend on: `min_interruption_duration_us`, `false_interruption_timeout_us`, `min_endpointing_delay_us`, `max_endpointing_delay_us`, `turn_end_delay_us` (how long after a speech ends the framework ends the user's turn, when no speech follows), `turn_detection`, and `extra_options` (any further options, by name, with their values) |
 | `delays` | Provider delays the scenario declares, each in place of what its code would ask for. Per delay: `of` (`llm.ttft`, `llm.duration`, `tts.ttfb` or `backend.latency`), `nth` (which model call, utterance or backend request, from 1) and `us`. Empty when the scenario declares none |
 | `faults` | Faults the scenario declares, each for one occurrence. Per fault: `of` (backend faults `"backend.error"`, `"backend.timeout"`, `"backend.drop"`, and provider faults `"stt.trailing_interim"`, `"stt.revise"`, `"tts.drop_word_events"`, `"tts.reconnect_delay"`, `"turn.early_eou"`, `"turn.late_eou"`), `nth` (which occurrence, from 1) and `us` (fault timing parameter in microseconds; null for `"backend.error"` and optional for `"tts.drop_word_events"`). Empty when the scenario declares none |
-| `providers` | `vad` (`min_speech_us`, `min_silence_us`), `tts` (`seconds_per_letter_us`, `ttfb_us`, and on Pipecat `word_timestamps`: whether the voice tells the framework when each word starts), `sink` (`can_pause`), `backend` (`mode`: `plain` or `keyed`) |
+| `providers` | `vad` (`min_speech_us`, `min_silence_us`), `tts` (`seconds_per_letter_us`, `ttfb_us`, optional `chunk_interval_us`, and on Pipecat `word_timestamps`: whether the voice tells the framework when each word starts), `sink` (`can_pause`), `backend` (`mode`: `plain` or `keyed`) |
 
 The four `session` times are declared by the scenario and cannot be set any other way.
 After constructing the session, the harness reads the same options back from it; a
@@ -192,7 +192,7 @@ and a ledger must hash the same on every machine. They belong to a run's manifes
 
 | Kind | Fields | When |
 | --- | --- | --- |
-| `tts.synthesized` | `utterance`, `call`, `part`, `handle`, `text`, `stamps` (one per word), `word_samples` (one per word), `sample_rate`, `ttfb_us`, `started_us`. Optional: `agent` | One utterance is finalized at input flush/end or cancellation |
+| `tts.synthesized` | `utterance`, `call`, `part`, `handle`, `text`, `stamps` (one per word), `word_samples` (one per word), `sample_rate`, `ttfb_us`, `started_us`. Optional: `agent`, `supplied_audio` | One utterance is finalized at input flush/end or cancellation |
 | `tool.called` | `tool`, `name`, `call_id`, `arguments` (by parameter name) | A witnessed tool starts |
 | `tool.returned` | `tool`, `name`, `output`, `text`, `expects_reply`, `handoff` | It returns |
 | `tool.raised` | `tool`, `name`, `error` (exception type), `message`, `expects_reply` | It raises |

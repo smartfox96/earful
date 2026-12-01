@@ -141,8 +141,11 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         seconds_per_letter=case.seconds_per_letter,
         ttfb=case.tts_ttfb,
         ttfb_us=faults.ttfb_us,
+        synthesis_rate=case.tts_synthesis_rate,
         word_timestamps=case.tts_word_timestamps,
         drop_word_events=faults.drop_word_events,
+        burst=faults.tts_burst,
+        stall=faults.tts_stall,
         reconnect_delay=faults.reconnect_delay,
     )
     output = ClockedOutput(
