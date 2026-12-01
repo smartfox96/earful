@@ -42,9 +42,17 @@ def _judged_in(view: View, item: Spoken, playout: Playout) -> tuple[list[Shown],
     after = playout.settled["seq"]
     selected_commits = [c for c in commits if c.event["seq"] > after]
     following = [c for c in calls if c.event["seq"] > after]
-    if following:
-        return selected_commits + following, []
     hist = [c for c in history if c.event["seq"] > after]
+    if following:
+        item_agent = view.agent_of(item.born)
+        if (
+            item_agent is not None
+            and hist
+            and any(view.agent_of(c.event) not in (None, item_agent) for c in following)
+            and not any(view.agent_of(c.event) == item_agent for c in following)
+        ):
+            return selected_commits + following + hist, ["judged_on_final_history"]
+        return selected_commits + following, []
     if hist:
         return selected_commits + hist, ["judged_on_final_history"]
     return selected_commits, []
@@ -160,20 +168,15 @@ def _compare(
     return row, findings
 
 
-def _handoff_explains(view: View, item: Spoken, context: Shown) -> bool:
+def _fresh_handoff(view: View, item: Spoken, context: Shown) -> bool:
+    """Whether ``context`` started fresh after a handoff or agent switch."""
     between = [
         outcome
         for outcome in view.handoffs
         if item.born["seq"] < outcome["seq"] < context.event["seq"]
     ]
-    if not between:
-        return False
-    for outcome in between:
-        tool = view.tools[outcome["data"]["tool"]]
-        asking = view.request_of.get(tool.call_id or "")
-        if asking is not None and asking.call == item.call:
-            return True
-    delivered_before = {s.index for s in view.delivered if s.delivery["seq"] < between[-1]["seq"]}
+    cutoff = between[-1]["seq"] if between else item.born["seq"]
+    delivered_before = {s.index for s in view.delivered if s.delivery["seq"] < cutoff}
     return bool(delivered_before) and not (delivered_before & context.holds.present)
 
 
@@ -283,19 +286,33 @@ def check(view: View, policy: policies.M1) -> ContractResult:
                 marked = bool(context.items[first_idx or 0].get("interrupted"))
             if text is None and _window_evicted(view, item, context):
                 continue
-            if text is None and played and _handoff_explains(view, item, context):
-                if cp.handoff == "fresh_allowed":
-                    continue
-                unknown.append(
-                    (
-                        "handoff-context",
-                        (
-                            f"{context.label}: a handoff intervened since playout; "
-                            "the receiving agent's context may omit the earlier reply"
-                        ),
-                    )
+            if text is None and played:
+                item_agent = view.agent_of(item.born)
+                ctx_agent = (
+                    view.agent_of(context.event) if context.event["kind"] == "llm.request" else None
                 )
-                continue
+                cross_agent = (
+                    item_agent is not None and ctx_agent is not None and item_agent != ctx_agent
+                )
+                has_handoff = any(
+                    item.born["seq"] < o["seq"] < context.event["seq"] for o in view.handoffs
+                )
+                if cross_agent or has_handoff:
+                    if _fresh_handoff(view, item, context):
+                        if cp.handoff == "fresh_allowed":
+                            continue
+                        unknown.append(
+                            (
+                                "handoff-context",
+                                (
+                                    f"{context.label}: a handoff intervened since playout; "
+                                    "the receiving agent's context may omit the earlier reply"
+                                ),
+                            )
+                        )
+                        continue
+                    if cross_agent:
+                        continue
             if (
                 text is None
                 and context.event["kind"] in ("llm.request", "history.final")

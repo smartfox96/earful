@@ -55,6 +55,10 @@ class Memory:
         self.interrupted: set[int] = set()  # id(message) marked interrupted
         self.speeches: dict[int, list[int]] = {}  # id(message) -> speeches
 
+    def is_primary_context(self, context: Any) -> bool:
+        """Whether ``context`` is the pipeline's main conversation context."""
+        return context is self._context
+
     def id_of(self, message: Any) -> str:
         key = id(message)
         if key not in self._ids:

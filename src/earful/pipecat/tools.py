@@ -12,7 +12,7 @@ from typing import Any
 from pipecat.services.llm_service import FunctionCallParams
 
 from ..core.backend import Effect, current_tool
-from ..core.ledger import Ledger, json_value
+from ..core.ledger import Ledger, json_value, without_addresses
 
 
 class ToolWitness:
@@ -105,7 +105,7 @@ class ToolWitness:
                 tool=tool,
                 name=params.function_name,
                 error=type(exc).__name__,
-                message=str(exc),
+                message=without_addresses(str(exc)),
                 expects_reply=True,
             )
             raise

@@ -5,7 +5,15 @@ from __future__ import annotations
 
 import livekit.agents as lk
 
-from earful.livekit import Case, ScriptedModel, UserSpeech, tool_returned, tool_succeeded, user_said
+from earful.livekit import (
+    Case,
+    ContextPolicy,
+    ScriptedModel,
+    UserSpeech,
+    tool_returned,
+    tool_succeeded,
+    user_said,
+)
 from shapes.corpus import judged
 
 
@@ -46,9 +54,9 @@ def case() -> Case:
         .when(user_said("invoice"), say="Checking.", call=("lookup_invoice", {"number": "7"}))
         .when(tool_returned("to_billing"), say="Billing here.")
         .otherwise(say="One moment.", call="to_billing"),
+        context_policy=ContextPolicy(handoff="fresh_allowed"),
     )
 
 
 # The fresh context is the application's choice: no memory the framework lost.
 SHOULD = judged(M1="pass", M2="pass", L1="pass")
-DEFECT = judged(M1="unobservable", M2="unobservable", L1="pass")

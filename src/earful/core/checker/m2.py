@@ -10,7 +10,7 @@ from . import policy as policies
 from .memory import Holds, Item
 from .records import plain
 from .report import ContractResult, Finding, result, verdict
-from .view import Event, Shown, Speech, View
+from .view import Event, Speech, View
 
 _TOOL_ITEMS = {"function_call": "call", "function_call_output": "result"}
 
@@ -39,27 +39,6 @@ class _Context:
             for index, item in enumerate(self.items)
             if item["type"] == kind and item["call_id"] == call_id
         ]
-
-
-def _fresh_handoff(
-    view: View, shown: Shown, delivered: list[Speech]
-) -> tuple[list[Speech], bool, int | None]:
-    """If a receiving agent started a fresh context after a handoff, scope delivered turns."""
-    if not view.handoffs or not delivered:
-        return delivered, False, None
-    present = shown.holds.present
-    for boundary in reversed(view.handoffs):
-        if boundary["seq"] >= shown.event["seq"]:
-            continue
-        earlier = {s.index for s in delivered if s.delivery["seq"] < boundary["seq"]}
-        later = [s for s in delivered if s.delivery["seq"] > boundary["seq"]]
-        if (
-            earlier
-            and not (earlier & present)
-            and (not present or present <= {s.index for s in later})
-        ):
-            return later, True, int(boundary["seq"])
-    return delivered, False, None
 
 
 def _system_injections(view: View, context: _Context) -> None:
@@ -369,7 +348,9 @@ def _causal_order(view: View, context: _Context, by_request: dict[int, _Context]
         if spoken is None or spoken.call is None:
             continue
         source = view.calls[spoken.call].request
-        shown = by_request[source["seq"]]
+        shown = by_request.get(source["seq"])
+        if shown is None:
+            continue
         _after_its_turns(
             context,
             entries[0][0],
@@ -385,9 +366,11 @@ def _causal_order(view: View, context: _Context, by_request: dict[int, _Context]
         asked = view.request_of.get(call_id)
         if asked is None or asked.request["seq"] >= context.event["seq"]:
             continue
+        shown = by_request.get(asked.request["seq"])
+        if shown is None:
+            continue
         what = f"item {index}, the {_TOOL_ITEMS[item['type']]} of "
         what += f"{view.asked[call_id]['name']} ({call_id!r})"
-        shown = by_request[asked.request["seq"]]
         _after_its_turns(
             context, index, what, asked.request, shown, "which the model was shown when it asked"
         )
@@ -428,7 +411,7 @@ def check(view: View, policy: policies.M2) -> ContractResult:
     contexts = []
     for shown in view.contexts:
         delivered = [s for s in view.delivered if s.delivery["seq"] < shown.event["seq"]]
-        delivered, fresh, handoff_seq = _fresh_handoff(view, shown, delivered)
+        delivered, fresh, handoff_seq = m2_tools.fresh_handoff(view, shown, delivered)
         context = _Context(
             shown.label, shown.event, shown.items, delivered, shown.holds, used=[shown.event]
         )

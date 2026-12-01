@@ -80,6 +80,7 @@
             "effect.timed_out",
             "memory.committed",
             "app.raised",
+            "app.config_changed",
             "provider.fault_injected",
             "realtime.truncated"
           ]
@@ -778,6 +779,28 @@
           },
           "data": {
             "$ref": "#/$defs/app.raised"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "app.config_changed"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "application"
+          },
+          "data": {
+            "$ref": "#/$defs/app.config_changed"
           }
         }
       }
@@ -1747,6 +1770,10 @@
         },
         "started_us": {
           "$ref": "#/$defs/microseconds"
+        },
+        "agent": {
+          "type": "string",
+          "description": "The active agent instance label for a direct spoken utterance (call is null), when known. Absent otherwise."
         }
       }
     },
@@ -1916,6 +1943,15 @@
             "$ref": "#/$defs/context_item_said"
           },
           "description": "The context exactly as presented, in order."
+        },
+        "side": {
+          "type": "boolean",
+          "description": "True when the model call ran outside the session's conversation reply pipeline (for example, an out-of-band helper call on a scratch context). Absent otherwise."
+        },
+        "requested_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Ledger sequence number when the speech handle serving this request was created during an in-flight tool call. Absent otherwise."
         }
       }
     },
@@ -2524,6 +2560,53 @@
         },
         "message": {
           "type": "string"
+        }
+      }
+    },
+    "app.config_changed": {
+      "description": "The application changed session configuration at runtime (for example, via session.update_options).",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "what",
+        "session"
+      ],
+      "properties": {
+        "what": {
+          "const": "options",
+          "description": "The aspect of configuration that changed."
+        },
+        "session": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Updated session option values (microsecond delays and boolean switches).",
+          "properties": {
+            "min_endpointing_delay_us": {
+              "$ref": "#/$defs/microseconds"
+            },
+            "max_endpointing_delay_us": {
+              "$ref": "#/$defs/microseconds"
+            },
+            "min_interruption_duration_us": {
+              "$ref": "#/$defs/microseconds"
+            },
+            "false_interruption_timeout_us": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/microseconds"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "allow_interruptions": {
+              "type": "boolean"
+            },
+            "preemptive_generation": {
+              "type": "boolean"
+            }
+          }
         }
       }
     },

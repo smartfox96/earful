@@ -28,6 +28,7 @@ def _check_handover(
     errors: list[str],
     raised: Raised | None = None,
     *,
+    handles: Handles | None = None,
     allow_provider_substitution: bool = False,
     substituted: dict[str, str] | None = None,
     turn_detector: ScriptedTurnDetector | None = None,
@@ -41,7 +42,7 @@ def _check_handover(
         return
     checked.append(agent)
     if raised is not None:
-        watch_agent(agent, raised)
+        watch_agent(agent, raised, handles)
     if allow_provider_substitution and substituted is not None and turn_detector is not None:
         substitute_agent_providers(agent, substituted, turn_detector)
         return
@@ -72,6 +73,7 @@ def _tap(
                     checked,
                     errors,
                     raised,
+                    handles=handles,
                     allow_provider_substitution=allow_provider_substitution,
                     substituted=substituted,
                     turn_detector=turn_detector,
@@ -93,6 +95,15 @@ def _tap(
     def speech_created(e: Any) -> dict[str, Any]:
         number = handles.number(e.speech_handle)
         handles.sources[number] = str(e.source)
+        if number not in handles.created_seq:
+            open_tools: set[int] = set()
+            for ev in ledger.events:
+                if ev["kind"] == "tool.called":
+                    open_tools.add(ev["data"]["tool"])
+                elif ev["kind"] in ("tool.returned", "tool.raised", "tool.cancelled"):
+                    open_tools.discard(ev["data"]["tool"])
+            if open_tools:
+                handles.created_seq[number] = len(ledger.events)
         return {
             "speech_id": e.speech_handle.id,
             "handle": number,

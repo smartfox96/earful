@@ -255,6 +255,7 @@ class Synthesis:
     call: int | None  # the model call whose reply it is; None for direct spoken text
     part: int  # 0-indexed part within the reply
     handle: int | None = None  # the framework's speech handle ordinal, where it has them
+    agent: str | None = None  # active agent label for direct utterances (call is None)
     started_us: int = field(init=False)
     t0_us: int = field(init=False)
     words: list[str] = field(default_factory=list)
@@ -274,6 +275,7 @@ class Synthesis:
         return self.table.audio(stamp).tobytes()
 
     def finish(self) -> None:
+        optional = {"agent": self.agent} if self.call is None and self.agent is not None else {}
         self.ledger.append(
             "world",
             "tts.synthesized",
@@ -287,4 +289,5 @@ class Synthesis:
             sample_rate=self.sample_rate,
             ttfb_us=self.ttfb_us,
             started_us=self.started_us,
+            **optional,
         )

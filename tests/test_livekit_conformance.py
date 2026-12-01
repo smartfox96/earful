@@ -175,6 +175,7 @@ SCENARIOS = {
     conformance.TOOL_CHOICE: Scenario(tool_choice_none),
     conformance.ONE_LEDGER: Scenario(booking.case),
     conformance.HEARD: Scenario(changes_agent),
+    conformance.REPLY_LINEAGE: Scenario(booking.case),
 }
 
 

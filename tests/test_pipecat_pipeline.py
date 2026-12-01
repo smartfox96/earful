@@ -241,7 +241,7 @@ def test_a_start_strategy_that_does_not_interrupt_is_stated_and_the_reply_plays_
     with pytest.raises(pc.ContractFailure, match="L2/rule a"):
         result.assert_contracts()
     built.contracts = {"L2": {"interruptions_allowed": False}}
-    assert pc.run(built).report.outcomes()["L2"] == "pass"
+    assert pc.run(built).report.outcomes()["L2"] == "not_exercised"
 
 
 def test_the_default_start_strategies_run_and_a_late_transcript_starts_a_turn():

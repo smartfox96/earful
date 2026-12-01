@@ -9,7 +9,7 @@ pytest.importorskip("livekit.agents")
 
 import livekit.agents as lk
 
-from earful.core.checker import FAIL, PASS
+from earful.core.checker import FAIL, NOT_EXERCISED
 from earful.livekit import options
 from earful.livekit.cases import CASES
 from earful.livekit.harness import Case, run_case
@@ -104,7 +104,7 @@ def test_a_case_that_turns_interruptions_off_is_run_without_them():
     assert _session(result)["extra_options"] == {"allow_interruptions": False}
     assert result.report.outcome("L2") == FAIL  # the agent talks on over "Stop."
     case.contracts = {"L2": {"interruptions_allowed": False}}
-    assert run_case(case).report.outcome("L2") == PASS
+    assert run_case(case).report.outcome("L2") == NOT_EXERCISED
 
 
 def test_a_case_that_turns_preemptive_generation_off_asks_the_model_at_the_turn_end():
@@ -286,3 +286,38 @@ _NAMED = {"type": "function", "function": {"name": "a"}}
 def test_the_scripted_model_keeps_to_what_a_request_allows(tool_choice, parallel, calls, said):
     unserved = _unserved(tool_choice, parallel, _calls(*calls))
     assert (unserved is None) if said is None else (said in unserved)
+
+
+def test_mid_run_update_options_with_manual_turn_detection_is_refused():
+    class ManualTurns(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="t")
+
+        async def on_enter(self) -> None:
+            self.session.update_options(turn_detection="manual")
+
+    with pytest.raises(ValueError, match="turn_detection='manual'"):
+        run_case(_case(agent=ManualTurns))
+
+
+def test_mid_run_update_options_with_manual_turn_detection_is_refused_in_entrypoint():
+    class ManualTurns(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="t")
+
+        async def on_enter(self) -> None:
+            self.session.update_options(turn_detection="manual")
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        session: lk.AgentSession[None] = lk.AgentSession()
+        await session.start(ManualTurns(), room=ctx.room)
+
+    case = Case(
+        name="entrypoint_manual_turn_update",
+        entrypoint=entrypoint,
+        speeches=[UserSpeech(0.5, 1.5, "Hello.")],
+        policy=ScriptedModel().otherwise(say="Hi."),
+    )
+    with pytest.raises(ValueError, match="turn_detection='manual'"):
+        run_case(case)

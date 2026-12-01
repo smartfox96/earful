@@ -42,5 +42,3 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# The update is read as a reply that does not show the tool's result.
-DEFECT = judged(M2="rule d")

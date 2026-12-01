@@ -63,5 +63,3 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# AgentTask excludes its internal function calls when merging back into the parent context.
-DEFECT = judged(M1="rule 2", M2="rule d")

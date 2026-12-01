@@ -26,7 +26,7 @@ from ..scripted.voice import SHORTEST, StampTable, letters
 from ..scripted.world import UserSpeech, WorldOrigin, vad_segments
 from ..scripted.world import sleep_until as _sleep_until
 from . import seams
-from .memory import EXTRA, Handles, Memory, node_agent, serving
+from .memory import EXTRA, Handles, Memory, node_agent, serving, voice_agent
 from .seams import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions, summarize_item
 from .tools import unwitnessed
 
@@ -144,6 +144,15 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
 
         items = model.memory.items(list(self.chat_ctx.items))
         handle, step = self.served or (None, None)
+        is_side = self.served is None
+        requested_seq = (
+            model.handles.created_seq.get(handle) if handle is not None and step == 1 else None
+        )
+        optional: dict[str, Any] = {}
+        if is_side:
+            optional["side"] = True
+        if requested_seq is not None:
+            optional["requested_seq"] = requested_seq
         model._ledger.append(
             "llm",
             "llm.request",
@@ -152,6 +161,7 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
             step=step,
             agent=self.agent,
             items=items,
+            **optional,
         )
         if self.served is not None:
             if self.served in model.replies.serving:
@@ -182,8 +192,8 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
                 model._duration_us,
                 model.replies,
             ):
-                self._chunk(call, content=text)
-        extra = {EXTRA: call}
+                self._chunk(call, content=text, is_side=is_side)
+        extra = {} if is_side else {EXTRA: call}
         if tool_calls:
             self._chunk(
                 call,
@@ -193,12 +203,23 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
                     )
                     for t in tool_calls
                 ],
+                is_side=is_side,
             )
 
-    def _chunk(self, call: int, *, content: str | None = None, tool_calls: Any = None) -> None:
+    def _chunk(
+        self,
+        call: int,
+        *,
+        content: str | None = None,
+        tool_calls: Any = None,
+        is_side: bool = False,
+    ) -> None:
         # The framework copies a chunk's extra data onto the message it stores for the reply.
         delta = lk_llm.ChoiceDelta(
-            role="assistant", content=content, tool_calls=tool_calls or [], extra={EXTRA: call}
+            role="assistant",
+            content=content,
+            tool_calls=tool_calls or [],
+            extra={} if is_side else {EXTRA: call},
         )
         seams.send_event(self, lk_llm.ChatChunk(id=f"scripted-llm-{call}", delta=delta))
 
@@ -282,14 +303,16 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
     ) -> Any:
         stream = _StampedChunkedStream(tts=self, input_text=text, conn_options=conn_options)
         stream.served = serving(self._handles, voice=True)
+        stream.agent = voice_agent() if stream.served is not None else None
         return stream
 
     def stream(self, *, conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS) -> Any:
         stream = _StampedSynthesizeStream(tts=self, conn_options=conn_options)
         stream.served = serving(self._handles, voice=True)
+        stream.agent = voice_agent() if stream.served is not None else None
         return stream
 
-    def _begin(self, served: tuple[int, int] | None) -> _Synthesis:
+    def _begin(self, served: tuple[int, int] | None, *, agent: str | None = None) -> _Synthesis:
         """A new utterance, spoken for the reply ``served`` names if a model call gave one."""
         self._utterances += 1
         self._last_utterance_seq = len(self._ledger.events)
@@ -307,6 +330,7 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
             call=call,
             part=self._replies.next_part(call),
             handle=handle,
+            agent=agent if call is None else None,
         )
 
 
@@ -318,6 +342,7 @@ def _push_pcm(emitter: Any, pcm: bytes, sample_rate: int) -> None:
 
 class _StampedChunkedStream(lk_tts.ChunkedStream):
     served: tuple[int, int] | None = None  # the speech handle and step it is spoken for
+    agent: str | None = None  # the agent whose tts_node voices it
 
     @scripted("voice")
     async def _run(self, output_emitter: Any) -> None:
@@ -331,7 +356,7 @@ class _StampedChunkedStream(lk_tts.ChunkedStream):
         )
         with tts.activity.working():
             await tts.maybe_reconnect()
-            synthesis = tts._begin(self.served)
+            synthesis = tts._begin(self.served, agent=self.agent)
             tts.note_drop_words(synthesis.number)
             try:
                 pcm = b"".join(synthesis.render(word) for word in seams.input_text(self).split())
@@ -348,6 +373,7 @@ class _StampedChunkedStream(lk_tts.ChunkedStream):
 
 class _StampedSynthesizeStream(lk_tts.SynthesizeStream):
     served: tuple[int, int] | None = None  # the speech handle and step it is spoken for
+    agent: str | None = None  # the agent whose tts_node voices it
 
     @scripted("voice")
     async def _run(self, output_emitter: Any) -> None:
@@ -370,7 +396,7 @@ class _StampedSynthesizeStream(lk_tts.SynthesizeStream):
                     first = synthesis is None
                     if synthesis is None:
                         await tts.maybe_reconnect()
-                        synthesis = tts._begin(self.served)
+                        synthesis = tts._begin(self.served, agent=self.agent)
                         tts.note_drop_words(synthesis.number)
                         seams.mark_started(self)
                     pcm = synthesis.render(word)

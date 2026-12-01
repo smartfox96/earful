@@ -484,7 +484,7 @@ def test_l2_passes_when_the_policy_says_interruptions_are_not_allowed():
     case = CASES["barge_in_mid_word"]()
     case.agent = _deaf_host
     case.contracts = {"L2": {"interruptions_allowed": False}}
-    assert _report(case).outcome("L2") == PASS
+    assert _report(case).outcome("L2") == NOT_EXERCISED
 
 
 def test_l2_passes_with_the_unmodified_output():

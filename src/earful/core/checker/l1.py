@@ -10,6 +10,7 @@ from .report import CODES, ContractResult, Finding, result, verdict
 from .view import Event, ModelCall, Speech, Spoken, View
 
 MET, MISSED, SUPERSEDED = "met", "missed", "superseded"
+WITHDRAWN = "the user took the turn back"
 LEFT, CLOSED = "the user left", "the framework ended the conversation"
 _WHY = {
     "run-ended": "the run ended before a deadline passed",
@@ -25,9 +26,10 @@ class _Budget:
     def __init__(self, view: View, policy: policies.L1, speech: Speech) -> None:
         self.clock = max(speech.end, speech.delivery["t_us"])
         self._base = self.clock
-        self._end_of_turn = view.end_of_turn_us
+        session = view.session_at(self.clock)
+        self._end_of_turn = view.end_of_turn_us_at(self.clock)
         self._slack = policy.slack_us
-        self._resume = view.session["false_interruption_timeout_us"] or 0
+        self._resume = session["false_interruption_timeout_us"] or 0
         self._later = sorted(
             (s for s in view.speeches if s.start > speech.start), key=lambda s: s.start
         )
@@ -35,6 +37,7 @@ class _Budget:
         self._ended = (view.history or view.end)["t_us"]
         self._left = view.hangup["t_us"] if view.hangup else None
         self._closed = view.closed_us
+        self.withdrawn_by: Speech | None = None
 
     def settle(self, reached: int | None, chain_us: int) -> tuple[str, int]:
         """Status and deadline of the external response; ``chain_us`` sums scripted delays."""
@@ -46,6 +49,14 @@ class _Budget:
             if nxt is not None and nxt.start < deadline:
                 if nxt.expects_reply:
                     return SUPERSEDED, deadline
+                if (
+                    nxt.words
+                    and not nxt.backchannel
+                    and nxt.final is not None
+                    and (reached is None or reached > nxt.start)
+                ):
+                    self.withdrawn_by = nxt
+                    return WITHDRAWN, deadline
                 self._used += 1
                 self._base = max(self._base, nxt.end + self._resume)
                 continue
@@ -218,17 +229,22 @@ def _evaluate_turn(
         if playout.first_audible_us is not None and playout.first_audible_us >= speech.start:
             heard.append((playout.first_audible_us, item, before))
 
+    def _settle(milestone: str, reached: int | None, chain_us: int) -> Step:
+        status, deadline = trace.budget.settle(reached, chain_us)
+        if status == WITHDRAWN and trace.budget.withdrawn_by is not None:
+            trace.used.append(trace.budget.withdrawn_by.delivery)
+            return (WITHDRAWN, MET, trace.budget.withdrawn_by.start, deadline)
+        return (milestone, status, reached, deadline)
+
     if heard:
         at, item, before = min(heard, key=lambda h: (h[0], h[1].born["seq"]))
         playout = view.playouts[item.key]
         trace.used += playout.events
         trace.used += [s.started for s in playout.segments]
-        status, deadline = trace.budget.settle(at, budget_of(item, before))
-        return trace, (AUDIO, status, at, deadline)
+        return trace, _settle(AUDIO, at, budget_of(item, before))
 
     if trace.silenced:
-        status, deadline = trace.budget.settle(trace.silenced_at, trace.elapsed)
-        return trace, ("a tool asked for silence", status, trace.silenced_at, deadline)
+        return trace, _settle("a tool asked for silence", trace.silenced_at, trace.elapsed)
 
     if trace.unwitnessed:
         return trace, (AUDIO, "tool-unwitnessed", None, 0)
@@ -238,13 +254,12 @@ def _evaluate_turn(
         chain_us = max(budget_of(item, before) for item, before in trace.spoke)
     else:
         chain_us = trace.elapsed + trace.ttfb_of(None)
-    status, deadline = trace.budget.settle(None, chain_us)
-    return trace, (AUDIO, status, None, deadline)
+    return trace, _settle(AUDIO, None, chain_us)
 
 
 def check(view: View, policy: policies.L1) -> ContractResult:
     verdicts, notes = [], []
-    calls = list(view.calls.values())
+    calls = [c for c in view.calls.values() if not c.request["data"].get("side")]
     by_index = {s.index: s for s in view.speeches}
     latest_turn: dict[int, int | None] = {}
     for shown in view.contexts:
@@ -340,14 +355,22 @@ def check(view: View, policy: policies.L1) -> ContractResult:
                 )
             )
         else:
+            if budget.withdrawn_by is not None and name == WITHDRAWN:
+                summary = (
+                    f"the turn of speech {speech.index} was taken back by speech "
+                    f"{budget.withdrawn_by.index}"
+                )
+            elif silenced:
+                summary = (
+                    f"the turn of speech {speech.index} progressed; its tool asked for silence"
+                )
+            else:
+                summary = f"the turn of speech {speech.index} got its response in time"
             verdicts.append(
                 verdict(
                     "L1",
                     instance,
-                    f"the turn of speech {speech.index} got its response in time"
-                    if not silenced
-                    else f"the turn of speech {speech.index} progressed; "
-                    "its tool asked for silence",
+                    summary,
                     events=used,
                     measures=measures,
                     flags=flags,

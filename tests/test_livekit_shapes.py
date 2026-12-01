@@ -103,8 +103,10 @@ def test_a_fresh_handoff_still_checks_later_turns():
     from shapes.livekit.hands_off_to_a_fresh_agent import case
 
     from earful.core.checker import check
+    from earful.livekit import ContextPolicy
 
-    report = check(run_case(case()).events)
+    strict = dataclasses.replace(case(), context_policy=ContextPolicy())
+    report = check(run_case(strict).events)
     assert report.outcome("L1") == "pass"
     assert report.lost() == ["M1/handoff-context", "M2/handoff-context"]
     assert report.broken() == []

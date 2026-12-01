@@ -52,5 +52,3 @@ def case() -> Case:
 
 
 SHOULD = judged()
-# The new agent is held to the old one's memory.
-DEFECT = judged(M1="rule 2", M2="rule d")

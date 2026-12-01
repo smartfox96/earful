@@ -231,7 +231,7 @@ def test_l2_passes_when_the_policy_says_interruptions_are_not_allowed():
         pipeline=_pipeline(interruptions=False),
         contracts={"L2": {"interruptions_allowed": False}},
     )
-    assert pc.run(deaf).report.outcome("L2") == PASS
+    assert pc.run(deaf).report.outcome("L2") == NOT_EXERCISED
 
 
 def test_l2_passes_with_a_bot_that_stops_when_the_user_speaks():

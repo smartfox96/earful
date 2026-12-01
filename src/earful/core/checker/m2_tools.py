@@ -16,6 +16,50 @@ _TRUNC_SUFFIX = re.compile(
 )
 
 
+def fresh_handoff(
+    view: View, shown: Any, delivered: list[Any]
+) -> tuple[list[Any], bool, int | None]:
+    """If a receiving agent started a fresh context after a handoff or agent switch,
+    scope delivered turns."""
+    if not delivered:
+        return delivered, False, None
+    boundaries: list[int] = [int(b["seq"]) for b in view.handoffs if b["seq"] < shown.event["seq"]]
+    ctx_agent = view.agent_of(shown.event) if shown.event["kind"] == "llm.request" else None
+    if ctx_agent is not None:
+        prev_other = [
+            c
+            for c in view.contexts
+            if c.call is not None
+            and c.event["seq"] < shown.event["seq"]
+            and view.agent_of(c.event) not in (None, ctx_agent)
+        ]
+        if prev_other:
+            last_other = prev_other[-1]
+            boundaries.append(int(last_other.event["seq"]))
+            for tool in view.tools.values():
+                if (
+                    tool.call_id is not None
+                    and tool.outcome is not None
+                    and tool.outcome["seq"] < shown.event["seq"]
+                ):
+                    asked = view.request_of.get(tool.call_id)
+                    if asked is not None and asked.call == last_other.call:
+                        boundaries.append(int(tool.outcome["seq"]))
+    if not boundaries:
+        return delivered, False, None
+    present = shown.holds.present
+    for boundary in sorted(set(boundaries), reverse=True):
+        earlier = {s.index for s in delivered if s.delivery["seq"] < boundary}
+        later = [s for s in delivered if s.delivery["seq"] > boundary]
+        if (
+            earlier
+            and not (earlier & present)
+            and (not present or present <= {s.index for s in later})
+        ):
+            return later, True, boundary
+    return delivered, False, None
+
+
 def _strip_truncation(text: str) -> str:
     return _TRUNC_SUFFIX.sub("", text.rstrip()).rstrip()
 
@@ -87,7 +131,9 @@ def _tool_call(
 ) -> bool:
     """Rule d for one call a tool received; true if the context shows a stand-in result."""
     event = context.event
-    done = tool.outcome if tool.outcome is not None and tool.outcome["seq"] < event["seq"] else None
+    requested_seq = event["data"].get("requested_seq")
+    cutoff_seq = requested_seq if requested_seq is not None else event["seq"]
+    done = tool.outcome if tool.outcome is not None and tool.outcome["seq"] < cutoff_seq else None
     returned = done if done is not None and done["kind"] == "tool.returned" else None
     if after_close:
         returned = None  # returned once the framework had ended the conversation
@@ -107,6 +153,12 @@ def _tool_call(
         return False
     if not returned and not calls and not outputs:
         return False
+    if event["kind"] == "llm.request" and not calls and not outputs:
+        asked = view.request_of.get(call_id)
+        asked_agent = view.agent_of(asked.request) if asked is not None else None
+        ctx_agent = view.agent_of(event)
+        if asked_agent is not None and ctx_agent is not None and asked_agent != ctx_agent:
+            return False
     context.used += [tool.called, done]
     seqs = tuple(e["seq"] for e in (tool.called, done, event) if e is not None)
     name = f"{tool.name} ({call_id})"
@@ -156,7 +208,11 @@ def _owes_a_handoff(view: View, context: Any, tool: ToolInvocation) -> bool:
     done = tool.outcome
     if context.event["kind"] == "history.final" or done is None or not done["data"].get("handoff"):
         return True
-    later = [c.request["seq"] for c in view.calls.values() if c.request["seq"] > done["seq"]]
+    later = [
+        c.request["seq"]
+        for c in view.calls.values()
+        if c.request["seq"] > done["seq"] and not c.request["data"].get("side")
+    ]
     return bool(done["data"]["expects_reply"]) and context.event["seq"] == min(later, default=None)
 
 
@@ -170,7 +226,7 @@ def tool_calls(view: View, context: Any, by_request: dict[int, Any]) -> int:
             _unlinked(view, context, tool)
             continue
         asked = view.request_of.get(tool.call_id)
-        asked_in = by_request[asked.request["seq"]] if asked is not None else None
+        asked_in = by_request.get(asked.request["seq"]) if asked is not None else None
         later_turn = asked_in is not None and bool(context.present - asked_in.present)
         owed = _owes_a_handoff(view, context, tool)
         after_close = (

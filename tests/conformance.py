@@ -100,6 +100,50 @@ def _heard_after_change(seen: list[Seen]) -> str | None:
     return f"speeches {missing} have no transcript in the ledger" if missing else None
 
 
+def _reply_lineage(seen: list[Seen]) -> str | None:
+    (run,) = seen
+    if run.ended != "judged":
+        return f"the run is not judged: {run}"
+    answered = {
+        e["data"]["call"]
+        for e in run.events
+        if e["kind"] == "llm.response" and (e["data"].get("text") or "").strip()
+    }
+    if not answered:
+        return "the scenario produced no spoken model reply"
+    voiced = [
+        e["data"]
+        for e in run.events
+        if e["kind"] == "tts.synthesized" and (e["data"].get("text") or "").strip()
+    ]
+    if not voiced:
+        return "no utterance was synthesized"
+    unlinked = [u["utterance"] for u in voiced if u.get("call") not in answered]
+    if unlinked:
+        return f"utterances {unlinked} do not carry an answered reply's call id"
+    voiced_calls = {u["call"] for u in voiced}
+    committed_calls = {
+        part["call"]
+        for e in run.events
+        if e["kind"] == "memory.committed"
+        for part in e["data"]["item"].get("parts", ())
+        if part.get("call") is not None
+    }
+    if not (voiced_calls <= committed_calls):
+        return f"memory.committed missed reply call(s) {sorted(voiced_calls - committed_calls)}"
+    final = next((e for e in run.events if e["kind"] == "history.final"), None)
+    final_calls = {
+        part["call"]
+        for item in (final["data"]["items"] if final else ())
+        if item.get("type") == "message" and item.get("role") == "assistant"
+        for part in item.get("parts", ())
+        if part.get("call") is not None
+    }
+    if not (voiced_calls <= final_calls):
+        return f"history.final missed reply call(s) {sorted(voiced_calls - final_calls)}"
+    return None
+
+
 WRITE_SETTLES = Behaviour("a write in flight at the end settles", _write_settles)
 RAISE_RECORDED = Behaviour("an exception in application code is recorded", _raise_recorded)
 CLOSED_ENDS = Behaviour("a closed session ends the run", _ends_judged, apart=APART)
@@ -107,6 +151,7 @@ STUCK_CEILING = Behaviour("a stuck pipeline hits the ceiling", _ends_invalid, ap
 TOOL_CHOICE = Behaviour("tool_choice is honoured", _tool_choice_kept)
 ONE_LEDGER = Behaviour("two runs give one ledger", _one_ledger, runs=2)
 HEARD = Behaviour("the user is still heard after the active agent changes", _heard_after_change)
+REPLY_LINEAGE = Behaviour("a reply's voice and memory carry its id", _reply_lineage)
 BEHAVIOURS = (
     WRITE_SETTLES,
     RAISE_RECORDED,
@@ -115,6 +160,7 @@ BEHAVIOURS = (
     TOOL_CHOICE,
     ONE_LEDGER,
     HEARD,
+    REPLY_LINEAGE,
 )
 
 

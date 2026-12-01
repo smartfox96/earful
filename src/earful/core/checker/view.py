@@ -68,6 +68,7 @@ class View(Playing):
         self.commands: list[Event] = []
         self.commits: list[Event] = []
         self.raised: list[Event] = []
+        self.config_changes: list[Event] = []
         self.history: Event | None = None
         self.seeded: list[dict[str, Any]] = [dict(i) for i in self.scenario.get("history", [])]
         self.intents: dict[str, dict[str, Any]] = {
@@ -86,7 +87,11 @@ class View(Playing):
             elif kind in ("user.vad_start", "user.vad_end", "user.transcript_final"):
                 speech_events.setdefault(d["speech"], {})[kind] = e
             elif kind == "llm.request":
-                if self.seeded and not self.calls:
+                if (
+                    self.seeded
+                    and not d.get("side")
+                    and not any(not c.request["data"].get("side") for c in self.calls.values())
+                ):
                     # IDs distinguish a seeded message from a later identical transcript.
                     unseeded(d["items"], self.seeded, identify=True)
                 self.calls[d["call"]] = ModelCall(d["call"], e, seeded=self.seeded)
@@ -124,6 +129,8 @@ class View(Playing):
                 self.commits.append(e)
             elif kind == "app.raised":
                 self.raised.append(e)
+            elif kind == "app.config_changed" and d.get("what") == "options":
+                self.config_changes.append(e)
             elif kind == "history.final":
                 self.history = e
 
@@ -165,7 +172,11 @@ class View(Playing):
 
     @cached_property
     def replies(self) -> list[ModelCall]:
-        return [c for c in self.calls.values() if c.words]
+        return [
+            c
+            for c in self.calls.values()
+            if c.words and (not c.request["data"].get("side") or c.call in self.parts_of)
+        ]
 
     @cached_property
     def parts_of(self) -> dict[int, list[Utterance]]:
@@ -235,8 +246,8 @@ class View(Playing):
         return sum((sum(ch.isalnum() for ch in word) or 1) * per_letter for word in call.words)
 
     def agent_of(self, event: Event) -> str | None:
-        """The active agent class name for a model request or response, if known."""
-        if event["kind"] == "llm.request":
+        """The active agent label for a model request, response, or direct utterance, if known."""
+        if event["kind"] in ("llm.request", "tts.synthesized"):
             agent = event["data"].get("agent")
             return agent if isinstance(agent, str) else None
         if event["kind"] == "llm.response":
@@ -276,10 +287,26 @@ class View(Playing):
                 return call.request
         return None
 
+    def session_at(self, t_us: int) -> dict[str, Any]:
+        """Effective session options at ``t_us``, overlaying runtime ``app.config_changed``."""
+        if not self.config_changes:
+            return self.session
+        out = dict(self.session)
+        for event in self.config_changes:
+            if event["t_us"] <= t_us:
+                out.update(event["data"]["session"])
+        return out
+
     @cached_property
     def end_of_turn_us(self) -> int:
         """The longest the framework can take, once the user stops, to decide the turn is over."""
         return self.providers["vad"]["min_silence_us"] + self.session["min_endpointing_delay_us"]
+
+    def end_of_turn_us_at(self, t_us: int) -> int:
+        """The longest the framework can take at ``t_us`` to decide a turn is over."""
+        return int(self.providers["vad"]["min_silence_us"]) + int(
+            self.session_at(t_us)["min_endpointing_delay_us"]
+        )
 
     def turn_over_us(self, speech: Speech) -> int:
         """The latest instant the framework can decide the turn holding ``speech`` is over."""
@@ -287,13 +314,15 @@ class View(Playing):
         def stopped(s: Speech) -> int:
             return max(s.end, s.final["t_us"]) if s.final else s.end
 
-        over = stopped(speech) + self.end_of_turn_us
+        t = stopped(speech)
+        over = t + self.end_of_turn_us_at(t)
         for later in sorted(self.speeches, key=lambda s: s.start):
             if later.start <= speech.start:
                 continue
             if later.start >= over:
                 break
-            over = max(over, stopped(later) + self.end_of_turn_us)
+            t_later = stopped(later)
+            over = max(over, t_later + self.end_of_turn_us_at(t_later))
         return over
 
     def stopped_as_it_ended(self, playout: Playout, words: int) -> bool:
@@ -353,6 +382,8 @@ class View(Playing):
         """Each model context, then the final chat history, without starting seeded items."""
         out: list[Shown] = []
         for c in self.calls.values():
+            if c.request["data"].get("side"):
+                continue
             items = c.items
             out.append(Shown(f"call {c.call}", c.request, items, holds(items), c.call))
         if self.history is not None:
