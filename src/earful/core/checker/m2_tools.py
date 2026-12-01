@@ -45,18 +45,6 @@ def fresh_handoff(
                     asked = view.request_of.get(tool.call_id)
                     if asked is not None and asked.call == last_other.call:
                         boundaries.append(int(tool.outcome["seq"]))
-            first_same = next(
-                (
-                    c
-                    for c in view.contexts
-                    if c.call is not None
-                    and last_other.event["seq"] < c.event["seq"] <= shown.event["seq"]
-                    and view.agent_of(c.event) == ctx_agent
-                ),
-                None,
-            )
-            if first_same is not None and not first_same.holds.present:
-                boundaries.append(int(first_same.event["seq"]))
     if not boundaries:
         return delivered, False, None
     present = shown.holds.present

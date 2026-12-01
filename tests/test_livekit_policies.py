@@ -247,6 +247,52 @@ def test_fresh_handoff_via_update_agent_respects_context_policy():
     assert allowed_res.report.outcome("M2") == PASS
     assert allowed_res.report.outcome("L1") == PASS
 
+    import copy
+
+    class SilentBilling(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="You are the billing agent.")
+
+    class SilentFrontDesk(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="You are the front desk.")
+
+        @lk.function_tool
+        async def to_billing(self, context: lk.RunContext) -> str:
+            """Move to billing silently with a fresh context."""
+            context.session.update_agent(SilentBilling())
+            return "moved"
+
+    silent_res = run_case(
+        Case(
+            name="silent_fresh_update_agent",
+            agent=SilentFrontDesk,
+            speeches=strict.speeches,
+            policy=policy,
+            context_policy=ContextPolicy(handoff="fresh_allowed"),
+        )
+    )
+    assert silent_res.report.valid
+    assert silent_res.report.outcome("M2") == PASS
+
+    tampered = copy.deepcopy(silent_res.events)
+    billing_seq = next(
+        e["seq"]
+        for e in tampered
+        if e["kind"] == "llm.request" and e["data"].get("agent") == "SilentBilling"
+    )
+    for event in tampered:
+        if event["seq"] >= billing_seq:
+            event["t_us"] += 2_000_001
+        if event["seq"] == billing_seq:
+            event["data"]["items"] = [
+                it for it in event["data"]["items"] if it.get("role") != "user"
+            ]
+    dropped_report = earful.check(tampered)
+    assert dropped_report.valid
+    assert dropped_report.outcome("M2") == FAIL
+    assert "M2/rule b" in dropped_report.broken()
+
 
 def test_session_say_in_on_exit_during_update_agent_passes_m1():
     from earful.livekit import Reply, ToolCall

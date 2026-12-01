@@ -7151,4 +7151,11 @@ MUTANTS = [
         '            not allow_provider_substitution and td not in (None, "vad")\n',
         first="manual_turn_detection_is_refused_in_entrypoint",
     ),
+    Mutant(
+        "M2: fresh_handoff treats an empty receiving call as its own handoff boundary",
+        "src/earful/core/checker/m2_tools.py",
+        '            last_other = prev_other[-1]\n            boundaries.append(int(last_other.event["seq"]))\n',
+        '            last_other = prev_other[-1]\n            boundaries.append(int(last_other.event["seq"]))\n            if not shown.holds.present:\n                boundaries.append(int(shown.event["seq"]))\n',
+        first="fresh_handoff_via_update_agent",
+    ),
 ]
