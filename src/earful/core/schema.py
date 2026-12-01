@@ -129,7 +129,8 @@ def _check_ledger(events: list[Event], errors: list[str]) -> None:
         errors.append("user.origin recorded more than once")
     _check_hangup(events, header, origins, errors)
     walk = Walk(scenario["speeches"], declared, origins[0]["seq"] if origins else None, errors)
-    walk.segments(scenario["providers"]["vad"]["min_silence_us"])
+    vad_cfg = scenario["providers"]["vad"]
+    walk.segments(vad_cfg["min_silence_us"], vad_cfg["min_speech_us"])
     for i, e in enumerate(events):
         check = BY_KIND.get(e["kind"])
         if check is not None:

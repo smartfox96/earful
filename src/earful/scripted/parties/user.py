@@ -47,13 +47,16 @@ def _check_speeches(speeches: list[UserSpeech]) -> list[UserSpeech]:
     return speeches
 
 
-def vad_segments(speeches: list[UserSpeech], min_silence_us: int) -> list[list[int]]:
-    """The indices of ``speeches``, grouped into what a VAD hears as one segment: speech
-    that resumes within ``min_silence_us`` belongs to the segment before it."""
+def vad_segments(
+    speeches: list[UserSpeech], min_silence_us: int, min_speech_us: int = 0
+) -> list[list[int]]:
+    """The indices of ``speeches``, grouped into what a VAD hears as one segment: a new
+    segment opens only on a speech at least ``min_speech_us`` long, and speech that resumes
+    within ``min_silence_us`` belongs to the open segment."""
     segments: list[list[int]] = []
     for index, speech in enumerate(speeches):
         if segments and speech.start_us - speeches[segments[-1][-1]].end_us < min_silence_us:
             segments[-1].append(index)
-        else:
+        elif speech.end_us - speech.start_us >= min_speech_us:
             segments.append([index])
     return segments

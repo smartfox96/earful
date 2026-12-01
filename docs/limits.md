@@ -234,7 +234,6 @@ Earful is right. A test holds this list to them.
 | Application | Earful reports | A correct result |
 | --- | --- | --- |
 | [A greeting from recorded audio: `session.say` with the text and its audio frames](../tests/shapes/livekit/recorded_greeting.py) | The run is invalid: the audio reached the sink altered | None fails |
-| [A voice activity detector that needs 0.35 s of speech before it reports any](../tests/shapes/livekit/slow_voice_detection.py) | L2 fails rule a | L2 passes |
 
 ### Pipecat applications
 
@@ -261,6 +260,4 @@ verdict unchanged across the shape corpus on both LiveKit and Pipecat.
 
 ### Elsewhere
 
-| What happens | What is right |
-| --- | --- |
-| The scripted VAD reports a sound shorter than its start time | On Pipecat a sound shorter than the VAD's start time is no speech |
+None.

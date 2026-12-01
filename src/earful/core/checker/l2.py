@@ -61,7 +61,7 @@ def check(view: View, policy: policies.L2) -> ContractResult:
         opened, closed = max(speech.vad_start["t_us"], speech.start), speech.end
         # The framework counts speech from the start of the VAD's segment, not of this speech.
         minimum = view.session_at(speech.start)["min_interruption_duration_us"]
-        reached = max(speech.segment_start + minimum, speech.start)
+        reached = max(speech.segment_start + minimum, opened)
         point = reached if reached <= speech.end else None
         following = (
             ordered[position + 1].start if position + 1 < len(ordered) else view.end["t_us"] + 1

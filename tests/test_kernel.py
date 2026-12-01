@@ -404,3 +404,155 @@ def test_validate_tool_calls_realtime_dict_and_usage_and_llm_faults():
     assert resp_ev["data"]["usage"]["output_tokens"] > 0
     inj = next(e for e in evs if e["kind"] == "provider.fault_injected")
     assert inj["source"] == "world" and inj["data"] == {"of": "llm.stall", "nth": 1, "us": 500_000}
+
+
+def test_vad_sub_threshold_filtering_ticks_and_anchors():
+    from earful.core.ledger_rules import Walk
+    from earful.core.search.space import anchors
+    from earful.scripted.parties.user import vad_segments
+    from earful.scripted.parties.vad import VAD_STEP_US, detections
+
+    speeches = [
+        UserSpeech(0.5, 1.0, "First"),
+        UserSpeech(2.0, 2.1, ""),  # 100 ms < 200 ms min_speech: ignored
+        UserSpeech(2.5, 3.0, "Second"),
+    ]
+    assert vad_segments(speeches, 200_000, 200_000) == [[0], [2]]
+
+    # Walk.segments mirrors the same filtering so a speech after ignored noise opens cleanly.
+    walk = Walk(
+        [
+            {"speech": 0, "start_us": 500_000, "end_us": 1_000_000},
+            {"speech": 1, "start_us": 2_000_000, "end_us": 2_100_000},
+            {"speech": 2, "start_us": 2_500_000, "end_us": 3_000_000},
+        ],
+        set(),
+        0,
+        [],
+    )
+    walk.segments(200_000, 200_000)
+    assert walk.opens == {0, 2} and walk.closes == {0, 2}
+
+    # Fixed-interval INFERENCE_DONE ticks step at min(confirm_us, VAD_STEP_US).
+    dets = list(detections([UserSpeech(0.5, 1.1, "Hi")], 350_000, 500_000, ticks=True))
+    ticks = [d.at_us for d in dets if d.kind == "inference"]
+    assert ticks[0] == 500_000 + 350_000 + VAD_STEP_US
+    assert ticks[1] - ticks[0] == VAD_STEP_US
+
+    # Clipped leading span shorter than confirm_us is skipped.
+    clipped = list(detections([UserSpeech(0.5, 1.0, "Hi")], 300_000, 500_000, opened=800_000))
+    assert clipped == []
+
+    # Anchors omit vad_start/vad_end/interrupt below min_speech_us and clamp interrupt.
+    header = {
+        "providers": {"vad": {"min_speech_us": 350_000, "min_silence_us": 500_000}},
+        "session": {
+            "min_interruption_duration_us": 200_000,
+            "min_endpointing_delay_us": 500_000,
+            "turn_end_delay_us": 500_000,
+        },
+    }
+    short = {"start_us": 0, "end_us": 100_000, "transcript": "", "stt_delay_us": 0}
+    assert anchors(header, short) == {"turn_end": 600_000}
+    long_sp = {"start_us": 0, "end_us": 600_000, "transcript": "Hi", "stt_delay_us": 200_000}
+    a = anchors(header, long_sp)
+    assert a["vad_start"] == 350_000 and a["interrupt"] == 350_000
+
+
+def test_l2_interruption_point_never_precedes_vad_start():
+    from earful.core.checker import check
+
+    header = {
+        "case": "slow_vad_l2",
+        "seed": 0,
+        "framework": {"name": "livekit-agents", "version": "1.9.0"},
+        "witnesses": ["user", "voice", "model", "memory", "tools", "sink", "backend"],
+        "clock": "virtual",
+        "scenario": {
+            "speeches": [
+                {
+                    "speech": 0,
+                    "start_us": 100_000,
+                    "end_us": 700_000,
+                    "transcript": "Stop",
+                    "stt_delay_us": 200_000,
+                    "expects_reply": True,
+                    "backchannel": False,
+                    "retires": [],
+                }
+            ],
+            "intents": [],
+            "witnessed_tools": [],
+            "hangup_us": None,
+            "delays": [],
+            "faults": [],
+            "session": {
+                "min_interruption_duration_us": 100_000,
+                "false_interruption_timeout_us": 2_000_000,
+                "min_endpointing_delay_us": 500_000,
+                "max_endpointing_delay_us": 3_000_000,
+                "turn_detection": None,
+                "extra_options": {},
+            },
+            "providers": {
+                "vad": {"min_speech_us": 350_000, "min_silence_us": 500_000},
+                "tts": {"seconds_per_letter_us": 60_000, "ttfb_us": 200_000},
+                "sink": {"can_pause": False},
+                "backend": {"mode": "plain"},
+            },
+        },
+        "contracts": {},
+    }
+    clock = [0]
+    ledger = Ledger(lambda: clock[0])
+    ledger.append("harness", "run.start", **header)
+    ledger.append("world", "user.origin", by="microphone")
+    clock[0] = 50_000
+    ledger.append(
+        "world",
+        "tts.synthesized",
+        utterance=1,
+        call=None,
+        part=0,
+        handle=None,
+        text="hello world",
+        started_us=50_000,
+        ttfb_us=0,
+        sample_rate=24000,
+        stamps=[1, 2],
+        word_samples=[12000, 12000],
+    )
+    ledger.append("sink", "playout.started", segment=1, utterance=1)
+    clock[0] = 450_000
+    ledger.append("world", "user.vad_start", speech=0)
+    ledger.append("sink", "sink.clear", segment=1)
+    ledger.append(
+        "sink",
+        "playout.finished",
+        segment=1,
+        interrupted=True,
+        audible=True,
+        utterances=[1],
+        position_us=400_000,
+        pushed_us=400_000,
+        words_played=[],
+        words_completed_us=[],
+        word_cut=1,
+        word_cut_samples=9600,
+        text_played="",
+    )
+    clock[0] = 1_200_000
+    ledger.append("world", "user.vad_end", speech=0)
+    ledger.append("harness", "history.final", read_from="test", items=[])
+    ledger.append(
+        "harness",
+        "run.end",
+        stamp_errors=0,
+        executor_calls=0,
+        underruns=0,
+        harness_errors=[],
+        framework_warnings=0,
+    )
+    report = check(ledger.events)
+    assert report.results["L2"].outcome == "pass"
+    assert report.results["L2"].verdicts[0].measures["interruption_point_us"] == 450_000

@@ -97,12 +97,15 @@ def anchors(header: dict[str, Any], speech: dict[str, Any]) -> dict[str, int]:
     ``header`` is the ``scenario`` of a ledger's ``run.start``."""
     vad, session = header["providers"]["vad"], header["session"]
     length = speech["end_us"] - speech["start_us"]
-    out = {"vad_start": vad["min_speech_us"]}
-    if length >= session["min_interruption_duration_us"]:
-        out["interrupt"] = session["min_interruption_duration_us"]
+    out: dict[str, int] = {}
+    if length >= vad["min_speech_us"]:
+        out["vad_start"] = vad["min_speech_us"]
+        interrupt = max(session["min_interruption_duration_us"], vad["min_speech_us"])
+        if length >= interrupt:
+            out["interrupt"] = interrupt
+        out["vad_end"] = length + vad["min_silence_us"]
     if speech["transcript"]:
         out["transcript"] = length + speech["stt_delay_us"]
-    out["vad_end"] = length + vad["min_silence_us"]
     out["turn_end"] = length + turn_end_delay(header)
     return out
 

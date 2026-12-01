@@ -101,7 +101,7 @@ class ScriptedVAD(lk_vad.VAD):
         late_eou: dict[int, int] | None = None,
     ) -> None:
         # The framework paces its VAD metrics by this interval.
-        capabilities = lk_vad.VADCapabilities(update_interval=min_speech_duration)
+        capabilities = lk_vad.VADCapabilities(update_interval=min(min_speech_duration, 0.05))
         super().__init__(capabilities=capabilities)
         self._ledger = ledger
         self._origin = origin
