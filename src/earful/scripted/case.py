@@ -168,10 +168,12 @@ def check_case(case: Case) -> None:
         if rules.wrong_wait(fault.of, fault.seconds):
             if fault.seconds is not None:
                 raise ValueError(
-                    f"fault {fault.of} #{fault.nth}: {fault.of} takes no wait/delay in seconds"
+                    f"fault {fault.of} #{fault.nth}: {fault.of} takes no wait/delay in seconds "
+                    "(an error does not)"
                 )
             raise ValueError(
-                f"fault {fault.of} #{fault.nth}: {fault.of} requires a wait/delay in seconds"
+                f"fault {fault.of} #{fault.nth}: {fault.of} requires a wait/delay in seconds "
+                "(how long the caller waits, or the fault's delay)"
             )
         scope = rules.fault_scope(fault.of)
         if rules.repeated((scope, fault.nth), faulted):

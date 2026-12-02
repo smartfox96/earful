@@ -7572,4 +7572,11 @@ MUTANTS = [
         "        if True:\n            self._needs_reconnect = True\n",
         first="livekit_realtime_trailing_noise_interims_reconnect_and_timing_faults",
     ),
+    Mutant(
+        "cli facade: main ignores arguments and returns OK",
+        "src/earful/cli.py",
+        '__all__ = ["BROKEN", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
+        'main = lambda argv=None: OK  # noqa: E731\n__all__ = ["BROKEN", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
+        first="test_check_exits_1_when_a_rule_broke_and_says_which",
+    ),
 ]

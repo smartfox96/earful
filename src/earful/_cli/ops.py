@@ -240,12 +240,9 @@ def _init(args: argparse.Namespace) -> int:
             'pip install "earful[livekit]"'
         ) from exc
 
-    if bot:
-        if args.scripted_turns:
-            raise Refused("--scripted-turns applies to LiveKit agent classes")
-        made = scaffold(args.agent, writes=tuple(args.write))
-    else:
-        made = scaffold(args.agent, scripted_turns=args.scripted_turns, writes=tuple(args.write))
+    if bot and args.scripted_turns:
+        raise Refused("--scripted-turns applies to LiveKit agent classes")
+    made = scaffold(args.agent, writes=tuple(args.write))
     target: Path = args.output or Path(made.filename)
     if target.exists():
         raise Refused(f"{target} is already there; move it, or name another file with -o")

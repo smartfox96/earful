@@ -161,8 +161,10 @@ def service_member(service: Any, name: str) -> Any:
 
 
 def check_service(service: Any) -> None:
+    from . import PRIVATE as current_private
+
     cancel_tools(service)
-    for name in PRIVATE:
+    for name in current_private:
         service_member(service, name)
 
 

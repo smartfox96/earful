@@ -70,7 +70,9 @@ def _effect_requests(_case: cases.Case, events: list[Event]) -> list[int]:
 def _word_aligned_utterances(_case: cases.Case, events: list[Event]) -> list[int]:
     if not events:
         return []
-    scenario = events[0]["data"]["scenario"]
+    if events[0].get("kind") != "run.start":
+        return _synthesized_utterances(_case, events)
+    scenario = events[0].get("data", {}).get("scenario", {})
     tts_cfg = scenario.get("providers", {}).get("tts", {})
     substituted = scenario.get("substituted") or {}
     realtime = any(

@@ -175,6 +175,11 @@
     "settings": {
       "type": "object",
       "description": "Timing and provider settings, by name. Which names exist is the adapter's business; every time is integer microseconds.",
+      "patternProperties": {
+        "_us$": {
+          "$ref": "#/$defs/microseconds"
+        }
+      },
       "additionalProperties": {
         "type": [
           "integer",
