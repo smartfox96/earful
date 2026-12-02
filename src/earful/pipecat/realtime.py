@@ -6,7 +6,6 @@ import asyncio
 import json
 from typing import Any
 
-from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.frames.frames import (
     Frame,
     FunctionCallCancelFrame,
@@ -22,12 +21,16 @@ from ..scripted.parties.model import ToolSpec, validate_tool_calls
 from ..scripted.parties.realtime import (
     ScriptedRealtimeServer,
     ServerTimelineEvent,
+)
+from ..scripted.parties.realtime_wire import (
     dump_event,
+    openai_item_to_ledger,
+    stream_openai_events,
 )
 from ..scripted.timing import WorldOrigin
 from . import seams
 from .memory import CALL, SPEECH
-from .tools import ToolWitness
+from .tools import ToolWitness, witness_service_tools
 
 
 def _wire_tool_specs(raw_tools: Any) -> dict[str, ToolSpec] | None:
@@ -148,8 +151,8 @@ class _InMemoryRealtimeWebSocket:
         self._on_call(resp.call)
 
         async def _stream() -> None:
-            async for evt in self._server.stream_openai_events(
-                resp, output_modalities=self._output_modalities
+            async for evt in stream_openai_events(
+                self._server, resp, output_modalities=self._output_modalities
             ):
                 if self._closed:
                     return
@@ -190,7 +193,12 @@ class _InMemoryRealtimeWebSocket:
         elif kind == "conversation.item.create":
             item = msg.get("item")
             if isinstance(item, dict):
-                self._server.upsert_openai_item(item)
+                entry = openai_item_to_ledger(
+                    item,
+                    self._server.history.raw_items,
+                    self._server.history.user_speech_by_id,
+                )
+                self._server.upsert_external_item(entry)
         elif kind == "conversation.item.truncate":
             item_id = str(msg.get("item_id", ""))
             audio_end_ms = int(msg.get("audio_end_ms", 0))
@@ -271,66 +279,46 @@ class PipecatRealtimeBridge:
         self._wrap_frames()
 
     def witness_tools(self, advertised: Any = None) -> None:
-        functions, cancel_set = seams.registered(self.service), seams.cancel_tools(self.service)
-        if advertised is not None:
-            seams.sync_handlers(self.service, advertised)
-        for name, item in functions.items():
-            if name in cancel_set or item.handler in self._witnessed:
-                continue
-            if isinstance(item.handler, DirectFunctionWrapper):
-                item.handler.function = self._witness.wrap(item.handler.function, direct=True)
-                self._witnessed.append(item.handler)
-            else:
-                item.handler = self._witness.wrap(item.handler)
-                self._witnessed.append(item.handler)
-        self._witness.names = {name or "*" for name in functions if name not in cancel_set}
+        witness_service_tools(self.service, self._witness, self._witnessed, advertised=advertised)
 
     def _wrap_dynamic_tools(self) -> None:
-        orig_reg = self.service.register_function
-        orig_direct = self.service.register_direct_function
-
-        def register_function(*args: Any, **kwargs: Any) -> Any:
-            res = orig_reg(*args, **kwargs)
-            self.witness_tools()
-            return res
-
-        def register_direct_function(*args: Any, **kwargs: Any) -> Any:
-            res = orig_direct(*args, **kwargs)
-            self.witness_tools()
-            return res
-
-        self.service.register_function = register_function
-        self.service.register_direct_function = register_direct_function
+        seams.wrap_tool_registration(self.service, self.witness_tools)
 
     def _wrap_frames(self) -> None:
-        orig_process = self.service.process_frame
-        orig_push = self.service.push_frame
+        def _make_process(orig_process: Any) -> Any:
+            async def process_frame(frame: Frame, direction: FrameDirection) -> None:
+                await orig_process(frame, direction)
+                if (
+                    isinstance(frame, StartFrame)
+                    and self.server_vad
+                    and self._timeline_task is None
+                ):
+                    self._timeline_task = asyncio.ensure_future(self._drive_server_vad())
 
-        async def process_frame(frame: Frame, direction: FrameDirection) -> None:
-            await orig_process(frame, direction)
-            if isinstance(frame, StartFrame) and self.server_vad and self._timeline_task is None:
-                self._timeline_task = asyncio.ensure_future(self._drive_server_vad())
+            return process_frame
 
-        async def push_frame(
-            frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM
-        ) -> None:
-            if isinstance(frame, LLMFullResponseStartFrame) and self._last_call is not None:
-                frame.metadata.setdefault(CALL, self._last_call)
-            elif (
-                isinstance(frame, TranscriptionFrame)
-                and self._last_speech is not None
-                and SPEECH not in frame.metadata
-            ):
-                frame.metadata[SPEECH] = self._last_speech
-            elif (
-                isinstance(frame, FunctionCallCancelFrame)
-                and direction is FrameDirection.DOWNSTREAM
-            ):
-                self._witness.cancelled_call_ids.add(frame.tool_call_id)
-            await orig_push(frame, direction)
+        def _make_push(orig_push: Any) -> Any:
+            async def push_frame(
+                frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM
+            ) -> None:
+                if isinstance(frame, LLMFullResponseStartFrame) and self._last_call is not None:
+                    frame.metadata.setdefault(CALL, self._last_call)
+                elif (
+                    isinstance(frame, TranscriptionFrame)
+                    and self._last_speech is not None
+                    and SPEECH not in frame.metadata
+                ):
+                    frame.metadata[SPEECH] = self._last_speech
+                elif (
+                    isinstance(frame, FunctionCallCancelFrame)
+                    and direction is FrameDirection.DOWNSTREAM
+                ):
+                    self._witness.cancelled_call_ids.add(frame.tool_call_id)
+                await orig_push(frame, direction)
 
-        self.service.process_frame = process_frame
-        self.service.push_frame = push_frame
+            return push_frame
+
+        seams.wrap_processor_frames(self.service, _make_process, _make_push)
 
     async def _connect(self) -> None:
         ws = _InMemoryRealtimeWebSocket(

@@ -68,6 +68,54 @@ class Spent(Exception):
 _End = tuple[int, str, str | None]
 
 
+def measure_window(
+    at: int,
+    variable: Variable,
+    breaks: Callable[[int], bool | str | None],
+    *,
+    resolution_us: int = 1_000,
+    reach_us: int = 30_000_000,
+    refine_instant: bool = True,
+) -> Window:
+    """Measure the contiguous interval around ``at`` along ``variable`` where ``breaks(to)`` is
+    ``True``. ``breaks(to)`` returns ``True`` when the condition holds, ``False`` when a valid
+    case passes, ``None`` when no case exists, or a string reason when blocked."""
+
+    def end(direction: int, resolution: int, reach: int) -> _End:
+        """The farthest breaking value in one direction, why the search stopped, and why the
+        run beyond could not be judged."""
+        good, step = at, resolution
+        while True:
+            probe = at + direction * min(step, reach)
+            result = breaks(probe)
+            if result is not True:
+                bad, stopped = probe, result
+                break
+            good = probe
+            if step >= reach:
+                return good, "reach", None
+            step *= 2
+        while abs(bad - good) > resolution:
+            middle = (good + bad) // 2
+            result = breaks(middle)
+            if result is True:
+                good = middle
+            else:
+                bad, stopped = middle, result
+        if stopped is False:
+            return good, "passes", None
+        return good, "blocked", stopped
+
+    def ends(resolution: int, reach: int) -> tuple[_End, _End]:
+        return end(-1, resolution, reach), end(1, resolution, reach)
+
+    (lo, lo_end, lo_why), (hi, hi_end, hi_why) = ends(resolution_us, reach_us)
+    if lo == hi and resolution_us > 1 and refine_instant:
+        (lo, lo_end, lo_why), (hi, hi_end, hi_why) = ends(1, resolution_us)
+        resolution_us = 1
+    return Window(variable, lo, hi, lo_end, hi_end, resolution_us, lo_why, hi_why)
+
+
 def window(
     runner: Runner,
     case: cases.Case,
@@ -106,39 +154,9 @@ def window(
             return f"{predicate.contract} {what} beyond it ({codes})"
         return False
 
-    def end(direction: int, resolution: int, reach: int) -> _End:
-        """The farthest breaking value in one direction, why the search stopped, and why the
-        run beyond could not be judged."""
-        good, step = at, resolution
-        while True:
-            probe = at + direction * min(step, reach)
-            result = breaks(probe)
-            if result is not True:
-                bad, stopped = probe, result
-                break
-            good = probe
-            if step >= reach:
-                return good, "reach", None
-            step *= 2
-        while abs(bad - good) > resolution:
-            middle = (good + bad) // 2
-            result = breaks(middle)
-            if result is True:
-                good = middle
-            else:
-                bad, stopped = middle, result
-        if stopped is False:
-            return good, "passes", None
-        return good, "blocked", stopped
-
-    def ends(resolution: int, reach: int) -> tuple[_End, _End]:
-        return end(-1, resolution, reach), end(1, resolution, reach)
-
-    (lo, lo_end, lo_why), (hi, hi_end, hi_why) = ends(resolution_us, reach_us)
-    if lo == hi and resolution_us > 1:
-        (lo, lo_end, lo_why), (hi, hi_end, hi_why) = ends(1, resolution_us)
-        resolution_us = 1
-    return Window(variable, lo, hi, lo_end, hi_end, resolution_us, lo_why, hi_why)
+    return measure_window(
+        at, variable, breaks, resolution_us=resolution_us, reach_us=reach_us, refine_instant=True
+    )
 
 
 def _joined(one: Window, other: Window) -> Window:

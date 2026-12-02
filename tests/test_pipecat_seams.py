@@ -6,13 +6,24 @@ pytest.importorskip("pipecat")
 
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+from pipecat.audio.vad.vad_analyzer import VADAnalyzer, VADParams
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
-from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.services.llm_service import LLMService
 from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+from pipecat.turns.user_start.transcription_user_turn_start_strategy import (
+    TranscriptionUserTurnStartStrategy,
+)
+from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
+    SpeechTimeoutUserTurnStopStrategy,
+)
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.utils.base_object import BaseObject
 from pipecat.workers.runner import WorkerRunner
 
@@ -62,16 +73,37 @@ def test_aggregator_and_turn_controller_private_slots():
     assert tc is not None
     strategies = tc.user_turn_strategies
     assert strategies is not None
-    if strategies.start:
-        seams.interruptions_enabled(strategies.start[0])
-    if strategies.stop:
-        stop0 = strategies.stop[0]
-        if hasattr(stop0, "_use_interim"):
-            seams.uses_interim(stop0)
-        if hasattr(stop0, "_user_speech_timeout"):
-            seams.speech_timeout(stop0)
+    assert strategies.start
+    seams.interruptions_enabled(strategies.start[0])
+
+    start_tr = TranscriptionUserTurnStartStrategy(use_interim=False)
+    assert seams.uses_interim(start_tr) is False
+    stop_to = SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.75)
+    assert seams.speech_timeout(stop_to) == 0.75
 
     assert seams.virtualize_vad(user) == (None, None, None)
+
+    class _DummyVAD(VADAnalyzer):
+        def num_frames_required(self) -> int:
+            return 1
+
+        def voice_confidence(self, buffer: bytes) -> float:
+            return 0.0
+
+    vad = _DummyVAD(params=VADParams(start_secs=0.3, stop_secs=0.7))
+    pair_vad = LLMContextAggregatorPair(
+        ctx,
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=vad,
+            user_turn_strategies=UserTurnStrategies(start=[start_tr], stop=[stop_to]),
+        ),
+    )
+    user_vad = pair_vad.user()
+    found_vad, start_s, stop_s = seams.virtualize_vad(user_vad)
+    assert found_vad is vad and start_s == 0.3 and stop_s == 0.7
+    assert seams.aggregator_params(user_vad).vad_analyzer is None
+    assert user_vad._vad_controller is None
+
     analyzer_strats = seams.turn_analyzer_strategies(user)
     assert isinstance(analyzer_strats, list)
     if analyzer_strats:

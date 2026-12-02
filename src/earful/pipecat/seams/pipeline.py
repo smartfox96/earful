@@ -1,4 +1,4 @@
-"""Access to framework internals used by the Pipecat adapter."""
+"""Pipeline, worker, event, VAD, turn-strategy, and processor-wrapping seams for Pipecat."""
 
 from __future__ import annotations
 
@@ -7,24 +7,16 @@ from contextlib import contextmanager
 from typing import Any
 from unittest.mock import patch
 
-from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
-from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
-from pipecat.metrics.metrics import LLMTokenUsage
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.worker import PipelineWorker
-from pipecat.processors.aggregators import async_tool_messages
-from pipecat.processors.aggregators.llm_context import NOT_GIVEN
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.processors.frameworks.rtvi.processor import RTVIProcessor
-from pipecat.services.llm_service import LLMService
 from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
     TurnAnalyzerUserTurnStopStrategy,
 )
 from pipecat.utils.base_object import BaseObject
 from pipecat.workers.runner import WorkerRunner
-
-from ..scripted.parties.model import ToolSpec
 
 
 @contextmanager
@@ -64,15 +56,27 @@ def patch_runner_run(on_run: Callable[..., Awaitable[None]]) -> Iterator[None]:
             yield
 
 
-def field(obj: object, name: str, default: Any = None) -> Any:
-    """Read an optional attribute from a framework object."""
-    return getattr(obj, name, default)
+def client_id(client: Any, default: str) -> str:
+    """Read the client identifier from a Pipecat transport client dict or object."""
+    if isinstance(client, dict):
+        return str(client.get("id", default))
+    return str(getattr(client, "id", default))
 
 
 def runner_workers(runner: WorkerRunner) -> list[Any]:
     """Workers already registered on ``runner`` via ``add_workers``."""
     entries = getattr(runner, "_entries", {})
     return [entry.worker for entry in entries.values()]
+
+
+def _setting(of: object, name: str) -> Any:
+    try:
+        return getattr(of, name)
+    except AttributeError:
+        raise ValueError(
+            f"this pipecat-ai release keeps {type(of).__name__}.{name} where Earful cannot "
+            "read it, so the run's header could not state it"
+        ) from None
 
 
 def worker_pipeline(worker: PipelineWorker) -> Pipeline:
@@ -188,22 +192,6 @@ def has_event_handlers(obj: BaseObject, name: str) -> bool:
     return bool(entry is not None and entry.handlers)
 
 
-def tts_text_transforms(tts: Any) -> list[tuple[Any, Any]]:
-    """Text transformers attached to a ``TTSService``."""
-    return list(getattr(tts, "_text_transforms", []))
-
-
-def copy_llm_functions(src: LLMService, dst: LLMService) -> None:
-    """Transfer user-registered function entries from ``src`` onto ``dst``."""
-    src_funcs = getattr(src, "_functions", {})
-    src_cancel = cancel_tools(src)
-    dst_funcs = registered(dst)
-    for name, item in src_funcs.items():
-        if name in src_cancel:
-            continue
-        dst_funcs[name] = item
-
-
 def virtualize_vad(user: Any) -> tuple[Any | None, float | None, float | None]:
     """Read and disable ``vad_analyzer`` and ``_vad_controller`` on an ``LLMUserAggregator``."""
     params = aggregator_params(user)
@@ -231,85 +219,10 @@ def replace_turn_analyzer(strategy: TurnAnalyzerUserTurnStopStrategy, analyzer: 
     return previous
 
 
-def is_realtime_llm(processor: object) -> bool:
-    """Whether ``processor`` is a Pipecat speech-to-speech realtime LLM service."""
-    return isinstance(processor, LLMService) and any(
-        cls.__module__.startswith("pipecat.services.")
-        and cls.__name__.endswith(("RealtimeLLMService", "LiveLLMService"))
-        for cls in type(processor).__mro__
-    )
-
-
-def is_openai_realtime_llm(processor: object) -> bool:
-    """Whether ``processor`` is ``OpenAIRealtimeLLMService`` (or a subclass)."""
-    return isinstance(processor, LLMService) and any(
-        cls.__module__.startswith("pipecat.services.openai.realtime")
-        and cls.__name__ == "OpenAIRealtimeLLMService"
-        for cls in type(processor).__mro__
-    )
-
-
-def realtime_turn_detection_disabled(service: Any) -> bool:
-    """Whether ``OpenAIRealtimeLLMService`` has server-side turn detection disabled."""
-    fn = getattr(service, "_is_turn_detection_disabled", None)
-    return bool(fn()) if callable(fn) else False
-
-
-def attach_realtime_transport(
-    service: Any,
-    connect_fn: Callable[[], Awaitable[None]],
-    disconnect_fn: Callable[[], Awaitable[None]],
-) -> None:
-    """Replace WebSocket ``_connect`` and ``_disconnect`` on ``OpenAIRealtimeLLMService``."""
-    service._connect = connect_fn
-    service._disconnect = disconnect_fn
-
-
-def install_realtime_websocket(service: Any, ws: Any) -> None:
-    """Bind an in-memory WebSocket onto ``OpenAIRealtimeLLMService`` and start its receive task."""
-    service._websocket = ws
-    service._receive_task = service.create_task(service._receive_task_handler())
-
-
-async def teardown_realtime_websocket(service: Any) -> None:
-    """Cleanly stop an in-memory WebSocket and receive task on ``OpenAIRealtimeLLMService``."""
-    service._disconnecting = True
-    service._api_session_ready = False
-    ws = getattr(service, "_websocket", None)
-    service._websocket = None
-    if ws is not None:
-        await ws.close()
-    task = getattr(service, "_receive_task", None)
-    service._receive_task = None
-    if task is not None:
-        await service.cancel_task(task, timeout=1.0)
-    service._disconnecting = False
-
-
 def zero_realtime_handoff_delay(user_agg: Any) -> None:
     """Eliminate the default 1.0 s STT p99 wait on realtime handoff flushes."""
     if hasattr(user_agg, "_ttfs_p99_latency"):
         user_agg._ttfs_p99_latency = 0.0
-
-
-def service_model(service: object) -> str | None:
-    """Best-effort model identifier for a Pipecat service or analyzer."""
-    settings = getattr(service, "settings", None)
-    model = getattr(settings, "model", None)
-    if isinstance(model, str) and model:
-        return model
-    model = getattr(service, "model_name", None) or getattr(service, "_model_name", None)
-    return model if isinstance(model, str) and model else None
-
-
-def _setting(of: object, name: str) -> Any:
-    try:
-        return getattr(of, name)
-    except AttributeError:
-        raise ValueError(
-            f"this pipecat-ai release keeps {type(of).__name__}.{name} where Earful cannot "
-            "read it, so the run's header could not state it"
-        ) from None
 
 
 def aggregator_params(obj: object) -> Any:
@@ -332,10 +245,6 @@ def speech_timeout(obj: object) -> Any:
     return _setting(obj, "_user_speech_timeout")
 
 
-def schema_handlers(tools: Any) -> list[Any]:
-    return [tool for tool in getattr(tools, "standard_tools", ()) if getattr(tool, "handler", None)]
-
-
 def external_summary_model(params: object, override: object | None) -> bool:
     config = getattr(params, "auto_context_summarization_config", None)
     summary = override or getattr(config, "summary_config", None)
@@ -346,125 +255,19 @@ def summaries_enabled(params: object) -> bool:
     return bool(getattr(params, "enable_auto_context_summarization", False))
 
 
-PRIVATE = ("_functions", "_sync_registered_tool_handlers")
+def wrap_process_frame(
+    processor: FrameProcessor,
+    make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]],
+) -> None:
+    """Replace ``processor.process_frame`` with a wrapper built around the bound original."""
+    processor.process_frame = make_wrapper(processor.process_frame)  # type: ignore[method-assign]
 
 
-def service_member(service: Any, name: str) -> Any:
-    try:
-        return getattr(service, name)
-    except AttributeError:
-        raise ValueError(
-            f"this pipecat-ai release keeps LLMService.{name} where Earful cannot read it, "
-            "so the functions the bot registers could not be witnessed"
-        ) from None
-
-
-def check_service(service: Any) -> None:
-    cancel_tools(service)
-    for name in PRIVATE:
-        service_member(service, name)
-
-
-def registered(service: Any) -> Any:
-    return service_member(service, "_functions")
-
-
-def cancel_tools(service: Any) -> Any:
-    if hasattr(service, "_extension_tool_names"):  # 1.17 moved cancellation into extensions
-        return service_member(service, "_extension_tool_names")
-    return service_member(service, "_cancel_tool_names")
-
-
-def sync_handlers(service: Any, advertised: Any) -> None:
-    service_member(service, "_sync_registered_tool_handlers")(advertised)
-
-
-def extensions(service: Any) -> list[str]:
-    """The names of the LLM extensions attached to a service, on releases that have them."""
-    held = getattr(getattr(service, "settings", None), "extensions", None)
-    return [type(one).__name__ for one in held] if isinstance(held, list) else []
-
-
-def context_id(frame: Any) -> str | None:
-    """The voice context a text frame was spoken in, if it was."""
-    return getattr(frame, "context_id", None)
-
-
-def advertised_tools(context: Any) -> Any:
-    return getattr(context, "tools", None)
-
-
-def declared_functions(reader: Any) -> list[str]:
-    cancel: set[str] = cancel_tools(reader)
-    return [
-        name
-        for name in getattr(reader, "_functions", {})
-        if name is not None and name not in cancel
-    ]
-
-
-def tool_expects_reply(result: Any, properties: Any) -> bool:
-    """Whether Pipecat runs the LLM after ``result_callback(result, properties=properties)``."""
-    if result is None:
-        return False
-    if properties is not None:
-        return getattr(properties, "run_llm", None) is not False
-    return True
-
-
-_CANCELLED_ASYNC = async_tool_messages.parse_message(
-    async_tool_messages.build_cancelled_message("")
-)
-
-
-def is_cancelled_async_payload(deferred: Any) -> bool:
-    """Whether a parsed async-tool payload represents a cancelled async function call."""
-    if deferred is None or _CANCELLED_ASYNC is None:
-        return False
-    return bool(
-        getattr(deferred, "kind", None) == _CANCELLED_ASYNC.kind
-        and getattr(deferred, "result", None) == _CANCELLED_ASYNC.result
-        and getattr(deferred, "description", None) == _CANCELLED_ASYNC.description
-    )
-
-
-def offered_tool_specs(context: Any) -> dict[str, ToolSpec] | None:
-    """Build ``ToolSpec`` entries from ``context.tools``, or ``None`` when ``NOT_GIVEN``."""
-    tools = getattr(context, "tools", NOT_GIVEN)
-    if tools is NOT_GIVEN or tools is None or not isinstance(tools, ToolsSchema):
-        return None
-    specs: dict[str, ToolSpec] = {}
-    for entry in tools.standard_tools:
-        if isinstance(entry, DirectFunctionWrapper):
-            schema = entry.to_function_schema()
-            specs[schema.name] = ToolSpec(
-                name=schema.name,
-                properties=frozenset(schema.properties),
-                required=frozenset(schema.required),
-            )
-        else:
-            name = getattr(entry, "name", None)
-            if isinstance(name, str):
-                props = getattr(entry, "properties", None)
-                req = getattr(entry, "required", ())
-                specs[name] = ToolSpec(
-                    name=name,
-                    properties=frozenset(props) if props is not None else None,
-                    required=frozenset(req or ()),
-                )
-    return specs
-
-
-def context_tool_choice(context: Any) -> Any:
-    """Read ``context.tool_choice``, normalizing ``NOT_GIVEN`` to ``None``."""
-    choice = getattr(context, "tool_choice", NOT_GIVEN)
-    return None if choice is NOT_GIVEN else choice
-
-
-def token_usage(input_tokens: int, output_tokens: int) -> LLMTokenUsage:
-    """Build ``LLMTokenUsage`` for Pipecat LLM usage metrics."""
-    return LLMTokenUsage(
-        prompt_tokens=input_tokens,
-        completion_tokens=output_tokens,
-        total_tokens=input_tokens + output_tokens,
-    )
+def wrap_processor_frames(
+    processor: FrameProcessor,
+    make_process: Callable[[Callable[..., Any]], Callable[..., Any]],
+    make_push: Callable[[Callable[..., Any]], Callable[..., Any]],
+) -> None:
+    """Wrap both ``process_frame`` and ``push_frame`` on ``processor``."""
+    processor.process_frame = make_process(processor.process_frame)  # type: ignore[method-assign]
+    processor.push_frame = make_push(processor.push_frame)  # type: ignore[method-assign]

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.frames.frames import (
     Frame,
     FunctionCallCancelFrame,
@@ -35,7 +34,7 @@ from ..scripted.parties.model import (
 )
 from . import seams
 from .memory import CALL, IN_PROGRESS, Memory, summarize
-from .tools import ToolWitness
+from .tools import ToolWitness, witness_service_tools
 from .user import ScriptedSTT, ScriptedUser
 from .voice import SAMPLE_RATE, StampedTTS
 
@@ -129,20 +128,13 @@ class ScriptedLLM(LLMService):
         """Put the witness around every function the application has registered, however
         it did so. ``advertised`` is a context's tools, whose handlers Pipecat registers
         when it first sees the context."""
-        functions, cancel = seams.registered(self), seams.cancel_tools(self)
-        if advertised is not None:
-            self._explicit = {name: item.handler for name, item in functions.items() if name}
-            seams.sync_handlers(self, advertised)
-        for name, item in functions.items():
-            if name in cancel or item.handler in self._witnessed:
-                continue  # Pipecat's own tool, or one already wrapped
-            if isinstance(item.handler, DirectFunctionWrapper):
-                item.handler.function = self._witness.wrap(item.handler.function, direct=True)
-                self._witnessed.append(item.handler)
-            else:
-                item.handler = self._witness.wrap(item.handler)
-                self._witnessed.append(item.handler)
-        names = {name or "*" for name in functions if name not in cancel}
+        names = witness_service_tools(
+            self,
+            self._witness,
+            self._witnessed,
+            advertised=advertised,
+            explicit=self._explicit,
+        )
         if self.listed is not None and not self._allow_dynamic_tools:
             new = sorted(names - self.listed)
             if new:
@@ -150,7 +142,6 @@ class ScriptedLLM(LLMService):
                     f"the bot registered {new[0]!r} after bot() returned, so the run's header "
                     "does not list it; dynamically registered handlers cannot be tested"
                 )
-        self._witness.names = names
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         if isinstance(frame, LLMContextFrame):

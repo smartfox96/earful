@@ -786,6 +786,7 @@ def test_every_term_of_the_glossary_is_one_the_page_it_points_to_uses():
         path.read_text()
         for path in (
             SOURCE / "cli.py",
+            *(SOURCE / "_cli").glob("*.py"),
             SOURCE / "core/bundle.py",
             *(SOURCE / "core/search").glob("*.py"),
         )

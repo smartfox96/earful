@@ -143,13 +143,15 @@ async def _session(
         watch_session_options(session, ledger, witness)
         watch_session_say(session, kit.tts, kit.handles)
         watch_agent(agent, context.raised, kit.handles)
-        prev_update = session.update_agent
 
-        def _watch_handoff(next_agent: lk.Agent) -> None:
-            watch_agent(next_agent, context.raised, kit.handles)
-            prev_update(next_agent)
+        def _make_handoff(prev_update: Any) -> Any:
+            def _watch_handoff(next_agent: lk.Agent) -> None:
+                watch_agent(next_agent, context.raised, kit.handles)
+                prev_update(next_agent)
 
-        setattr(session, "update_agent", _watch_handoff)  # noqa: B010 - instance wrapper
+            return _watch_handoff
+
+        seams.wrap_session_update_agent(session, _make_handoff)
         kit.model.memory.seed(list(agent.chat_ctx.items))
         await session.start(agent)
 

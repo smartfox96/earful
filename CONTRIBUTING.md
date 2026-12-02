@@ -158,7 +158,7 @@ release-specific imports and attribute defaults in its own `seams.py`.
 
 **Module budgets.** New modules have a 500-line limit. The two harnesses and the
 kernel's run module have a 150-line limit, and its ports have a 100-line limit.
-Only `earful/cli.py` and `earful/core/html.py` are exempt. The import, seam and size
+Only `earful/core/html.py` is exempt. The import, seam and size
 checks live in `tests/test_core_boundary.py`. Exercise the shared lifecycle and party
 schedules in `tests/test_kernel.py` with the bare interpreter.
 

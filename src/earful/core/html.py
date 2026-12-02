@@ -30,13 +30,8 @@ ELLIPSIS = "…"
 CONTRACT_TITLES = {name: (c.title, c.statement) for name, c in DECLARED.items()}
 
 FLAGS = {
-    "reading_split": (
-        "Another reading of the ledger gives this instance a worse outcome. "
-        "The result depends on the reading taken."
-    ),
-    "most_favourable_reading": (
-        "Which copy of identical words was voiced or remembered is a reading. "
-        "The checker reports the reading most favourable to the system."
+    "late_commit": (
+        "A write that was already in flight when the user retired its intent committed afterwards."
     ),
     "judged_on_final_history": (
         "No model call followed the playout, so the final chat history is the judged record."

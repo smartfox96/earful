@@ -11,8 +11,11 @@ import platform
 import re
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from importlib import metadata
-from typing import Any, TypeVar
+from typing import Any, ClassVar, Generic, TypeVar
+
+from typing_extensions import Self
 
 from ..core import case as case_format
 from ..core.search import CaseRefused
@@ -260,3 +263,61 @@ def environment(versions: dict[str, str]) -> dict[str, str]:
         "platform": f"{platform.system()}-{platform.machine()}",
         "packages": hashlib.sha256("\n".join(installed).encode("utf-8")).hexdigest(),
     }
+
+
+ScenarioT = TypeVar("ScenarioT", bound="ScenarioBase[Any]")
+
+
+@dataclass(frozen=True)
+class ScenarioBase(Generic[CaseT]):
+    """A scenario's code: what builds its ``Case``, and its name if it has one."""
+
+    make: Callable[[], CaseT]
+    reference: str | None  # module:function; None for a scenario built inline
+
+    _case_type: ClassVar[type[Any]]
+    _times: ClassVar[dict[str, str]]
+    _plain: ClassVar[dict[str, tuple[str, type]]]
+
+    @classmethod
+    def _copy_case(cls, case: CaseT) -> CaseT:
+        raise NotImplementedError
+
+    @classmethod
+    def _run_case(cls, case: CaseT, seed: int) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    @classmethod
+    def of(cls, source: Any) -> Self:
+        """The scenario ``source`` gives: a ``module:function`` reference, a function that
+        returns a ``Case``, or a ``Case``, which is copied for each run. Raises ``TypeError``
+        for anything else."""
+        if isinstance(source, cls):
+            return source
+        if isinstance(source, str):
+            return cls(resolve(source), source)
+        if isinstance(source, cls._case_type):
+            return cls(lambda: cls._copy_case(source), None)
+        if callable(source):
+            return cls(source, reference_of(source))
+        raise TypeError(
+            "a scenario is a Case, a function that returns one, or a module:function "
+            f"reference; got {type(source).__name__}"
+        )
+
+    @property
+    def name(self) -> str:
+        """What the data of this scenario's cases names as their scenario."""
+        return self.reference or INLINE
+
+    def default(self, seed: int = 0) -> dict[str, Any]:
+        """The scenario as its author wrote it, as earful.case/1."""
+        return describe(self.make(), self.name, seed, self._times, self._plain)
+
+    def build(self, data: dict[str, Any]) -> CaseT:
+        """The ``Case`` that ``data`` describes, with this scenario's code."""
+        return build(data, self.make, self._case_type, self._times, self._plain)
+
+    def run(self, data: dict[str, Any]) -> list[dict[str, Any]]:
+        """Run the case ``data`` describes, in this process, and return its ledger."""
+        return self._run_case(self.build(data), data["seed"])

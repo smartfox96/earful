@@ -85,7 +85,7 @@ _UNSTABLE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?<=#)\d+")
 
 
 @dataclass
-class _Scripted:
+class ScriptedServices:
     """Earful's side of a run: the backend, the scripted user and recognizer, the model, the
     voice and the output."""
 
@@ -101,7 +101,9 @@ class _Scripted:
     output: ClockedOutput
 
 
-def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = False) -> _Scripted:
+def build_scripted(
+    case: Case, context: RunContext, *, allow_dynamic_tools: bool = False
+) -> ScriptedServices:
     ledger, errors, virtual = context.ledger, context.errors, context.virtual
     faults = FaultPlan.from_run(context)
     origin = context.origin
@@ -154,7 +156,7 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         late_us=0 if virtual else REAL_CLOCK_LATE_US,
         is_utterance_open=voice.is_utterance_open,
     )
-    return _Scripted(
+    return ScriptedServices(
         context.backend, faults, origin, witness, left, user, stt, model, voice, output
     )
 
@@ -162,19 +164,22 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
 def attach_summary_guard(assistant: FrameProcessor, witness: ToolWitness) -> None:
     """Refuse manual ``LLMSummarizeContextFrame`` requests targeting an external model."""
     params = seams.aggregator_params(assistant)
-    process = assistant.process_frame
 
-    async def guard_summary(frame: Frame, direction: FrameDirection) -> None:
-        if isinstance(frame, LLMSummarizeContextFrame) and seams.external_summary_model(
-            params, frame.config
-        ):
-            witness.refusal = (
-                "LLMSummarizeContextFrame uses its own summary model, which Earful cannot script"
-            )
-            return
-        await process(frame, direction)
+    def _make_guard(process: Any) -> Any:
+        async def guard_summary(frame: Frame, direction: FrameDirection) -> None:
+            if isinstance(frame, LLMSummarizeContextFrame) and seams.external_summary_model(
+                params, frame.config
+            ):
+                witness.refusal = (
+                    "LLMSummarizeContextFrame uses its own summary model, "
+                    "which Earful cannot script"
+                )
+                return
+            await process(frame, direction)
 
-    assistant.process_frame = guard_summary  # type: ignore[method-assign]
+        return guard_summary
+
+    seams.wrap_process_frame(assistant, _make_guard)
 
 
 def attach_pipeline_error(
@@ -207,8 +212,8 @@ def attach_pipeline_error(
     worker.add_event_handler("on_pipeline_error", pipeline_error)
 
 
-def _built(
-    case: Case, s: _Scripted, ledger: Ledger, errors: list[str]
+def build_plan(
+    case: Case, s: ScriptedServices, ledger: Ledger, errors: list[str]
 ) -> tuple[LLMContext, pipelines.Plan, dict[str, Any]]:
     """The bot's context, the pipeline as inspected, and the header of the run."""
     assert case.bot is not None
@@ -234,9 +239,9 @@ def _built(
     return context, plan, header
 
 
-def _worker(
+def make_worker(
     plan: pipelines.Plan,
-    s: _Scripted,
+    s: ScriptedServices,
     ledger: Ledger,
     errors: list[str],
     reported: list[str],
@@ -280,7 +285,7 @@ def worker_ports(
     *,
     case: Case,
     run: RunContext,
-    s: _Scripted,
+    s: ScriptedServices,
     worker: PipelineWorker,
     tap: Tap,
     header: dict[str, Any],

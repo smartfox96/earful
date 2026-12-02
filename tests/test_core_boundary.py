@@ -154,7 +154,7 @@ def test_framework_private_access_and_attribute_defaults_live_in_seams(adapter):
     folder = SRC / "earful" / adapter
     offenders = []
     for path in sorted(folder.rglob("*.py")):
-        if path == folder / "seams.py":
+        if path == folder / "seams.py" or path.parent == folder / "seams":
             continue
         tree = ast.parse(path.read_text())
         owned = _owned_accesses(tree)
@@ -225,7 +225,7 @@ def test_each_module_fits_its_line_budget():
     offenders = []
     for path in sorted(root.rglob("*.py")):
         name = path.relative_to(root).as_posix()
-        if name in {"cli.py", "core/html.py"}:
+        if name in {"core/html.py"}:
             continue
         budget = budgets.get(name, 500)
         lines = len(path.read_text().splitlines())

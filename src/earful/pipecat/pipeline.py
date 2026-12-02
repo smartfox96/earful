@@ -137,19 +137,21 @@ def _inside(processor: FrameProcessor) -> Iterator[FrameProcessor]:
         yield from _inside(held)
 
 
-def _shape(processor: FrameProcessor) -> Any:
+def pipeline_shape(processor: FrameProcessor) -> Any:
     held = [p for p in processor.processors if not isinstance(p, (PipelineSource, PipelineSink))]
     name = type(processor).__name__
-    return {name: [_shape(p) for p in held]} if processor.processors else name
+    return {name: [pipeline_shape(p) for p in held]} if processor.processors else name
 
 
-def _start(strategy: object) -> str:
+def format_start_strategy(strategy: object, *, strict: bool = False) -> str:
     name = type(strategy).__name__
     if type(strategy) not in (VADUserTurnStartStrategy, TranscriptionUserTurnStartStrategy):
-        raise ValueError(
-            f"{name} is not a turn start the run's header can state: use "
-            "VADUserTurnStartStrategy, and TranscriptionUserTurnStartStrategy with it if wanted"
-        )
+        if strict:
+            raise ValueError(
+                f"{name} is not a turn start the run's header can state: use "
+                "VADUserTurnStartStrategy, and TranscriptionUserTurnStartStrategy with it if wanted"
+            )
+        return name
     changed = []
     if not seams.interruptions_enabled(strategy):
         changed.append("enable_interruptions=False")
@@ -176,7 +178,7 @@ def turns(
             "user_turn_strategies_params other than the defaults are not supported: the "
             "run's header cannot state how they combine the strategies"
         )
-    start = [_start(strategy) for strategy in strategies.start or []]
+    start = [format_start_strategy(strategy, strict=True) for strategy in strategies.start or []]
     if [type(s) for s in strategies.start or []].count(VADUserTurnStartStrategy) != 1:
         raise ValueError(
             "a turn has to start on the scripted VAD: the start strategies need one "
@@ -248,11 +250,7 @@ def inspect(
     nested = [held for processor in top for held in _inside(processor)]
     ours = {name: getattr(ends, name) for name in _ENDS}
     for processor in (*top, *nested):
-        if isinstance(processor, LLMService) and any(
-            cls.__module__.startswith("pipecat.services.")
-            and cls.__name__.endswith(("RealtimeLLMService", "LiveLLMService"))
-            for cls in type(processor).__mro__
-        ):
+        if seams.is_realtime_llm(processor):
             raise ValueError(
                 f"{type(processor).__name__} is a speech-to-speech model; "
                 "Earful scripts separate recognition, model and voice services"
@@ -296,7 +294,7 @@ def inspect(
             "Earful does not script"
         )
     if own:
-        options["pipeline"] = [_shape(processor) for processor in top]
+        options["pipeline"] = [pipeline_shape(processor) for processor in top]
         options.update(_further(seams.aggregator_params(user), {"empty_user_turn": None}))
         options.update(_further(kept, {}, "assistant_"))
     return Plan([built] if isinstance(built, Pipeline) else top, user, assistant, options)

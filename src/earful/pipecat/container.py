@@ -28,10 +28,6 @@ from pipecat.services.llm_service import LLMService
 from pipecat.services.stt_service import STTService
 from pipecat.services.tts_service import TTSService
 from pipecat.transports.base_transport import BaseTransport
-from pipecat.turns.user_start.transcription_user_turn_start_strategy import (
-    TranscriptionUserTurnStartStrategy,
-)
-from pipecat.turns.user_start.vad_user_turn_start_strategy import VADUserTurnStartStrategy
 from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
     SpeechTimeoutUserTurnStopStrategy,
 )
@@ -44,6 +40,7 @@ from ..core.search import CaseRefused
 from ..core.timebase import to_seconds, to_us
 from ..scripted.env import VIRTUAL_ENV_DEFAULTS, VirtualEnv
 from . import seams
+from .pipeline import format_start_strategy, pipeline_shape
 from .providers import ScriptedLLM, ScriptedSTT, ScriptedUser, StampedTTS
 from .sink import ClockedOutput
 
@@ -108,9 +105,7 @@ class VirtualTransport(BaseTransport):
         return self._output
 
     def get_client_id(self, client: Any) -> str:
-        if isinstance(client, dict):
-            return str(client.get("id", self._client["id"]))
-        return str(seams.field(client, "id", self._client["id"]))
+        return seams.client_id(client, self._client["id"])
 
     async def capture_participant_transcription(self, *_args: Any, **_kwargs: Any) -> None:
         pass
@@ -209,43 +204,14 @@ def _walk_processors(root: FrameProcessor) -> Iterator[FrameProcessor]:
         yield from _walk_processors(proc)
 
 
-def _shape(processor: FrameProcessor) -> Any:
-    held = [p for p in processor.processors if not isinstance(p, (PipelineSource, PipelineSink))]
-    name = type(processor).__name__
-    return {name: [_shape(p) for p in held]} if processor.processors else name
-
-
-def _format_start(strategy: object) -> str:
-    name = type(strategy).__name__
-    if type(strategy) not in (VADUserTurnStartStrategy, TranscriptionUserTurnStartStrategy):
-        return name
-    changed = []
-    if not seams.interruptions_enabled(strategy):
-        changed.append("enable_interruptions=False")
-    if isinstance(strategy, TranscriptionUserTurnStartStrategy) and not seams.uses_interim(
-        strategy
-    ):
-        changed.append("use_interim=False")
-    return f"{name}({', '.join(changed)})" if changed else name
-
-
 def _forward_llm(app_llm: LLMService, scripted_llm: ScriptedLLM) -> None:
     """Forward dynamic tool and frame operations on the app's LLM reference to ``ScriptedLLM``."""
-    app_llm.register_function = scripted_llm.register_function  # type: ignore[method-assign]
-    app_llm.unregister_function = scripted_llm.unregister_function  # type: ignore[method-assign]
-    app_llm.register_direct_function = scripted_llm.register_direct_function  # type: ignore[method-assign]
-    app_llm.has_function = scripted_llm.has_function  # type: ignore[method-assign]
-    app_llm.push_frame = scripted_llm.push_frame  # type: ignore[method-assign]
-    app_llm.queue_frame = scripted_llm.queue_frame  # type: ignore[method-assign]
-    app_llm.add_event_handler = scripted_llm.add_event_handler  # type: ignore[method-assign]
+    seams.forward_llm_methods(app_llm, scripted_llm)
 
 
 def _forward_tts(app_tts: TTSService, stamped_tts: StampedTTS) -> None:
     """Forward direct frame/transformer calls on the app's TTS reference to ``StampedTTS``."""
-    app_tts.push_frame = stamped_tts.push_frame  # type: ignore[method-assign]
-    app_tts.queue_frame = stamped_tts.queue_frame  # type: ignore[method-assign]
-    app_tts.add_text_transformer = stamped_tts.add_text_transformer  # type: ignore[method-assign]
-    app_tts.add_event_handler = stamped_tts.add_event_handler  # type: ignore[method-assign]
+    seams.forward_tts_methods(app_tts, stamped_tts)
 
 
 @dataclass(frozen=True)
@@ -385,7 +351,7 @@ def virtualize_pipeline(
     # Read effective turn strategy and timing metadata for the run header.
     user_params = seams.aggregator_params(user_agg)
     strategies = seams.turn_controller(user_agg).user_turn_strategies
-    start_names = [_format_start(s) for s in (strategies.start or [])]
+    start_names = [format_start_strategy(s) for s in (strategies.start or [])]
     stop_list = list(strategies.stop or [])
     stop_names = [type(s).__name__ for s in stop_list]
 
@@ -414,7 +380,9 @@ def virtualize_pipeline(
         "user_turn_start": ", ".join(start_names),
         "user_turn_stop": ", ".join(stop_names),
         "pipeline": [
-            _shape(p) for p in outer.processors if not isinstance(p, (PipelineSource, PipelineSink))
+            pipeline_shape(p)
+            for p in outer.processors
+            if not isinstance(p, (PipelineSource, PipelineSink))
         ],
     }
 

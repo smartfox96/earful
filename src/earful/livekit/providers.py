@@ -23,7 +23,6 @@ from ..scripted.parties.model import (
 from ..scripted.provider_errors import (
     record_errors_in,
     scripted,
-    scripted_call,
     stop_recording_errors,
 )
 from ..scripted.voice import StampTable, letters
@@ -32,7 +31,6 @@ from . import seams
 from .memory import EXTRA, Handles, Memory, node_agent, serving
 from .seams import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions, summarize_item
 from .tools import unwitnessed
-from .voice import StampedTTS
 
 
 def starting_history(items: list[Any]) -> list[dict[str, Any]]:
@@ -231,16 +229,12 @@ __all__ = [
     "Reply",
     "ScriptedLLM",
     "StampTable",
-    "StampedTTS",
     "ToolCall",
     "UserSpeech",
     "WorldOrigin",
     "_unserved",
     "letters",
     "record_errors_in",
-    "scripted",
-    "scripted_call",
     "stop_recording_errors",
-    "summarize_item",
     "vad_segments",
 ]

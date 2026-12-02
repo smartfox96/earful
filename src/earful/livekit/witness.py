@@ -12,11 +12,9 @@ from ..core.backend import BackendError, BackendTimeout
 from ..core.ledger import Ledger
 from ..scripted.kernel.raised import Raised
 from . import options, seams
-from .container import ScriptedTurnDetector, substitute_agent_providers
 from .memory import Handles, Memory, watch_agent
-from .providers import (
-    summarize_item,
-)
+from .seams import summarize_item
+from .substitution import ScriptedTurnDetector, substitute_agent_providers
 
 if TYPE_CHECKING:
     from livekit.agents.voice.events import EventTypes

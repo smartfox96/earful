@@ -316,15 +316,14 @@ def _tool_effects(tools: list[Any]) -> dict[str, Effect | None]:
 
 def _wrap_agent_update_tools(agent: lk.Agent) -> None:
     """Wrap ``agent.update_tools`` so tools registered dynamically mid-run are always witnessed."""
-    if seams.is_witnessed(agent.update_tools):
-        return
-    orig_update = agent.update_tools
 
-    async def witnessed_update_tools(new_tools: Any) -> None:
-        await orig_update([witness_tool(t) for t in new_tools])
+    def _make_update(orig_update: Any) -> Any:
+        async def witnessed_update_tools(new_tools: Any) -> None:
+            await orig_update([witness_tool(t) for t in new_tools])
 
-    seams.mark_witnessed(witnessed_update_tools, None)
-    setattr(agent, "update_tools", witnessed_update_tools)  # noqa: B010 - instance wrapper
+        return witnessed_update_tools
+
+    seams.wrap_agent_update_tools(agent, _make_update)
 
 
 def witness_agent_tools_sync(agent: lk.Agent) -> dict[str, Effect | None]:

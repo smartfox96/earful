@@ -153,3 +153,29 @@ def test_option_normalization_tool_specs_and_usage_seams():
         assert seams.current_agent(session) is None
     finally:
         loop.close()
+
+
+def test_virtual_job_context_sdk_facing_attributes():
+    import inspect
+
+    from earful.livekit.container import VirtualJobContext
+
+    vctx = VirtualJobContext()
+    sdk_attrs = (
+        "_primary_agent_session",
+        "_redaction_enabled",
+        "_session_host",
+        "_telemetry_state",
+        "_info",
+    )
+    for attr in sdk_attrs:
+        assert hasattr(vctx, attr), f"VirtualJobContext missing {attr}"
+    assert vctx._primary_agent_session is None
+    assert vctx._redaction_enabled is False
+    assert vctx._session_host is None
+    assert vctx._telemetry_state is None
+    assert vctx._info.worker_id == "AW_earful"
+
+    job_ctx_src = inspect.getsource(lk.JobContext)
+    assert "_primary_agent_session" in job_ctx_src
+    assert "_info" in job_ctx_src

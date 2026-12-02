@@ -265,55 +265,55 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
 
 def watch_session_say(session: Any, tts: StampedTTS, handles: Handles) -> None:
     """Wrap ``session.say`` so application-supplied audio frames are tagged without altering PCM."""
-    orig_say = seams.field(session, "say")
-    if not callable(orig_say):
-        return
 
-    def _say(
-        text: str | AsyncIterable[str],
-        *args: Any,
-        audio: Any = seams.NOT_GIVEN,
-        **kwargs: Any,
-    ) -> Any:
-        if audio is seams.NOT_GIVEN or audio is None:
-            return orig_say(text, *args, audio=audio, **kwargs)
-        current = seams.current_agent(session)
-        agent_label = handles.agent_label(current) if current is not None else None
-        text_parts: list[str] = [text] if isinstance(text, str) else []
-        rec = tts.begin_supplied(text_parts, agent=agent_label)
-        utterance = rec.number
+    def _make_say(orig_say: Any) -> Any:
+        def _say(
+            text: str | AsyncIterable[str],
+            *args: Any,
+            audio: Any = seams.NOT_GIVEN,
+            **kwargs: Any,
+        ) -> Any:
+            if audio is seams.NOT_GIVEN or audio is None:
+                return orig_say(text, *args, audio=audio, **kwargs)
+            current = seams.current_agent(session)
+            agent_label = handles.agent_label(current) if current is not None else None
+            text_parts: list[str] = [text] if isinstance(text, str) else []
+            rec = tts.begin_supplied(text_parts, agent=agent_label)
+            utterance = rec.number
 
-        forwarded_text: str | AsyncIterable[str]
-        if isinstance(text, str):
-            forwarded_text = text
-        else:
+            forwarded_text: str | AsyncIterable[str]
+            if isinstance(text, str):
+                forwarded_text = text
+            else:
 
-            async def _tee_text(src: AsyncIterable[str]) -> AsyncIterator[str]:
-                async for piece in src:
-                    text_parts.append(piece)
-                    yield piece
+                async def _tee_text(src: AsyncIterable[str]) -> AsyncIterator[str]:
+                    async for piece in src:
+                        text_parts.append(piece)
+                        yield piece
 
-            forwarded_text = _tee_text(text)
+                forwarded_text = _tee_text(text)
 
-        async def _tagged_audio(
-            src: AsyncIterable[rtc.AudioFrame],
-        ) -> AsyncIterator[rtc.AudioFrame]:
-            try:
-                async for frame in src:
-                    rec.sample_rate = frame.sample_rate
-                    rec.total_samples += frame.samples_per_channel
-                    frame.userdata[SUPPLIED_AUDIO_KEY] = (utterance, frame.samples_per_channel)
-                    yield frame
-                rec.exhausted = True
-            finally:
-                tts.finalize_supplied(utterance)
+            async def _tagged_audio(
+                src: AsyncIterable[rtc.AudioFrame],
+            ) -> AsyncIterator[rtc.AudioFrame]:
+                try:
+                    async for frame in src:
+                        rec.sample_rate = frame.sample_rate
+                        rec.total_samples += frame.samples_per_channel
+                        frame.userdata[SUPPLIED_AUDIO_KEY] = (utterance, frame.samples_per_channel)
+                        yield frame
+                    rec.exhausted = True
+                finally:
+                    tts.finalize_supplied(utterance)
 
-        handle = orig_say(forwarded_text, *args, audio=_tagged_audio(audio), **kwargs)
-        if handle is not None:
-            tts.bind_supplied_handle(handles.number(handle), utterance)
-        return handle
+            handle = orig_say(forwarded_text, *args, audio=_tagged_audio(audio), **kwargs)
+            if handle is not None:
+                tts.bind_supplied_handle(handles.number(handle), utterance)
+            return handle
 
-    setattr(session, "say", _say)  # noqa: B010 - instance wrapper
+        return _say
+
+    seams.wrap_session_say(session, _make_say)
 
 
 class _StampedChunkedStream(lk_tts.ChunkedStream):

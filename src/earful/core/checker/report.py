@@ -34,7 +34,6 @@ CODES: dict[str, str] = {
     "no-interruption-point": NOTHING,
     "outside-backend": LOST,
     "word-start-unknown": LOST,
-    "memory-unaligned": LOST,
     "handoff-context": LOST,
     "history-before-playout": LOST,
     "no-stable-text": LOST,

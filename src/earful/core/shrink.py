@@ -105,6 +105,93 @@ class Shrunk:
     windows: list[Window] = field(default_factory=list)  # how far each time can move
 
 
+def _isolate(
+    author: cases.Case | None,
+    current: cases.Case,
+    breaks: Callable[[cases.Case], bool],
+    steps: list[str],
+) -> cases.Case:
+    """Delta-debug differences between ``author`` and ``current``."""
+    if author is None:
+        return current
+    all_of_them = differences(author, current)
+    if all_of_them and breaks(applied(author, all_of_them)):
+        needed = ddmin(all_of_them, lambda chosen: breaks(applied(author, chosen)))
+        if len(needed) < len(all_of_them):
+            current = applied(author, needed)
+            steps.append(
+                f"kept {len(needed)} of {len(all_of_them)} differences from the author's scenario"
+            )
+    return current
+
+
+def _remove(
+    current: cases.Case,
+    breaks: Callable[[cases.Case], bool],
+    spent: Callable[[], bool],
+    steps: list[str],
+    *,
+    drop_speeches: bool = True,
+) -> cases.Case:
+    """Repeatedly remove unnecessary hangup, speeches, delays, and faults until fixpoint."""
+    buckets: list[tuple[str, str]] = [("delays", "declared delays"), ("faults", "faults")]
+    if drop_speeches:
+        buckets.insert(0, ("speeches", "speeches"))
+    removed = True
+    while removed and not spent():
+        removed = False
+        if current["hangup_us"] is not None and breaks(cases.without_hangup(current)):
+            current = cases.without_hangup(current)
+            steps.append("removed the hangup")
+            removed = True
+        for name, plural in buckets:
+            items = current[name]
+            if items and not spent():
+
+                def fails(
+                    keep: list[int], whole: dict[str, Any] = current, name: str = name
+                ) -> bool:
+                    return breaks(_keeping(whole, name, keep))
+
+                kept = ddmin(range(len(items)), fails)
+                if len(kept) < len(items):
+                    current = _keeping(current, name, kept)
+                    steps.append(f"removed {len(items) - len(kept)} of {len(items)} {plural}")
+                    removed = True
+    return current
+
+
+def _settle(
+    current: cases.Case,
+    author: cases.Case | None,
+    breaks: Callable[[cases.Case], bool],
+    measured: Callable[[cases.Case, Variable], Window | None],
+    steps: list[str],
+    *,
+    delay_limit_us: int = DELAY_LIMIT_US,
+) -> tuple[cases.Case, list[Window]]:
+    """Measure each moved time variable and settle it away from the failure's edges."""
+    windows: list[Window] = []
+    for variable in moved_times(author, current):
+        found = measured(current, variable)
+        if found is None:
+            break
+        # A time is moved only if the failure has an edge along it.
+        depends = "passes" in (found.lo_end, found.hi_end)
+        at = cases.value(current, variable) or 0
+        # A delay is settled below the limit, even where the failure holds far beyond it.
+        waits = variable.kind in (*cases.DELAY_KINDS, cases.WAIT)
+        inside = _up_to(found, max(delay_limit_us, at)) if waits else found
+        to = settled(inside, at) if depends and inside is not None else None
+        if to is not None and to != cases.value(current, variable):
+            candidate = cases.with_value(current, variable, to)
+            if candidate is not None and breaks(candidate):
+                current = candidate
+                steps.append(f"{variable}: settled at {to} us, inside {found.lo_us}..{found.hi_us}")
+        windows.append(found)
+    return current, windows
+
+
 def shrink(
     case: cases.Case,
     run: Run | Runner,
@@ -131,70 +218,21 @@ def shrink(
     def breaks(candidate: cases.Case) -> bool:
         return not cases.validate(candidate) and not spent() and runner.breaks(candidate, predicate)
 
-    if author is not None:
-        all_of_them = differences(author, current)
-        if all_of_them and breaks(applied(author, all_of_them)):
-            needed = ddmin(all_of_them, lambda chosen: breaks(applied(author, chosen)))
-            if len(needed) < len(all_of_them):
-                current = applied(author, needed)
-                steps.append(
-                    f"kept {len(needed)} of {len(all_of_them)} differences "
-                    "from the author's scenario"
-                )
-
+    current = _isolate(author, current, breaks, steps)
     # Removing one kind of thing can make another removable, so the passes repeat until a
     # whole round removes nothing.
-    removed = True
-    while removed and not spent():
-        removed = False
-        if current["hangup_us"] is not None and breaks(cases.without_hangup(current)):
-            current = cases.without_hangup(current)
-            steps.append("removed the hangup")
-            removed = True
-        for name, plural in (
-            ("speeches", "speeches"),
-            ("delays", "declared delays"),
-            ("faults", "faults"),
-        ):
-            items = current[name]
-            if items and not spent():
+    current = _remove(current, breaks, spent, steps)
 
-                def fails(
-                    keep: list[int], whole: dict[str, Any] = current, name: str = name
-                ) -> bool:
-                    return breaks(_keeping(whole, name, keep))
-
-                kept = ddmin(range(len(items)), fails)
-                if len(kept) < len(items):
-                    current = _keeping(current, name, kept)
-                    steps.append(f"removed {len(items) - len(kept)} of {len(items)} {plural}")
-                    removed = True
-
-    def measured(variable: Variable) -> Window | None:
+    def measured(target: cases.Case, variable: Variable) -> Window | None:
         """None if the budget ran out first: a window half measured is no measurement."""
         try:
-            return window(runner, current, variable, predicate, spent=spent)
+            return window(runner, target, variable, predicate, spent=spent)
         except Spent:
             return None
 
-    windows: list[Window] = []
-    for variable in moved_times(author, current):
-        found = measured(variable)
-        if found is None:
-            break
-        # A time is moved only if the failure has an edge along it.
-        depends = "passes" in (found.lo_end, found.hi_end)
-        at = cases.value(current, variable) or 0
-        # A delay is settled below the limit, even where the failure holds far beyond it.
-        waits = variable.kind in (*cases.DELAY_KINDS, cases.WAIT)
-        inside = _up_to(found, max(delay_limit_us, at)) if waits else found
-        to = settled(inside, at) if depends and inside is not None else None
-        if to is not None and to != cases.value(current, variable):
-            candidate = cases.with_value(current, variable, to)
-            if candidate is not None and breaks(candidate):
-                current = candidate
-                steps.append(f"{variable}: settled at {to} us, inside {found.lo_us}..{found.hi_us}")
-        windows.append(found)
+    current, windows = _settle(
+        current, author, breaks, measured, steps, delay_limit_us=delay_limit_us
+    )
     if author is not None and not spent():
         remaining_changes = differences(author, current)
         restored = applied(author, remaining_changes)
@@ -207,7 +245,7 @@ def shrink(
                 )
                 windows.clear()
                 for variable in moved_times(author, current):
-                    found = measured(variable)
+                    found = measured(current, variable)
                     if found is None:
                         break
                     windows.append(found)
@@ -215,9 +253,10 @@ def shrink(
     # Speeches left where the author put them are measured too, for the record.
     for index in range(len(current["speeches"])):
         variable = Variable("speech.position", index)
-        found = None if any(w.variable == variable for w in windows) else measured(variable)
-        if found is not None:
-            windows.append(found)
+        if not any(w.variable == variable for w in windows):
+            found = measured(current, variable)
+            if found is not None:
+                windows.append(found)
 
     remaining = [d.label for d in differences(author, current)] if author is not None else []
     return Shrunk(current, steps, runner.runs - start, not spent(), remaining, windows)

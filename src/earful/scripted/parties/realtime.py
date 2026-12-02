@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,7 +17,6 @@ from .activity import Activity, Schedule
 from .faults import FaultPlan
 from .model import claim_spans, identified_calls, prepare_reply, reply_for
 from .realtime_history import AssistantItem, RealtimeHistory
-from .realtime_wire import CHUNK_MS, dump_event, stream_openai_events
 from .stt import Transcript, transcripts
 from .user import UserSpeech, _check_speeches
 from .vad import Detection, detections
@@ -184,7 +183,6 @@ class ScriptedRealtimeServer:
             )
         for tr in transcripts(
             self._speeches,
-            chronological=True,
             trailing_interim=self._trailing,
             revise=self._revise,
         ):
@@ -237,8 +235,12 @@ class ScriptedRealtimeServer:
     ) -> None:
         self._history.sync_items(items, removed_ids=removed_ids)
 
-    def upsert_openai_item(self, item: dict[str, Any]) -> None:
-        self._history.upsert_openai_item(item)
+    @property
+    def history(self) -> RealtimeHistory:
+        return self._history
+
+    def upsert_external_item(self, entry: dict[str, Any] | None) -> None:
+        self._history.upsert_external_item(entry)
 
     def truncate(self, item_id: str, audio_end_ms: int) -> str | None:
         return self._history.truncate(item_id, audio_end_ms)
@@ -392,22 +394,11 @@ class ScriptedRealtimeServer:
             else None,
         )
 
-    def stream_openai_events(
-        self,
-        resp: RealtimeResponse,
-        *,
-        output_modalities: list[str] | None = None,
-    ) -> AsyncIterator[dict[str, Any]]:
-        """Yield OpenAI GA Realtime server JSON events for ``resp`` on the virtual clock."""
-        return stream_openai_events(self, resp, output_modalities=output_modalities)
-
 
 __all__ = [
-    "CHUNK_MS",
     "SAMPLE_RATE",
     "Claim",
     "RealtimeResponse",
     "ScriptedRealtimeServer",
     "ServerTimelineEvent",
-    "dump_event",
 ]

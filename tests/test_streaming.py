@@ -19,12 +19,12 @@ from earful.livekit.providers import (
     Replies,
     Reply,
     ScriptedLLM,
-    StampedTTS,
     ToolCall,
     UserSpeech,
     WorldOrigin,
 )
 from earful.livekit.user import ScriptedSTT
+from earful.livekit.voice import StampedTTS
 from earful.scripted import ceilings
 from earful.scripted.clock import now_us, run_virtual
 from earful.scripted.parties.voice import Synthesis

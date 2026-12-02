@@ -187,7 +187,6 @@ section 6 defines. An instance gets one of four verdicts.
 | `outside-backend` | evidence lost | A1, A2, A3 | A tool for the intent was called and nothing reached the backend (section 2.6) |
 | `word-start-unknown` | evidence lost | A3 | The start of the claim's first word cannot be derived |
 | `handoff-context` | evidence lost | L1, M1, M2 | After a witnessed handoff, the receiving agent may supply its own context. M1 cannot establish retention across that boundary unless `ContextPolicy(handoff="fresh_allowed")` is declared. M2 checks later delivered turns against their own transcript when the new context starts with them |
-| `memory-unaligned` | evidence lost | M1 | No context lines up with what was said (M2, rule c) |
 | `history-before-playout` | evidence lost | M1 | The final history was read before the playout finished |
 | `undeclared-context-transform` | evidence lost | M1, M2 | An uncorrelated or transformed context item appeared without a matching `ContextPolicy` setting or `mark_context` / `context_op` mark |
 | `no-stable-text` | evidence lost | M2 | A tool's result has no stable text form to compare (rule d) |
@@ -308,7 +307,7 @@ length: two words can be 0.2 s or 1.2 s.
 | Hangup | `P` and `C` count what had played when the user hung up (section 3). The judged record is the final history, read after the session has closed. An output that plays on after the hangup, with a framework that remembers what it played, fails rule 3 |
 | Always reported | The drift, `len(R) - P` and `len(R) - (P + C)`, on every instance, pass or fail; and `audio_end_us`, `sink_played_us`, `delta_us` on realtime truncations. A release that drifts inside the tolerance stays visible |
 | Nothing to judge | `run-ended`: the run ended before the playout finished. A playout has not finished while a segment that began with its audio is open, even if another segment played part of it; or, where no finished segment holds any of its audio, while any segment is open, since that one may hold it. What an open segment holds after the audio it began with is not known until it finishes. `no-memory-after`: no model context or final history follows it |
-| Evidence lost | `handoff-context`: a handoff intervened since playout and `ContextPolicy.handoff` is `"inherit"`. `history-before-playout`: the final history was read before the playout finished. `memory-unaligned`: no context in which it could be compared lines up with what was said (M2, rule c). `undeclared-context-transform`: uncorrelated assistant messages prevent checking whether the spoken reply was preserved, without `ContextPolicy(allow_synthetic_turns=True)` or `mark_context` |
+| Evidence lost | `handoff-context`: a handoff intervened since playout and `ContextPolicy.handoff` is `"inherit"`. `history-before-playout`: the final history was read before the playout finished. `undeclared-context-transform`: uncorrelated assistant messages prevent checking whether the spoken reply was preserved, without `ContextPolicy(allow_synthetic_turns=True)` or `mark_context` |
 | Deliberate break | A sink that tells the framework playback has started 2.5 seconds before it begins to play, as an output with an unannounced buffer would, while recording the truth |
 | Clean control | The unmodified sink |
 

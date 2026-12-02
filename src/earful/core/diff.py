@@ -108,11 +108,11 @@ class DiffResult:
 def _spoken_diff(a: list[Event], b: list[Event]) -> list[AspectDiff]:
     segs_a = [
         (plain(s["text"]), s["played"], s["interrupted"], s["audible"])
-        for s in crosscheck._segments(a)
+        for s in crosscheck.segments(a)
     ]
     segs_b = [
         (plain(s["text"]), s["played"], s["interrupted"], s["audible"])
-        for s in crosscheck._segments(b)
+        for s in crosscheck.segments(b)
     ]
     if segs_a == segs_b:
         return []
@@ -142,7 +142,7 @@ def _verdicts_diff(a: list[Event], b: list[Event]) -> list[AspectDiff]:
             if outcomes_a.get(k) != outcomes_b.get(k)
         }
         out.append(AspectDiff("verdicts", f"contract outcomes changed (A->B): {changed}"))
-    rules_a, rules_b = crosscheck._broken(a), crosscheck._broken(b)
+    rules_a, rules_b = crosscheck.broken(a), crosscheck.broken(b)
     if rules_a != rules_b:
         out.append(AspectDiff("verdicts", f"broken rules: B={list(rules_b)}, A={list(rules_a)}"))
     return out
@@ -162,7 +162,7 @@ def compare_ledgers(
     for aspect in aspects:
         if aspect == "effects":
             diffs.extend(
-                AspectDiff("effects", d.detail) for d in crosscheck._effects(events_a, events_b)
+                AspectDiff("effects", d.detail) for d in crosscheck.effect_diffs(events_a, events_b)
             )
         elif aspect == "spoken":
             diffs.extend(_spoken_diff(events_a, events_b))
@@ -173,7 +173,8 @@ def compare_ledgers(
         elif aspect == "memory":
             tol = crosscheck.Tolerance(time_us=0, words=0)
             diffs.extend(
-                AspectDiff("memory", d.detail) for d in crosscheck._memory(events_a, events_b, tol)
+                AspectDiff("memory", d.detail)
+                for d in crosscheck.memory_diffs(events_a, events_b, tol)
             )
     return diffs
 

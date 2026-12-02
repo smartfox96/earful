@@ -127,7 +127,7 @@ exercised is a dotted circle with a dash. The word is always beside the shape.
 Below the timeline, each contract has its result, its policy values and its notes. Every
 verdict that is not a plain pass is listed with its summary, its findings (the rule and
 the detail), its flags and what it measured. Plain passes are folded away under each
-contract. A flag such as `reading_split` is shown with what it means.
+contract. A flag such as `late_commit` is shown with what it means.
 
 Each verdict and each finding links to the events it rests on. Following the link
 highlights those events on the timeline and in the event table, draws a line through

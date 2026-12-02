@@ -122,7 +122,6 @@ class ScriptedSTT(STTService):
         self._ledger, self._origin, self._left = ledger, origin, left
         self.script = Recognition(
             sorted(speeches, key=lambda s: s.start),
-            chronological=True,
             trailing_interim=trailing_interim,
             revise=revise,
         )

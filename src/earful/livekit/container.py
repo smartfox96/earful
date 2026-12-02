@@ -13,12 +13,6 @@ from ..core.ledger import Ledger
 from ..scripted.env import VIRTUAL_ENV_DEFAULTS, VirtualEnv
 from ..scripted.kernel.ports import Ended
 from . import seams
-from .substitution import (
-    ScriptedTurnDetector,
-    check_not_realtime,
-    describe_provider,
-    substitute_agent_providers,
-)
 
 
 @dataclass
@@ -185,7 +179,7 @@ class _VirtualRoomService:
         self.deleted_rooms: list[str] = []
 
     async def delete_room(self, request: Any = None) -> Any:
-        name = seams.field(request, "room", None) or self._room.name
+        name = seams.request_room(request, self._room.name)
         self.deleted_rooms.append(str(name))
         if self._ledger is not None and self._ledger.events:
             self._ledger.append("framework", "fw.room_deleted", room=str(name))
@@ -202,7 +196,7 @@ class _VirtualRoomService:
         )()
 
     async def remove_participant(self, request: Any = None) -> None:
-        identity = seams.field(request, "identity", None)
+        identity = seams.request_identity(request)
         for sid, p in list(self._room.remote_participants.items()):
             if p.identity == identity:
                 del self._room.remote_participants[sid]
@@ -217,11 +211,7 @@ class _VirtualSIPService:
         self.transfers: list[dict[str, Any]] = []
 
     async def transfer_sip_participant(self, request: Any = None) -> None:
-        info = {
-            "room": seams.field(request, "room_name", ""),
-            "participant": seams.field(request, "participant_identity", ""),
-            "transfer_to": seams.field(request, "transfer_to", ""),
-        }
+        info = seams.sip_transfer_fields(request)
         self.transfers.append(info)
         if self._ledger is not None and self._ledger.events:
             self._ledger.append("framework", "fw.sip_transferred", **info)
@@ -371,14 +361,10 @@ def virtual_context(ctx: VirtualJobContext) -> Iterator[VirtualJobContext]:
 
 __all__ = [
     "VIRTUAL_ENV_DEFAULTS",
-    "ScriptedTurnDetector",
     "VirtualAPI",
     "VirtualEnv",
     "VirtualJobContext",
     "VirtualParticipant",
     "VirtualRoom",
-    "check_not_realtime",
-    "describe_provider",
-    "substitute_agent_providers",
     "virtual_context",
 ]

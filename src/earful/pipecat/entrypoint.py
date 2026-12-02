@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import inspect
 from collections.abc import Callable
 from contextlib import AsyncExitStack
@@ -15,7 +14,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from ..core.search import CaseRefused
 from ..core.timebase import to_us
-from ..scripted.ceilings import cancel
+from ..scripted.entrypoint import await_ready, resolve_entrypoint
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
 from ..scripted.parties.realtime import ScriptedRealtimeServer
@@ -33,28 +32,13 @@ from .memory import Memory, summarize
 from .providers import SAMPLE_RATE
 from .realtime import PipecatRealtimeBridge
 from .worker import (
+    ScriptedServices,
     Tap,
-    _Scripted,
     attach_pipeline_error,
     attach_summary_guard,
     finish_callback,
     worker_ports,
 )
-
-
-def _resolve_entrypoint(entrypoint: Callable[..., Any] | str) -> Callable[..., Any]:
-    if not isinstance(entrypoint, str):
-        return entrypoint
-    module_name, sep, attr = entrypoint.partition(":")
-    if not sep or not module_name or not attr:
-        raise CaseRefused(f"entrypoint must be named as module:function, got {entrypoint!r}")
-    try:
-        target = getattr(importlib.import_module(module_name), attr)
-    except (ImportError, AttributeError) as exc:
-        raise CaseRefused(f"cannot import entrypoint {entrypoint!r}: {exc}") from exc
-    if not callable(target):
-        raise CaseRefused(f"entrypoint {entrypoint!r} is not callable")
-    return target
 
 
 def _call_entrypoint(
@@ -87,13 +71,13 @@ def _find_pipeline_worker(runner: WorkerRunner, worker: Any) -> PipelineWorker:
 async def start_entrypoint(
     case: Case,
     run: RunContext,
-    s: _Scripted,
+    s: ScriptedServices,
     stack: AsyncExitStack,
 ) -> RunPorts:
     """Launch ``case.entrypoint`` inside ``VirtualEnv`` + ``VirtualTransport`` up to
     ``WorkerRunner.run()``, virtualize its pipeline in place, and return ``RunPorts``."""
     assert case.entrypoint is not None
-    entry_fn = _resolve_entrypoint(case.entrypoint)
+    entry_fn = resolve_entrypoint(case.entrypoint)
     ledger, errors = run.ledger, run.errors
 
     transport = VirtualTransport(s.user, s.output, session_id=case.session_id)
@@ -212,23 +196,13 @@ async def start_entrypoint(
         return result
 
     entry_task: asyncio.Task[Any] = asyncio.create_task(_run_entry())
-    ready_task: asyncio.Task[bool] = asyncio.create_task(ready.wait())
-    done, _ = await asyncio.wait(
-        {ready_task, entry_task}, timeout=case.drain_timeout, return_when=asyncio.FIRST_COMPLETED
+    await await_ready(
+        entry_task,
+        ready,
+        timeout=case.drain_timeout,
+        not_called="entrypoint returned without calling PipelineRunner.run() or WorkerRunner.run()",
+        timed_out=f"entrypoint did not call PipelineRunner.run() within {case.drain_timeout:g} s",
     )
-    cancel(ready_task)
-    if entry_task in done and not ready.is_set():
-        exc = entry_task.exception()
-        if exc is not None:
-            raise exc
-        raise CaseRefused(
-            "entrypoint returned without calling PipelineRunner.run() or WorkerRunner.run()"
-        )
-    if not ready.is_set():
-        cancel(entry_task)
-        raise CaseRefused(
-            f"entrypoint did not call PipelineRunner.run() within {case.drain_timeout:g} s"
-        )
 
     worker: PipelineWorker = captured["worker"]
     context = captured["context"]

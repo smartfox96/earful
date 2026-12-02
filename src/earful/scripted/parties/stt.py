@@ -25,11 +25,9 @@ class Transcript:
 def transcripts(
     speeches: list[UserSpeech],
     *,
-    chronological: bool = True,
     trailing_interim: dict[int, int] | None = None,
     revise: dict[int, int] | None = None,
 ) -> Iterator[Transcript]:
-    _ = chronological
     trailing = trailing_interim or {}
     revised = revise or {}
     items: list[tuple[int, int, bool, str, tuple[str, int, int | None] | None]] = []
@@ -68,13 +66,11 @@ class Recognition(Schedule):
         self,
         speeches: list[UserSpeech],
         *,
-        chronological: bool = True,
         trailing_interim: dict[int, int] | None = None,
         revise: dict[int, int] | None = None,
     ) -> None:
         super().__init__()
         self.speeches = speeches
-        self.chronological = chronological
         self._trailing = dict(trailing_interim or {})
         self._revise = dict(revise or {})
 
@@ -94,7 +90,6 @@ class Recognition(Schedule):
     async def events(self, origin_us: int) -> AsyncIterator[Transcript]:
         for event in transcripts(
             self.speeches,
-            chronological=self.chronological,
             trailing_interim=self._trailing,
             revise=self._revise,
         ):

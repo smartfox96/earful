@@ -20,14 +20,21 @@ from . import seams
 from .case import Case
 from .memory import summarize
 from .scaffold import scaffold
-from .worker import _built, _Scripted, _scripted, _worker, finish_callback, worker_ports
+from .worker import (
+    ScriptedServices,
+    build_plan,
+    build_scripted,
+    finish_callback,
+    make_worker,
+    worker_ports,
+)
 
 
 def _history(
     case: Case,
     plan: pipelines.Plan,
     context: LLMContext,
-    s: _Scripted,
+    s: ScriptedServices,
     errors: list[str],
 ) -> FinalHistory:
     """Close the voice, check the turn strategies held, and record the final history."""
@@ -57,7 +64,7 @@ def _history(
 @asynccontextmanager
 async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
     ledger, errors = run.ledger, run.errors
-    s = _scripted(case, run, allow_dynamic_tools=case.entrypoint is not None)
+    s = build_scripted(case, run, allow_dynamic_tools=case.entrypoint is not None)
     run.raised.tool_errors = s.witness.exceptions
     wrapped_handlers: dict[tuple[type[object], str, int], Any] = {}
 
@@ -82,8 +89,8 @@ async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
                 yield await entrypoints.start_entrypoint(case, run, s, stack)
             return
 
-        context, plan, header = _built(case, s, ledger, errors)
-        worker, tap = _worker(plan, s, ledger, errors, run.warnings, run.virtual)
+        context, plan, header = build_plan(case, s, ledger, errors)
+        worker, tap = make_worker(plan, s, ledger, errors, run.warnings, run.virtual)
         runner = WorkerRunner(handle_sigint=False)
         loop = asyncio.get_running_loop()
         ended: asyncio.Future[Ended] = loop.create_future()

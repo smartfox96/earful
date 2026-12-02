@@ -85,10 +85,9 @@ def watch_session_options(
     allow_provider_substitution: bool = False,
 ) -> None:
     """Record runtime ``session.update_options`` changes and refuse unsupported modes."""
-    orig_update = seams.field(session, "update_options")
-    if callable(orig_update):
-        active = _effective_session(session)
+    active = _effective_session(session)
 
+    def _make_update(orig_update: Any) -> Any:
         def _update_options(*args: Any, **kwargs: Any) -> Any:
             td = kwargs.get("turn_detection", seams.NOT_GIVEN)
             if is_given(td) and (
@@ -108,11 +107,11 @@ def watch_session_options(
                 ledger.append("application", "app.config_changed", what="options", session=changed)
             return result
 
-        setattr(session, "update_options", _update_options)  # noqa: B010 - instance wrapper
+        return _update_options
 
-    orig_aclose = seams.field(session, "aclose")
-    if callable(orig_aclose):
+    seams.wrap_session_update_options(session, _make_update)
 
+    def _make_aclose(orig_aclose: Any) -> Any:
         async def _aclose(*args: Any, **kwargs: Any) -> Any:
             tool_id = current_tool.get()
             if tool_id is None:
@@ -126,7 +125,9 @@ def watch_session_options(
                 )
             raise RuntimeError(witness.refusal)
 
-        setattr(session, "aclose", _aclose)  # noqa: B010 - instance wrapper
+        return _aclose
+
+    seams.wrap_session_aclose(session, _make_aclose)
 
 
 def _effects(case: Case, tools_found: dict[str, Effect | None]) -> dict[str, Effect]:

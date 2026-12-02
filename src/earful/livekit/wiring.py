@@ -18,9 +18,10 @@ from ..scripted.parties.realtime import ScriptedRealtimeServer
 from . import seams, tools
 from .case import Case
 from .memory import Handles, Memory
-from .providers import ScriptedLLM, StampedTTS
+from .providers import ScriptedLLM
 from .seams import TranscriptSynchronizer, io
 from .user import Microphone, ScriptedSTT, ScriptedVAD
+from .voice import StampedTTS
 
 
 class NullTextOutput(io.TextOutput):
@@ -95,9 +96,7 @@ def build_kit(case: Case, context: RunContext) -> SessionKit:
     )
     microphone = Microphone(case.speeches, world_origin)
     sink = case.sink(ledger, tts.table, can_pause=case.sink_can_pause)
-    finalizer = seams.field(sink, "set_supplied_finalizer")
-    if callable(finalizer):
-        finalizer(tts.finalize_supplied)
+    seams.set_supplied_finalizer(sink, tts.finalize_supplied)
     sync = TranscriptSynchronizer(next_in_chain_audio=sink, next_in_chain_text=NullTextOutput())
     return SessionKit(faults, vad, stt, handles, model, tts, microphone, sink, sync)
 

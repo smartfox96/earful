@@ -12,8 +12,8 @@ from livekit import rtc
 
 from ..core.ledger import Ledger
 from ..core.timebase import US_PER_SECOND, to_seconds
+from ..scripted.provider_errors import scripted, scripted_call
 from ..scripted.voice import StampReader, StampTable, words_altered, words_heard
-from .providers import scripted, scripted_call
 from .seams import io
 from .voice import SUPPLIED_AUDIO_KEY
 

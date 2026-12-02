@@ -146,7 +146,7 @@ def _order_and_timing(
     return out, drift
 
 
-def _segments(events: list[Event]) -> list[dict[str, Any]]:
+def segments(events: list[Event]) -> list[dict[str, Any]]:
     said = {
         e["data"]["utterance"]: e["data"]["text"] for e in events if e["kind"] == "tts.synthesized"
     }
@@ -164,7 +164,7 @@ def _segments(events: list[Event]) -> list[dict[str, Any]]:
 
 
 def _audible(virtual: list[Event], real: list[Event], tolerance: Tolerance) -> list[Difference]:
-    ours, theirs = _segments(virtual), _segments(real)
+    ours, theirs = segments(virtual), segments(real)
     if len(ours) != len(theirs):
         return [Difference("audible", f"{len(theirs)} segments played; {len(ours)} on the virtual")]
     out = []
@@ -213,7 +213,7 @@ def _same_item(a: tuple[Any, ...], b: tuple[Any, ...], tolerance: Tolerance) -> 
     return False
 
 
-def _memory(virtual: list[Event], real: list[Event], tolerance: Tolerance) -> list[Difference]:
+def memory_diffs(virtual: list[Event], real: list[Event], tolerance: Tolerance) -> list[Difference]:
     def shown(events: list[Event]) -> dict[str, list[tuple[Any, ...]]]:
         out = {}
         for e in events:
@@ -239,7 +239,7 @@ def _memory(virtual: list[Event], real: list[Event], tolerance: Tolerance) -> li
     return sorted(out, key=lambda d: d.detail)
 
 
-def _effects(virtual: list[Event], real: list[Event]) -> list[Difference]:
+def effect_diffs(virtual: list[Event], real: list[Event]) -> list[Difference]:
     def writes(events: list[Event]) -> list[tuple[Any, ...]]:
         became: dict[int, str] = {}
         gave_up: set[int] = set()
@@ -270,7 +270,7 @@ def _effects(virtual: list[Event], real: list[Event]) -> list[Difference]:
     return []
 
 
-def _broken(events: list[Event]) -> tuple[str, ...]:
+def broken(events: list[Event]) -> tuple[str, ...]:
     results = judge(events)
     return tuple(broken_rules(v for result in results.values() for v in result.failures))
 
@@ -292,18 +292,18 @@ def compare(
     for name in ("case", "seed", "scenario", "contracts", "framework"):
         if ours[name] != theirs[name]:
             raise ValueError(f"the two runs do not declare the same {name}")
-    rules = _broken(virtual)
+    rules = broken(virtual)
     other = tuple(reason for reason in reasons if reason != _REAL)
     if other:
         return Comparison((), 0, rules, (), unusable=other)
 
-    real_rules = _broken(real)
+    real_rules = broken(real)
     in_order, drift = _order_and_timing(virtual, real, tolerance)
     differences = [
         *in_order,
         *_audible(virtual, real, tolerance),
-        *_memory(virtual, real, tolerance),
-        *_effects(virtual, real),
+        *memory_diffs(virtual, real, tolerance),
+        *effect_diffs(virtual, real),
     ]
     if rules != real_rules:
         broke = ", ".join(real_rules) or "no rule"
