@@ -85,15 +85,24 @@ def test_livekit_provider_faults_and_upstream_issue_shapes():
 
     fast_reply = expect(
         "fast_turn_commit",
-        expect.always(expect.event("user.vad_end") >> expect.within(1.2, expect.model_call())),
+        expect.always(expect.event("user.vad_end") >> expect.within(0.8, expect.model_call())),
     )
+
+    base_eou = Case(
+        name="base_eou",
+        entrypoint=turn_entrypoint,
+        speeches=[UserSpeech(start=0.5, end=1.2, transcript="Hello.")],
+        policy=ScriptedModel().otherwise(say="Hi there!"),
+    )
+    res_base = run_case(base_eou)
+    base_req_t = next(e["t_us"] for e in res_base.events if e["kind"] == "llm.request")
 
     red_eou = Case(
         name="late_eou_red",
         entrypoint=turn_entrypoint,
         speeches=[UserSpeech(start=0.5, end=1.2, transcript="Hello.")],
         policy=ScriptedModel().otherwise(say="Hi there!"),
-        faults=[Fault("turn.late_eou", 1, 0.2)],
+        faults=[Fault("turn.late_eou", 1, 1.0)],
     )
     res_red = run_case(red_eou)
     assert any(
@@ -102,6 +111,9 @@ def test_livekit_provider_faults_and_upstream_issue_shapes():
     )
     assert res_red.events[-1]["data"].get("unapplied", []) == []
     assert fast_reply.evaluate(res_red.events).outcome == "fail"
+    # turn.late_eou delays EOU by ~us (1.0 s), not jumping to max_endpointing_delay (2.5 s).
+    red_req_t = next(e["t_us"] for e in res_red.events if e["kind"] == "llm.request")
+    assert 900_000 <= red_req_t - base_req_t <= 1_300_000
 
     green_eou = Case(
         name="early_eou_green",
@@ -116,6 +128,9 @@ def test_livekit_provider_faults_and_upstream_issue_shapes():
         for e in res_green.events
     )
     assert fast_reply.evaluate(res_green.events).outcome == "pass"
+    # turn.early_eou actually shortens vad_end and commits earlier than baseline.
+    green_req_t = next(e["t_us"] for e in res_green.events if e["kind"] == "llm.request")
+    assert green_req_t < base_req_t
 
     # 2. STT trailing_interim and revise faults fire cleanly with zero unapplied.
     stt_case = Case(

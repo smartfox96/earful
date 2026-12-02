@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import warnings
@@ -16,6 +17,7 @@ from ..core import bundle, crosscheck, diff, metamorphic, search
 from ..core.predicate import Predicate
 from ..core.shrink import nearest
 from ..core.temporal import Expectation
+from .kernel.run import REAL_CLOCK_TIMEOUT
 from .scenario import INLINE
 
 # Named as an adapter names its own classes: help() prints these names.
@@ -274,12 +276,29 @@ class AdapterAPI(Generic[Case, RunResult]):
 
         scripted, with_seed = built()
         virtual = self.run_case(scripted, seed=with_seed).events
-        real = []
+        tol = crosscheck.Tolerance() if tolerance is None else tolerance
+        real: list[list[dict[str, Any]]] = []
+        comparisons: list[crosscheck.Comparison] = []
+        virtual_rules = crosscheck.broken(virtual)
         for _ in range(runs):
             scripted, with_seed = built()
-            result = self.run_case(scripted, seed=with_seed, virtual=False, require_valid=False)
-            real.append(result.events)
-        return crosscheck.cross_check(virtual, real, tolerance)
+            try:
+                result = self.run_case(scripted, seed=with_seed, virtual=False, require_valid=False)
+            except asyncio.TimeoutError:
+                real.append([])
+                comparisons.append(
+                    crosscheck.Comparison(
+                        (),
+                        0,
+                        virtual_rules,
+                        (),
+                        unusable=(f"the real-clock run timed out after {REAL_CLOCK_TIMEOUT:g} s",),
+                    )
+                )
+            else:
+                real.append(result.events)
+                comparisons.append(crosscheck.compare(virtual, result.events, tol))
+        return crosscheck.CrossCheck(virtual, tuple(real), tuple(comparisons), tol)
 
     def keep(
         self,

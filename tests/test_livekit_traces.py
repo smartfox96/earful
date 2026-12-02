@@ -43,6 +43,7 @@ from earful.livekit import (
     run_case,
     seams,
     user,
+    voice,
 )
 from earful.livekit import (
     realtime as lk_realtime,
@@ -201,7 +202,7 @@ def test_livekit_vad_stt_llm_tts_match_canonical_traces():
 
     async def _run_tts():
         ledger = Ledger(now_us, run="lk-tts-trace")
-        tts = providers.StampedTTS(
+        tts = voice.StampedTTS(
             ledger,
             Replies(),
             seconds_per_letter=STREAMING_TTS_CONFIG["seconds_per_letter"],

@@ -36,7 +36,6 @@ from .worker import (
     Tap,
     attach_pipeline_error,
     attach_summary_guard,
-    finish_callback,
     worker_ports,
 )
 
@@ -209,8 +208,19 @@ async def start_entrypoint(
     header: dict[str, Any] = captured["header"]
     tap: Tap = captured["tap"]
 
+    def _on_entry_done(task: asyncio.Future[Any]) -> None:
+        if ended.done():
+            return
+        if task.cancelled():
+            ended.set_result(Ended(ledger.now_us(), "cancelled"))
+        elif (exc := task.exception()) is not None:
+            run.raised.capture(exc, where="entrypoint")
+            ended.set_result(Ended(ledger.now_us(), "entrypoint_error"))
+        else:
+            ended.set_result(Ended(ledger.now_us(), "completed"))
+
     async def start() -> asyncio.Future[Ended]:
-        entry_task.add_done_callback(finish_callback(ended, ledger))
+        entry_task.add_done_callback(_on_entry_done)
         proceed.set()
         return ended
 
@@ -230,6 +240,7 @@ async def start_entrypoint(
                 s.model.error_results,
                 s.model.memory,
                 cancelled_calls=s.model.cancelled_calls | s.witness.cancelled_call_ids,
+                failed_calls=s.witness.failed_call_ids,
             ),
         }
 

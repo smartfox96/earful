@@ -78,18 +78,51 @@ _NAMED_BY = {
     "effect": "request",
     "sink": "segment",
     "playout": "segment",
+    "provider": "of",
+    "realtime": "item_id",
+    "memory": "item",
+    "app": "what",
 }
+
+
+def _about(event: Event) -> Any:
+    prefix = event["kind"].split(".")[0]
+    data = event["data"]
+    val = data.get(_NAMED_BY.get(prefix, ""))
+    if prefix == "app" and val is None:
+        val = data.get("where")
+    if isinstance(val, dict):
+        val = val.get("role") or val.get("name") or val.get("type")
+    return val
 
 
 def _named(events: list[Event]) -> dict[tuple[str, Any, int], Event]:
     out: dict[tuple[str, Any, int], Event] = {}
     seen: dict[tuple[str, Any], int] = {}
+    cmd_paused = False
+    starved_segments: set[Any] = set()
     for event in events:
         if event["source"] == "framework":
             continue  # the framework's own events explain a run and decide nothing
-        about = event["data"].get(_NAMED_BY.get(event["kind"].split(".")[0], ""))
-        occurrence = seen[event["kind"], about] = seen.get((event["kind"], about), 0) + 1
-        out[event["kind"], about, occurrence] = event
+        kind = event["kind"]
+        data = event["data"]
+        if kind == "sink.pause":
+            cmd_paused = True
+        elif kind == "sink.resume":
+            cmd_paused = False
+        if kind.startswith("sink.") and data.get("segment") is None:
+            continue  # no-op sink command emitted when no playout segment is active
+        if kind == "playout.paused" and not cmd_paused:
+            starved_segments.add(data.get("segment"))
+            continue  # internal starvation pause while waiting for more audio frames
+        if kind == "playout.resumed" and data.get("segment") in starved_segments:
+            starved_segments.discard(data.get("segment"))
+            continue
+        if kind == "playout.finished":
+            starved_segments.discard(data.get("segment"))
+        about = _about(event)
+        occurrence = seen[kind, about] = seen.get((kind, about), 0) + 1
+        out[kind, about, occurrence] = event
     return out
 
 

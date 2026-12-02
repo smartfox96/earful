@@ -400,12 +400,23 @@ def run_virtual(main: Callable[[], Coroutine[Any, Any, T]], *, seed: int = 0) ->
             finish(loop)
 
 
-def run_real(main: Callable[[], Coroutine[Any, Any, T]], *, timeout: float) -> T:
+def run_real(
+    main: Callable[[], Coroutine[Any, Any, T]],
+    *,
+    timeout: float,
+    seed: int | None = None,
+) -> T:
     """Run ``main()`` on a fresh loop on the real clock, for at most ``timeout`` seconds."""
     with alone():
         loop = asyncio.new_event_loop()
         try:
-            return loop.run_until_complete(asyncio.wait_for(main(), timeout))
+            entropy = (
+                patch_entropy(lambda: None, seed=seed, patch_datetime=False)
+                if seed is not None
+                else contextlib.nullcontext()
+            )
+            with entropy:
+                return loop.run_until_complete(asyncio.wait_for(main(), timeout))
         finally:
             finish(loop)
 

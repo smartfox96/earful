@@ -31,7 +31,7 @@ from .substitution import (
     substitute_agent_providers,
     substitute_session_kwargs,
 )
-from .voice import watch_session_say
+from .voice import StampedTTS, watch_session_say
 from .wiring import NullTextOutput, build_kit, session_ports
 from .witness import _tap
 
@@ -48,16 +48,49 @@ async def start_entrypoint(
     ``AgentSession.start()``, then return ``RunPorts`` ready for ``run.start`` and driving."""
     assert case.entrypoint is not None
     entry_fn = resolve_entrypoint(case.entrypoint)
-    ledger, harness_errors, world_origin = context.ledger, context.errors, context.origin
     kit = build_kit(case, context)
-    turn_detector = ScriptedTurnDetector(
-        ledger=ledger, early_eou=kit.faults.early_eou, late_eou=kit.faults.late_eou
-    )
+    turn_detector = ScriptedTurnDetector(ledger=context.ledger, late_eou=kit.faults.late_eou)
 
     substituted: dict[str, str] = {}
     found_tools: dict[str, Effect | None] = {}
     checked: list[lk.Agent] = []
     captured: dict[str, Any] = {}
+    try:
+        return await _start_entrypoint_body(
+            case=case,
+            context=context,
+            witness=witness,
+            stack=stack,
+            entry_fn=entry_fn,
+            kit=kit,
+            turn_detector=turn_detector,
+            substituted=substituted,
+            found_tools=found_tools,
+            checked=checked,
+            captured=captured,
+        )
+    except BaseException:
+        if "rt_sync" in captured:
+            await captured["rt_sync"].aclose()
+        await kit.sync.aclose()
+        raise
+
+
+async def _start_entrypoint_body(
+    *,
+    case: Case,
+    context: RunContext,
+    witness: tools.ToolWitness,
+    stack: AsyncExitStack,
+    entry_fn: Any,
+    kit: Any,
+    turn_detector: ScriptedTurnDetector,
+    substituted: dict[str, str],
+    found_tools: dict[str, Effect | None],
+    checked: list[lk.Agent],
+    captured: dict[str, Any],
+) -> RunPorts:
+    ledger, harness_errors, world_origin = context.ledger, context.errors, context.origin
     closed: asyncio.Future[Ended] = asyncio.get_running_loop().create_future()
     ready = asyncio.Event()
     proceed = asyncio.Event()
@@ -108,12 +141,23 @@ async def start_entrypoint(
             )
             rt_memory = Memory(rt_server.replies, kit.handles, rt_server.delivered)
             rt_model = ScriptedRealtimeModel(rt_server, world_origin, rt_memory, kit.handles)
+            rt_tts = StampedTTS(
+                ledger,
+                rt_server.replies,
+                handles=kit.handles,
+                seconds_per_letter=case.seconds_per_letter,
+                ttfb=case.tts_ttfb,
+                table=rt_server.table,
+                next_utterance=rt_server.next_utterance,
+            )
             rt_sink = case.sink(ledger, rt_server.table, can_pause=case.sink_can_pause)
+            seams.set_supplied_finalizer(rt_sink, rt_tts.finalize_supplied)
             rt_sync = TranscriptSynchronizer(
                 next_in_chain_audio=rt_sink, next_in_chain_text=NullTextOutput()
             )
             captured["rt_server"] = rt_server
             captured["rt_memory"] = rt_memory
+            captured["rt_tts"] = rt_tts
             captured["rt_sink"] = rt_sink
             captured["rt_sync"] = rt_sync
             kwargs.pop("turn_detection", None)
@@ -163,7 +207,7 @@ async def start_entrypoint(
         captured["agent"] = agent
         substitute_agent_providers(agent, substituted, turn_detector)
         if any(k == "turn_detection" or k.endswith(".turn_detection") for k in substituted):
-            kit.vad.clear_turn_faults()
+            kit.vad.clear_late_eou()
         checked.append(agent)
         found_tools.update(tools.witness_session_tools(session))
         found_tools.update(await tools.witness_agent_tools(agent))
@@ -185,8 +229,7 @@ async def start_entrypoint(
         )
         session.on("close", lambda ev: _finish_closed(seams.close_reason(ev.reason)))
         watch_session_options(session, ledger, witness, allow_provider_substitution=True)
-        if "rt_server" not in captured:
-            watch_session_say(session, kit.tts, kit.handles)
+        watch_session_say(session, captured.get("rt_tts", kit.tts), kit.handles)
         watch_agent(agent, context.raised, kit.handles)
         active_memory.seed(list(agent.chat_ctx.items))
         clean_kwargs = {k: v for k, v in kwargs.items() if k not in _ROOM_START_KWARGS}
@@ -210,23 +253,31 @@ async def start_entrypoint(
         return res
 
     entry_task: asyncio.Task[Any] = asyncio.create_task(_run_entry())
-    await await_ready(
-        entry_task,
-        ready,
-        timeout=case.drain_timeout,
-        not_called="entrypoint returned without calling AgentSession.start()",
-        timed_out=f"entrypoint did not call AgentSession.start() within {case.drain_timeout:g} s",
-    )
+    try:
+        await await_ready(
+            entry_task,
+            ready,
+            timeout=case.drain_timeout,
+            not_called="entrypoint returned without calling AgentSession.start()",
+            timed_out=(
+                f"entrypoint did not call AgentSession.start() within {case.drain_timeout:g} s"
+            ),
+        )
 
-    session: lk.AgentSession[Any] = captured["session"]
-    agent: lk.Agent = captured["agent"]
-    scenario = _header(
-        case,
-        found_tools,
-        starting_history(agent.chat_ctx.items),
-        substituted=substituted,
-        session=session,
-    )
+        session: lk.AgentSession[Any] = captured["session"]
+        agent: lk.Agent = captured["agent"]
+        scenario = _header(
+            case,
+            found_tools,
+            starting_history(agent.chat_ctx.items),
+            substituted=substituted,
+            session=session,
+        )
+    except BaseException:
+        if not entry_task.done():
+            cancel(entry_task)
+            await asyncio.gather(entry_task, return_exceptions=True)
+        raise
 
     entry_exc_captured = False
 

@@ -31,6 +31,7 @@ class ToolWitness:
         self.refusal: str | None = None
         self.names: set[str] = set()
         self.cancelled_call_ids: set[str] = set()
+        self.failed_call_ids: set[str] = set()
 
     def running(self) -> list[str]:
         """The names of the functions still running, in the order they were called."""
@@ -103,6 +104,7 @@ class ToolWitness:
             self.exceptions.append(exc)
             if told:
                 raise
+            self.failed_call_ids.add(params.tool_call_id)
             self._ledger.append(
                 "world",
                 "tool.raised",

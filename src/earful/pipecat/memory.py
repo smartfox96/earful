@@ -259,6 +259,7 @@ def summarize(
     error_results: dict[str, str],
     memory: Memory | None,
     cancelled_calls: AbstractSet[str] = frozenset(),
+    failed_calls: AbstractSet[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """Summarize the messages visible to the model, including deferred tool results, with
     observed reply and speech lineage."""
@@ -284,6 +285,7 @@ def summarize(
             is_error = (
                 (call_id in error_results and error_results[call_id] == text)
                 or (call_id is not None and call_id in cancelled_calls)
+                or (call_id is not None and call_id in failed_calls)
                 or seams.is_cancelled_async_payload(deferred)
             )
             out_item: dict[str, Any] = {

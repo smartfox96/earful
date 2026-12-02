@@ -9,6 +9,7 @@ from typing import Any
 from pipecat.frames.frames import (
     Frame,
     FunctionCallCancelFrame,
+    FunctionCallResultFrame,
     LLMFullResponseStartFrame,
     StartFrame,
     TranscriptionFrame,
@@ -64,6 +65,7 @@ class _InMemoryRealtimeWebSocket:
         witness: ToolWitness,
         context: Any = None,
         sent_messages: list[dict[str, Any]] | None = None,
+        received_messages: list[dict[str, Any]] | None = None,
     ) -> None:
         self._server = server
         self._on_call = on_call
@@ -80,9 +82,13 @@ class _InMemoryRealtimeWebSocket:
         self.sent_messages: list[dict[str, Any]] = (
             sent_messages if sent_messages is not None else []
         )
+        self.received_messages: list[dict[str, Any]] = (
+            received_messages if received_messages is not None else []
+        )
 
     def push_server_event(self, payload: dict[str, Any]) -> None:
         if not self._closed:
+            self.received_messages.append(payload)
             self._incoming.put_nowait(dump_event(payload))
 
     def start_session(self) -> None:
@@ -197,6 +203,9 @@ class _InMemoryRealtimeWebSocket:
                     item,
                     self._server.history.raw_items,
                     self._server.history.user_speech_by_id,
+                    failed_call_ids=(
+                        self._witness.failed_call_ids | self._witness.cancelled_call_ids
+                    ),
                 )
                 self._server.upsert_external_item(entry)
         elif kind == "conversation.item.truncate":
@@ -266,11 +275,17 @@ class PipecatRealtimeBridge:
         self._last_speech: int | None = None
         self.server_vad = not seams.realtime_turn_detection_disabled(service)
         self._sent_messages: list[dict[str, Any]] = []
+        self._received_messages: list[dict[str, Any]] = []
 
     @property
     def sent_messages(self) -> list[dict[str, Any]]:
         """Client WebSocket JSON messages sent by the realtime service."""
         return list(self._sent_messages)
+
+    @property
+    def received_messages(self) -> list[dict[str, Any]]:
+        """Server WebSocket JSON messages pushed to the realtime service."""
+        return list(self._received_messages)
 
     def install(self) -> None:
         self.witness_tools()
@@ -310,6 +325,12 @@ class PipecatRealtimeBridge:
                 ):
                     frame.metadata[SPEECH] = self._last_speech
                 elif (
+                    isinstance(frame, FunctionCallResultFrame)
+                    and direction is FrameDirection.DOWNSTREAM
+                    and (frame.error or not self.service.has_function(frame.function_name))
+                ):
+                    self._witness.failed_call_ids.add(frame.tool_call_id)
+                elif (
                     isinstance(frame, FunctionCallCancelFrame)
                     and direction is FrameDirection.DOWNSTREAM
                 ):
@@ -328,6 +349,7 @@ class PipecatRealtimeBridge:
             witness=self._witness,
             context=self._context,
             sent_messages=self._sent_messages,
+            received_messages=self._received_messages,
         )
         self._ws = ws
         seams.install_realtime_websocket(self.service, ws)
@@ -350,19 +372,7 @@ class PipecatRealtimeBridge:
     async def _drive_server_vad(self) -> None:
         self._origin.mark("pipeline", now_us())
         assert self._origin.t0_us is not None
-        vad_ended: set[int] = set()
-        finals: set[int] = set()
-        triggered: set[int] = set()
-
-        def _maybe_respond(ws: _InMemoryRealtimeWebSocket, speech: int) -> None:
-            if (
-                not ws.turn_detection_disabled
-                and speech in vad_ended
-                and speech in finals
-                and speech not in triggered
-            ):
-                triggered.add(speech)
-                ws.trigger_response()
+        prev_interim: dict[int, str] = {}
 
         async def _on_event(ev: ServerTimelineEvent) -> None:
             ws = self._ws
@@ -390,19 +400,24 @@ class PipecatRealtimeBridge:
                         "item_id": f"rt_user_{ev.speech}",
                     }
                 )
-                vad_ended.add(ev.speech)
-                _maybe_respond(ws, ev.speech)
+                if not ws.turn_detection_disabled and self.server.on_vad_end(ev.speech):
+                    ws.trigger_response()
             elif ev.kind == "interim":
+                self.server.record_user_interim(ev.speech, ev.text)
+                prev = prev_interim.get(ev.speech, "")
+                delta = ev.text.removeprefix(prev)
+                prev_interim[ev.speech] = ev.text
                 ws.push_server_event(
                     {
                         "event_id": self.server.next_event_id(),
                         "type": "conversation.item.input_audio_transcription.delta",
                         "item_id": f"rt_user_{ev.speech}",
                         "content_index": 0,
-                        "delta": ev.text,
+                        "delta": delta,
                     }
                 )
             elif ev.kind == "final":
+                prev_interim.pop(ev.speech, None)
                 iid = self.server.record_user_speech(ev.speech, ev.text)
                 self._set_speech(ev.speech)
                 ws.push_server_event(
@@ -414,8 +429,8 @@ class PipecatRealtimeBridge:
                         "transcript": ev.text,
                     }
                 )
-                finals.add(ev.speech)
-                _maybe_respond(ws, ev.speech)
+                if not ws.turn_detection_disabled and self.server.on_final(ev.speech, ev.text):
+                    ws.trigger_response()
 
         try:
             await self.server.drive_timeline(

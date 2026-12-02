@@ -33,6 +33,7 @@ _TIMES = {
 _PLAIN: dict[str, tuple[str, type]] = {
     "backend_mode": ("backend_mode", str),
     "sink_can_pause": ("sink_can_pause", bool),
+    "tts_synthesis_rate": ("tts_synthesis_rate", float),
 }
 
 SETTINGS = (*_TIMES, *_PLAIN)

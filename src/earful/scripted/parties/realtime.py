@@ -135,6 +135,62 @@ class ScriptedRealtimeServer:
         self._call_ids: set[str] = set()
         self._needs_reconnect = False
         self._reconnects = 0
+        self._speech_segment: dict[int, int] = self._build_speech_segments()
+        self._seg_ended: set[int] = set()
+        self._seg_has_final: set[int] = set()
+        self._seg_triggered: set[int] = set()
+
+    def next_utterance(self) -> int:
+        """Allocate the next utterance number shared with supplied audio."""
+        self._utterances += 1
+        return self._utterances
+
+    def _build_speech_segments(self) -> dict[int, int]:
+        mapping: dict[int, int] = {}
+        seg = 0
+        start_speech: int | None = None
+        for det in detections(
+            self._speeches,
+            self._vad_min_speech_us,
+            self._vad_min_silence_us,
+            early_eou=self._early_eou,
+            late_eou=self._late_eou,
+        ):
+            if det.kind == "start":
+                seg += 1
+                start_speech = det.speech
+            elif det.kind == "end" and start_speech is not None:
+                for idx in range(start_speech, det.speech + 1):
+                    mapping[idx] = seg
+                start_speech = None
+        return mapping
+
+    def _trigger_segment(self, speech: int) -> bool:
+        seg = self._speech_segment.get(speech)
+        if seg is None:
+            return False
+        if seg in self._seg_ended and seg in self._seg_has_final and seg not in self._seg_triggered:
+            self._seg_triggered.add(seg)
+            return True
+        return False
+
+    def on_vad_end(self, speech: int) -> bool:
+        """Record a server-VAD segment end; return True when the segment should now respond."""
+        seg = self._speech_segment.get(speech)
+        if seg is not None:
+            self._seg_ended.add(seg)
+        return self._trigger_segment(speech)
+
+    def on_final(self, speech: int, text: str) -> bool:
+        """Record a final speech transcript; return True when its VAD segment should respond."""
+        seg = self._speech_segment.get(speech)
+        if seg is not None and text.strip():
+            self._seg_has_final.add(seg)
+        return self._trigger_segment(speech)
+
+    def record_user_interim(self, speech_index: int, text: str) -> None:
+        if text:
+            self._ledger.append("world", "user.transcript_interim", speech=speech_index, text=text)
 
     def next_event_id(self) -> str:
         self._event_seq += 1

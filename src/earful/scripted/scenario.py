@@ -6,6 +6,7 @@ import copy
 import hashlib
 import importlib
 import inspect
+import math
 import multiprocessing
 import platform
 import re
@@ -121,6 +122,9 @@ def fingerprint(scenario: str) -> str:
     return hashlib.sha256(source.encode("utf-8")).hexdigest() if source else ""
 
 
+_DEFAULT_OMITTED: dict[str, Any] = {"tts_synthesis_rate": 2.0}
+
+
 def _check_settings(
     values: dict[str, Any], times: dict[str, str], plain: dict[str, tuple[str, type]]
 ) -> None:
@@ -131,10 +135,19 @@ def _check_settings(
         wanted = int if name in times else plain[name][1]
         if wanted is int:
             ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            kind = "time in microseconds"
+        elif wanted is float:
+            ok = (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and value > 0
+            )
+            kind = "positive number"
         else:
             ok = isinstance(value, wanted)
+            kind = wanted.__name__
         if not ok:
-            kind = "time in microseconds" if wanted is int else wanted.__name__
             raise CaseRefused(f"setting {name!r} takes a {kind}, not {value!r}")
 
 
@@ -180,7 +193,11 @@ def describe(
         ],
         "settings": {
             **{name: to_us(seconds(attr, getattr(case, attr))) for name, attr in times.items()},
-            **{name: getattr(case, attr) for name, (attr, _kind) in plain.items()},
+            **{
+                name: getattr(case, attr)
+                for name, (attr, _kind) in plain.items()
+                if not (name in _DEFAULT_OMITTED and getattr(case, attr) == _DEFAULT_OMITTED[name])
+            },
         },
         "contracts": copy.deepcopy(case.contracts),
     }
@@ -232,6 +249,8 @@ def build(
     for name, value in data["settings"].items():
         if name in times:
             setattr(case, times[name], to_seconds(value))
+        elif plain[name][1] is float:
+            setattr(case, plain[name][0], float(value))
         else:
             setattr(case, plain[name][0], value)
     case.contracts = copy.deepcopy(data["contracts"])

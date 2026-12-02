@@ -56,6 +56,7 @@
             "user.origin",
             "user.vad_start",
             "user.vad_end",
+            "user.transcript_interim",
             "user.transcript_final",
             "user.hangup",
             "tts.synthesized",
@@ -229,6 +230,28 @@
           },
           "data": {
             "$ref": "#/$defs/user.vad_end"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "user.transcript_interim"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "world"
+          },
+          "data": {
+            "$ref": "#/$defs/user.transcript_interim"
           }
         }
       }
@@ -1747,6 +1770,24 @@
       "properties": {
         "speech": {
           "$ref": "#/$defs/speech_index"
+        }
+      }
+    },
+    "user.transcript_interim": {
+      "description": "The scripted realtime server delivers a progressive interim user transcript.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "speech",
+        "text"
+      ],
+      "properties": {
+        "speech": {
+          "$ref": "#/$defs/speech_index"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },

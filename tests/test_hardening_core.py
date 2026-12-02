@@ -2,20 +2,42 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
+import datetime
+import secrets
+import types
+import uuid
 from collections.abc import Sequence
 from typing import Any
 
 import pytest
 
 from earful import cli, expect
-from earful.core import bundle, diff, html, ledger, metamorphic, reduce, schema, search
+from earful.core import (
+    bundle,
+    crosscheck,
+    diff,
+    html,
+    ledger,
+    metamorphic,
+    reduce,
+    schema,
+    search,
+)
 from earful.core import case as cases
 from earful.core.checker import FAIL, PASS, check
 from earful.core.ledger import WITNESSES, Ledger
 from earful.core.predicate import ExpectationPredicate, Predicate
 from earful.core.temporal_trace import Trace, model_call, user_speech, word_played
+from earful.scripted.api import AdapterAPI
 from earful.scripted.case import Case, Fault, check_case
+from earful.scripted.clock import run_real
+from earful.scripted.model import Reply
+from earful.scripted.parties.realtime import ScriptedRealtimeServer
+from earful.scripted.parties.realtime_wire import openai_item_to_ledger
+from earful.scripted.timing import WorldOrigin
+from earful.scripted.world import UserSpeech
 
 
 def _sample_case(**overrides: Any) -> cases.Case:
@@ -516,3 +538,209 @@ def test_schema_context_policy_substituted_html_fallback_fault_messages_and_bund
     ):
         with pytest.raises(ValueError, match=r"earful\.bundle/1.*run\(scenario, data=\.\.\.\)"):
             bundle.capture(tmp_path / "b", _sample_case(), lambda _: _minimal_ledger(), pred)
+
+
+def test_realtime_server_trailing_noise_segment_and_wire_filters():
+    # Bug #2: trailing noise merged into the same VAD segment still triggers a response.
+    async def _check_server() -> None:
+        led = Ledger(lambda: 0, run="rt-seg")
+        speeches = [
+            UserSpeech(0.5, 1.0, "Hello there."),
+            UserSpeech(1.2, 1.4, ""),  # within 500 ms vad_min_silence -> merges into segment 1
+        ]
+        server = ScriptedRealtimeServer(
+            led,
+            lambda _items: Reply(text="Hi!"),
+            [],
+            speeches,
+            WorldOrigin(led),
+            vad_min_speech_us=50_000,
+            vad_min_silence_us=500_000,
+        )
+        assert server.on_final(0, "Hello there.") is False  # VAD hasn't ended yet
+        assert server.on_vad_end(1) is True  # trailing noise speech 1 closes segment 1 -> triggers!
+        assert server.on_vad_end(1) is False  # never double-triggers
+
+    asyncio.run(_check_server())
+
+    # Bug #4: openai_item_to_ledger sets is_error from failed_call_ids and drops Pipecat wrapper.
+    err_item = openai_item_to_ledger(
+        {"type": "function_call_output", "call_id": "call-fail", "output": "boom"},
+        [],
+        {},
+        failed_call_ids={"call-fail"},
+    )
+    assert err_item is not None and err_item["is_error"] is True
+    ok_item = openai_item_to_ledger(
+        {"type": "function_call_output", "call_id": "call-ok", "output": "ok"},
+        [],
+        {},
+        failed_call_ids={"call-fail"},
+    )
+    assert ok_item is not None and ok_item["is_error"] is False
+    synthetic = openai_item_to_ledger(
+        {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_text",
+                    "text": (
+                        "This is a previously saved conversation.\n"
+                        '[{"role":"user","content":"Hi"}]\n'
+                        "This is the end of the previously saved conversation."
+                    ),
+                }
+            ],
+        },
+        [],
+        {},
+    )
+    assert synthetic is None
+
+
+def test_run_real_seeded_entropy_crosscheck_timeout_and_named_filtering():
+    # Bug #14a: run_real with seed produces deterministic uuid4/secrets while keeping real datetime.
+    async def _sample() -> tuple[str, str, int]:
+        return str(uuid.uuid4()), secrets.token_hex(8), datetime.datetime.now().year
+
+    a = run_real(_sample, timeout=5.0, seed=7)
+    b = run_real(_sample, timeout=5.0, seed=7)
+    assert a[:2] == b[:2]
+    assert a[2] >= 2024  # real wall clock, not WALL_CLOCK_EPOCH (2023)
+
+    # Bug #14a: AdapterAPI.cross_check turns asyncio.TimeoutError into an unusable Comparison.
+    virt_events = _minimal_ledger()
+
+    class _FakeScenario:
+        reference = None
+
+        @classmethod
+        def of(cls, src: Any) -> Any:
+            return cls()
+
+        def make(self) -> Any:
+            return object()
+
+    def _run_case(_case: Any, seed: int = 0, *, virtual: bool = True, require_valid: bool = True):
+        if not virtual:
+            raise asyncio.TimeoutError
+        return types.SimpleNamespace(events=virt_events)
+
+    api: AdapterAPI[Any, Any] = AdapterAPI(
+        types.SimpleNamespace(Scenario=_FakeScenario),
+        _run_case,
+        lambda _d: virt_events,
+    )
+    checked = api.cross_check(object(), runs=2)
+    assert checked.unusable and not checked.agrees
+    assert len(checked.comparisons) == 2
+    assert all("timed out" in c.unusable[0] for c in checked.comparisons)
+
+    # Bug #14b: crosscheck._named keys provider/realtime/memory/app and filters no-op sink &
+    # starvation playout.paused/resumed toggles while preserving command-triggered pauses.
+    virt = _minimal_ledger()
+    pf_idx = next(i for i, e in enumerate(virt) if e["kind"] == "playout.finished")
+    run_id = virt[0]["run"]
+    mid_events = [
+        {
+            "schema": ledger.SCHEMA,
+            "run": run_id,
+            "seq": 0,
+            "t_us": 2_300_000,
+            "source": "world",
+            "kind": "provider.fault_injected",
+            "data": {"of": "tts.burst", "nth": 1, "us": None},
+        },
+        {
+            "schema": ledger.SCHEMA,
+            "run": run_id,
+            "seq": 0,
+            "t_us": 2_350_000,
+            "source": "llm",
+            "kind": "realtime.truncated",
+            "data": {"item_id": "item-1", "audio_end_ms": 100, "call": 1, "utterance": 1},
+        },
+        {
+            "schema": ledger.SCHEMA,
+            "run": run_id,
+            "seq": 0,
+            "t_us": 2_360_000,
+            "source": "sink",
+            "kind": "sink.pause",
+            "data": {"segment": 1},
+        },
+        {
+            "schema": ledger.SCHEMA,
+            "run": run_id,
+            "seq": 0,
+            "t_us": 2_370_000,
+            "source": "sink",
+            "kind": "playout.paused",
+            "data": {"segment": 1, "played_us": 100_000},
+        },
+        {
+            "schema": ledger.SCHEMA,
+            "run": run_id,
+            "seq": 0,
+            "t_us": 2_380_000,
+            "source": "sink",
+            "kind": "sink.resume",
+            "data": {"segment": 1},
+        },
+        {
+            "schema": ledger.SCHEMA,
+            "run": run_id,
+            "seq": 0,
+            "t_us": 2_390_000,
+            "source": "sink",
+            "kind": "playout.resumed",
+            "data": {"segment": 1, "played_us": 100_000},
+        },
+    ]
+    virt[pf_idx:pf_idx] = mid_events
+    for idx, ev in enumerate(virt):
+        ev["seq"] = idx
+
+    real = copy.deepcopy(virt)
+    real[0]["data"]["clock"] = "real"
+    starvation_extras = [
+        {
+            "schema": ledger.SCHEMA,
+            "run": run_id,
+            "seq": 0,
+            "t_us": 2_260_000,
+            "source": "sink",
+            "kind": "sink.clear",
+            "data": {"segment": None},
+        },
+        {
+            "schema": ledger.SCHEMA,
+            "run": run_id,
+            "seq": 0,
+            "t_us": 2_270_000,
+            "source": "sink",
+            "kind": "playout.paused",
+            "data": {"segment": 1, "played_us": 20_000},
+        },
+        {
+            "schema": ledger.SCHEMA,
+            "run": run_id,
+            "seq": 0,
+            "t_us": 2_280_000,
+            "source": "sink",
+            "kind": "playout.resumed",
+            "data": {"segment": 1, "played_us": 20_000},
+        },
+    ]
+    real[pf_idx:pf_idx] = starvation_extras
+    real_run_id = ledger.run_id(real[0]["data"])
+    for idx, ev in enumerate(real):
+        ev["seq"] = idx
+        ev["run"] = real_run_id
+    named = crosscheck._named(virt)
+    assert ("provider.fault_injected", "tts.burst", 1) in named
+    assert ("realtime.truncated", "item-1", 1) in named
+    assert ("playout.paused", 1, 1) in named  # command-triggered pause is preserved
+    comp = crosscheck.compare(virt, real)
+    assert comp.agrees, comp.differences

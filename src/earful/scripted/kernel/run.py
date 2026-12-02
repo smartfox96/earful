@@ -92,7 +92,7 @@ def run(
     result = (
         run_virtual(execute, seed=seed)
         if virtual
-        else run_real(execute, timeout=REAL_CLOCK_TIMEOUT)
+        else run_real(execute, timeout=REAL_CLOCK_TIMEOUT, seed=seed)
     )
     if result.invalid and require_valid:
         raise InvalidRun(result.invalid, result)

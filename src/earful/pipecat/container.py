@@ -342,11 +342,11 @@ def virtualize_pipeline(
 
     # Virtualize any TurnAnalyzerUserTurnStopStrategy (e.g. SmartTurn) on the user aggregator.
     for strategy in seams.turn_analyzer_strategies(user_agg):
-        analyzer = ScriptedTurnAnalyzer(ledger=ledger, early_eou=early_eou, late_eou=late_eou)
+        analyzer = ScriptedTurnAnalyzer(ledger=ledger, late_eou=late_eou)
         old_analyzer = seams.replace_turn_analyzer(strategy, analyzer)
         if not isinstance(old_analyzer, ScriptedTurnAnalyzer):
             substituted["turn_analyzer"] = describe_service(old_analyzer)
-        user_input.clear_turn_faults()
+        user_input.clear_late_eou()
 
     # Read effective turn strategy and timing metadata for the run header.
     user_params = seams.aggregator_params(user_agg)

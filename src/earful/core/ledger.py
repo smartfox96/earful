@@ -26,6 +26,7 @@ WITNESSES: dict[str, tuple[str, ...]] = {
         "user.origin",
         "user.vad_start",
         "user.vad_end",
+        "user.transcript_interim",
         "user.transcript_final",
         "user.hangup",
         "provider.fault_injected",

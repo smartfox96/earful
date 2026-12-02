@@ -604,6 +604,7 @@ def diff(
         "user.hangup",
     ),
     faults=(),
+    fault_profile=None,
     max_runs=None,
     shrink=True,
 ): ...
@@ -623,6 +624,7 @@ def diff_runs(
         "user.hangup",
     ),
     faults=(),
+    fault_profile=None,
     offsets_us=(-10000, 0, 10000),
     wait_us=1000000,
     max_runs=None,
@@ -647,6 +649,7 @@ def diff_environments(
         "user.hangup",
     ),
     faults=(),
+    fault_profile=None,
     offsets_us=(-10000, 0, 10000),
     wait_us=1000000,
     max_runs=None,

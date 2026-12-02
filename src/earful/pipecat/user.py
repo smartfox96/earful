@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncGenerator
+from typing import Any
 
 from pipecat.frames.frames import (
     Frame,
@@ -28,6 +29,21 @@ from ..scripted.parties.stt import Recognition, Transcript
 from ..scripted.parties.vad import detections
 from ..scripted.world import UserSpeech, WorldOrigin, sleep_until
 from .memory import SPEECH
+
+
+def _cancel_on_left(task: asyncio.Task[Any], left: asyncio.Event) -> None:
+    """Cancel ``task`` immediately when ``left`` is set; cancel the watcher when ``task`` ends."""
+    if left.is_set():
+        task.cancel()
+        return
+
+    async def _watch() -> None:
+        await left.wait()
+        if not task.done():
+            task.cancel()
+
+    watcher = asyncio.create_task(_watch())
+    task.add_done_callback(lambda _t: watcher.cancel())
 
 
 class ScriptedUser(FrameProcessor):
@@ -64,6 +80,9 @@ class ScriptedUser(FrameProcessor):
         self._start_secs = start_secs
         self._stop_secs = stop_secs
 
+    def clear_late_eou(self) -> None:
+        self._late_eou.clear()
+
     def clear_turn_faults(self) -> None:
         self._early_eou.clear()
         self._late_eou.clear()
@@ -72,36 +91,46 @@ class ScriptedUser(FrameProcessor):
         await super().process_frame(frame, direction)
         await self.push_frame(frame, direction)
         if isinstance(frame, StartFrame) and not self._disabled:
-            self.create_task(self._script(), "earful-scripted-vad")
+            task = self.create_task(self._script(), "earful-scripted-vad")
+            _cancel_on_left(task, self._left)
 
     async def _script(self) -> None:
         self._origin.mark("pipeline", now_us())
         t0 = self._origin.t0_us
         assert t0 is not None
         confirm_us, silence_us = to_us(self._start_secs), to_us(self._stop_secs)
-        for event in detections(
-            self._speeches,
-            confirm_us,
-            silence_us,
-            early_eou=self._early_eou,
-            late_eou=self._late_eou,
-        ):
-            await sleep_until(t0, event.at_us)
-            if self._left.is_set():
-                return
-            if event.fault is not None:
-                of, nth, us = event.fault
-                self._ledger.append("world", "provider.fault_injected", of=of, nth=nth, us=us)
-            self._ledger.append("world", f"user.vad_{event.kind}", speech=event.speech)
-            if event.kind == "start":
-                await self.push_frame(
-                    VADUserStartedSpeakingFrame(start_secs=self._start_secs, timestamp=time.time())
-                )
-            else:
-                await self.push_frame(
-                    VADUserStoppedSpeakingFrame(stop_secs=self._stop_secs, timestamp=time.time())
-                )
-        self.activity.finish()
+        try:
+            for event in detections(
+                self._speeches,
+                confirm_us,
+                silence_us,
+                early_eou=self._early_eou,
+                late_eou=self._late_eou,
+            ):
+                await sleep_until(t0, event.at_us)
+                if self._left.is_set():
+                    return
+                if event.fault is not None:
+                    of, nth, us = event.fault
+                    self._ledger.append("world", "provider.fault_injected", of=of, nth=nth, us=us)
+                self._ledger.append("world", f"user.vad_{event.kind}", speech=event.speech)
+                if event.kind == "start":
+                    await self.push_frame(
+                        VADUserStartedSpeakingFrame(
+                            start_secs=self._start_secs, timestamp=time.time()
+                        )
+                    )
+                else:
+                    await self.push_frame(
+                        VADUserStoppedSpeakingFrame(
+                            stop_secs=self._stop_secs, timestamp=time.time()
+                        )
+                    )
+        except asyncio.CancelledError:
+            if not self._left.is_set():
+                raise
+        finally:
+            self.activity.finish()
 
 
 class ScriptedSTT(STTService):
@@ -134,19 +163,26 @@ class ScriptedSTT(STTService):
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, StartFrame):
-            self.create_task(self._script(), "earful-scripted-stt")
+            task = self.create_task(self._script(), "earful-scripted-stt")
+            _cancel_on_left(task, self._left)
         elif isinstance(frame, STTMuteFrame):
             self._mutes.append((now_us(), frame.mute))
 
     async def _script(self) -> None:
         self._origin.mark("pipeline", now_us())
         assert self._origin.t0_us is not None
-        await self.script.deliver(
-            self._origin.t0_us,
-            self._hearers,
-            lambda _, event: self._send(event),
-            on_fault=self._on_fault,
-        )
+        try:
+            await self.script.deliver(
+                self._origin.t0_us,
+                self._hearers,
+                lambda _, event: self._send(event),
+                on_fault=self._on_fault,
+            )
+        except asyncio.CancelledError:
+            if not self._left.is_set():
+                raise
+        finally:
+            self.script.finish()
 
     def _on_fault(self, of: str, nth: int, us: int | None) -> None:
         self._ledger.append("world", "provider.fault_injected", of=of, nth=nth, us=us)

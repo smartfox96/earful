@@ -10,6 +10,7 @@ from livekit.agents.utils import is_given
 
 from ..core.ledger import Ledger
 from ..core.search import CaseRefused
+from ..core.timebase import to_seconds
 from . import seams
 from .case import Case
 
@@ -59,8 +60,11 @@ class ScriptedTurnDetector:
                     "world", "provider.fault_injected", of="turn.late_eou", nth=self._calls, us=us
                 )
             if us > 0:
-                await asyncio.sleep(min(us / 1_000_000, (timeout or 10.0) * 0.5))
-            return 0.0
+                delay_s = to_seconds(us)
+                if timeout is not None:
+                    delay_s = min(delay_s, timeout * 0.9)
+                await asyncio.sleep(delay_s)
+            return 1.0
         return self._probability
 
 

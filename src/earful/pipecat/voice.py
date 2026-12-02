@@ -75,6 +75,7 @@ class StampedTTS(TTSService):
         self._burst = frozenset(burst or ())
         self._stall = dict(stall or {})
         self._reconnect_delay = dict(reconnect_delay or {})
+        self._needs_reconnect = False
         self._reconnects = 0
         self._utterances = 0
         self._reply: str | None = None  # the model reply being generated, if one is
@@ -110,6 +111,20 @@ class StampedTTS(TTSService):
         key = f"call {call}" if call is not None else context_id
         one = self._open.get(key)
         first = one is None  # the utterance waits for its first audio once
+        if first and self._needs_reconnect:
+            self._needs_reconnect = False
+            self._reconnects += 1
+            delay_us = self._reconnect_delay.get(self._reconnects)
+            if delay_us is not None:
+                self._ledger.append(
+                    "world",
+                    "provider.fault_injected",
+                    of="tts.reconnect_delay",
+                    nth=self._reconnects,
+                    us=delay_us,
+                )
+                with self.activity.working():
+                    await asyncio.sleep(to_seconds(delay_us))
         if one is None:
             self._utterances += 1
             if call is None:
@@ -142,7 +157,7 @@ class StampedTTS(TTSService):
             one.spoken[context_id] += one.word_samples[-1]
 
         async def _emit_timestamps() -> None:
-            if not pcm:
+            if not pcm or not self._word_timestamps:
                 return
             if one.number in self._drop_word_events:
                 cutoff_us = self._drop_word_events[one.number]
@@ -155,13 +170,10 @@ class StampedTTS(TTSService):
                         nth=one.number,
                         us=cutoff_us,
                     )
-                if self._word_timestamps:
-                    kept = [
-                        (w, t) for w, t in starts if cutoff_us is not None and to_us(t) < cutoff_us
-                    ]
-                    if kept:
-                        await self.add_word_timestamps(kept, context_id)
-            elif self._word_timestamps:
+                kept = [(w, t) for w, t in starts if cutoff_us is not None and to_us(t) < cutoff_us]
+                if kept:
+                    await self.add_word_timestamps(kept, context_id)
+            else:
                 await self.add_word_timestamps(starts, context_id)
 
         def _on_pacing_fault(of: str, us: int | None) -> None:
@@ -195,18 +207,7 @@ class StampedTTS(TTSService):
             self.close_all()  # nothing more of these replies will be synthesized
             self._reply = None
             if had_speech:
-                self._reconnects += 1
-                delay_us = self._reconnect_delay.get(self._reconnects)
-                if delay_us is not None:
-                    self._ledger.append(
-                        "world",
-                        "provider.fault_injected",
-                        of="tts.reconnect_delay",
-                        nth=self._reconnects,
-                        us=delay_us,
-                    )
-                    with self.activity.working():
-                        await asyncio.sleep(to_seconds(delay_us))
+                self._needs_reconnect = True
         elif isinstance(frame, LLMFullResponseStartFrame):
             call = frame.metadata.get(CALL)
             self._reply = f"call {call}" if isinstance(call, int) else None

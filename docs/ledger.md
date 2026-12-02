@@ -185,6 +185,7 @@ and a ledger must hash the same on every machine. They belong to a run's manifes
 | `user.origin` | `by` (`microphone` on LiveKit, `pipeline` on Pipecat) | The scripted user's clock starts: the call begins. Once per run |
 | `user.vad_start` | `speech` | The scripted VAD reports speech to the framework: the true start of a segment's first speech, which `speech` names, plus `min_speech_us` |
 | `user.vad_end` | `speech` | The scripted VAD reports silence: the true end of a segment's last speech, which `speech` names, plus `min_silence_us` |
+| `user.transcript_interim` | `speech`, `text` | The scripted realtime server delivers a progressive interim user transcript before the final transcript |
 | `user.transcript_final` | `speech`, `text` | The scripted STT delivers the final transcript: true end plus `stt_delay_us`. Only a recognizer stream that the voice of the speech's end reached delivers it. A speech no stream heard has none, as when the framework keeps the user's audio from its recognizer or a Pipecat STT service is muted. A transcript goes to every stream that heard it |
 | `user.hangup` | none | The user leaves: the origin plus `hangup_us`. At most once per run |
 
