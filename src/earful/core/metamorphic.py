@@ -199,9 +199,14 @@ def _insert_noise(case: cases.Case, start_us: int, duration_us: int) -> cases.Ca
 def _noise_candidates(case: cases.Case, base_events: list[Event]) -> list[cases.Case]:
     header = base_events[0]["data"]["scenario"]
     origin = next((e["t_us"] for e in base_events if e["kind"] == "user.origin"), 0)
-    min_int = header["session"].get("min_interruption_duration_us") or 500_000
+    min_int = header["session"].get("min_interruption_duration_us")
+    if min_int is None:
+        min_int = 500_000
+    if min_int <= 20_000:
+        return []
     min_speech = header["providers"]["vad"].get("min_speech_us", 0)
-    duration_us = max(20_000, min_speech, min_int // 2)
+    floor_us = max(20_000, min_speech) if min_speech < min_int else 20_000
+    duration_us = min(min_int - 1, max(floor_us, min_int // 2))
     points: set[int] = set()
     for tr in transitions(base_events, words=False):
         rel = tr.t_us - origin
@@ -233,12 +238,12 @@ def _run_noise_invariance(
     runner: Runner,
     *,
     shrink: bool,
-    max_runs: int | None,
+    run_limit: int | None,
 ) -> MetamorphicFinding:
     candidates = _noise_candidates(case, base_events)
     tried = 0
     for cand in candidates:
-        if max_runs is not None and runner.runs >= max_runs:
+        if run_limit is not None and runner.runs >= run_limit:
             break
         tried += 1
         events = runner.ledger(cand)
@@ -257,7 +262,7 @@ def _run_noise_invariance(
         windows: tuple[Window, ...] = ()
         steps: tuple[str, ...] = ()
         if shrink:
-            budget = 80 if max_runs is None else max(1, max_runs - runner.runs)
+            budget = 80 if run_limit is None else max(1, run_limit - runner.runs)
 
             def _holds(c: cases.Case) -> bool:
                 if not any(s["transcript"] == "" for s in c["speeches"]):
@@ -292,7 +297,7 @@ def _run_retry_idempotency(
     *,
     wait_us: int,
     shrink: bool,
-    max_runs: int | None,
+    run_limit: int | None,
 ) -> MetamorphicFinding:
     mode = base_events[0]["data"]["scenario"]["providers"]["backend"]["mode"]
     requests = [e["data"] for e in base_events if e["kind"] == "effect.requested"]
@@ -300,7 +305,7 @@ def _run_retry_idempotency(
         return MetamorphicFinding("retry-idempotency", "not_applicable")
     tried = 0
     for req in requests:
-        if max_runs is not None and runner.runs >= max_runs:
+        if run_limit is not None and runner.runs >= run_limit:
             break
         nth, latency = req["request"], req["latency_us"]
         variants: list[cases.Case] = []
@@ -315,7 +320,7 @@ def _run_retry_idempotency(
                 if slower is not None:
                     variants.append(slower)
         for cand in variants:
-            if max_runs is not None and runner.runs >= max_runs:
+            if run_limit is not None and runner.runs >= run_limit:
                 break
             tried += 1
             events = runner.ledger(cand)
@@ -328,7 +333,7 @@ def _run_retry_idempotency(
             windows: tuple[Window, ...] = ()
             steps: tuple[str, ...] = ()
             if shrink:
-                budget = 80 if max_runs is None else max(1, max_runs - runner.runs)
+                budget = 80 if run_limit is None else max(1, run_limit - runner.runs)
 
                 def _holds(c: cases.Case) -> bool:
                     ev = runner.ledger(c)
@@ -338,6 +343,9 @@ def _run_retry_idempotency(
                 minimal = reduced.case
                 windows = tuple(reduced.windows)
                 steps = tuple(reduced.steps)
+                min_events = runner.ledger(minimal)
+                if min_events is not None:
+                    reasons = retry_diverges(base_events, min_events) or reasons
             return MetamorphicFinding(
                 "retry-idempotency",
                 "fail",
@@ -369,6 +377,7 @@ def metamorphic(
         raise ValueError("not an earful.case/1 document: " + "; ".join(errors))
     runner = run if isinstance(run, Runner) else Runner(run)
     start_runs = runner.runs
+    run_limit = None if max_runs is None else start_runs + max_runs
     base_events = runner.ledger(case)
     if base_events is None:
         outcome = runner.outcome(case)
@@ -378,12 +387,12 @@ def metamorphic(
     for rel in chosen:
         if rel == "noise-invariance":
             results.append(
-                _run_noise_invariance(case, base_events, runner, shrink=shrink, max_runs=max_runs)
+                _run_noise_invariance(case, base_events, runner, shrink=shrink, run_limit=run_limit)
             )
         elif rel == "retry-idempotency":
             results.append(
                 _run_retry_idempotency(
-                    case, base_events, runner, wait_us=wait_us, shrink=shrink, max_runs=max_runs
+                    case, base_events, runner, wait_us=wait_us, shrink=shrink, run_limit=run_limit
                 )
             )
     return MetamorphicReport(case, tuple(results), runner.runs - start_runs)

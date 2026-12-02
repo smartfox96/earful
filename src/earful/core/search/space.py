@@ -67,6 +67,18 @@ def _effect_requests(_case: cases.Case, events: list[Event]) -> list[int]:
     return [e["data"]["request"] for e in events if e["kind"] == "effect.requested"]
 
 
+def _word_aligned_utterances(_case: cases.Case, events: list[Event]) -> list[int]:
+    if not events:
+        return []
+    scenario = events[0]["data"]["scenario"]
+    tts_cfg = scenario.get("providers", {}).get("tts", {})
+    substituted = scenario.get("substituted") or {}
+    realtime = "realtime_model" in substituted or "realtime_llm" in substituted
+    if not (realtime or tts_cfg.get("word_timestamps")):
+        return []
+    return _synthesized_utterances(_case, events)
+
+
 FAULT_PLACEMENT_SPECS: tuple[FaultPlacementSpec, ...] = (
     FaultPlacementSpec("stt.trailing_interim", 150_000, _transcribed_speeches),
     FaultPlacementSpec("stt.revise", 200_000, _transcribed_speeches),
@@ -75,7 +87,7 @@ FAULT_PLACEMENT_SPECS: tuple[FaultPlacementSpec, ...] = (
     FaultPlacementSpec("llm.stall", 1_500_000, _llm_calls),
     FaultPlacementSpec("llm.cancelled_stream", None, _llm_calls),
     FaultPlacementSpec("llm.tool_only", None, _llm_text_and_tool_calls),
-    FaultPlacementSpec("tts.drop_word_events", 100_000, _synthesized_utterances),
+    FaultPlacementSpec("tts.drop_word_events", 100_000, _word_aligned_utterances),
     FaultPlacementSpec("tts.burst", None, _synthesized_utterances),
     FaultPlacementSpec("tts.stall", 500_000, _synthesized_utterances),
     FaultPlacementSpec("tts.reconnect_delay", 500_000, _reconnect_slots),
@@ -131,11 +143,12 @@ def transitions(events: list[Event], *, words: bool = True) -> list[Transition]:
         elif kind == "playout.started" and d["utterance"] in utterances:
             said = utterances[d["utterance"]]
             samples, rate = said["word_samples"], said["sample_rate"]
-            middle = len(samples) // 2
-            mark(
-                t + (sum(samples[:middle]) + samples[middle] // 2) * 1_000_000 // rate,
-                "playout.mid_word",
-            )
+            if samples and rate > 0:
+                middle = len(samples) // 2
+                mark(
+                    t + (sum(samples[:middle]) + samples[middle] // 2) * 1_000_000 // rate,
+                    "playout.mid_word",
+                )
         elif kind == "playout.finished" and words:
             for done in d["words_completed_us"]:
                 mark(done, "playout.word_end")
@@ -225,7 +238,7 @@ def delay_handles(events: list[Event], kinds: Iterable[str]) -> list[Handle]:
                 ("llm.ttft", d["call"], d["ttft_us"]),
                 ("llm.duration", d["call"], d["duration_us"]),
             ]
-        elif kind == "tts.synthesized":
+        elif kind == "tts.synthesized" and not d.get("supplied_audio"):
             found = [("tts.ttfb", d["utterance"], d["ttfb_us"])]
             t = d["started_us"]
         elif kind == "effect.requested":

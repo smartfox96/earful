@@ -117,8 +117,8 @@ ledger that names a witness it does not know.
 | `witnessed_tools` | The names of the function tools of the agent the run starts with. The tool witness records every call of each, so a call to one of them that leaves no `tool.called` was never made |
 | `history` | The items the agent's context holds before the run, in order, as context items (below) with `id` null, since the framework's identifiers are random and the header is not normalized. On LiveKit the starting agent's `chat_ctx`, on Pipecat the messages of the context `bot` returns. Absent when there are none. The contracts leave these items out of every context and of the final history they read (`docs/contracts.md`, section 4) |
 | `effects` | Tools that stand for one durable write. Per tool: `tool` and `intent`. In this run a call of such a tool made the write and did not run the tool's own body. Absent when there are none |
-| `context_policy` | Optional declared `ContextPolicy` settings for M1 and M2 (sliding window, redaction, synthetic turns/tools, tool-output compaction, handoff mode). Absent when defaults apply |
-| `substituted` | Optional list of provider roles substituted in place when running an unmodified `entrypoint` (for example `stt`, `llm`, `tts`, `vad`, `turn_detection`, `realtime`). Absent in direct `agent`/`bot` mode |
+| `context_policy` | Optional declared `ContextPolicy` settings for M1 and M2: `window` (`all` or `sliding`), `min_kept_turns`, `allow_system_injections`, `allow_synthetic_turns`, `allow_synthetic_tools`, `redact_patterns`, `compact_tool_outputs`, and `handoff` (`inherit` or `fresh_allowed`). Absent when defaults apply |
+| `substituted` | Optional mapping from substituted provider role to description when running an unmodified `entrypoint` (for example `stt`, `llm`, `tts`, `vad`, `turn_detection`, `realtime_model`, `realtime_llm`). Absent in direct `agent`/`bot` mode |
 | `session` | The framework options the contracts depend on: `min_interruption_duration_us`, `false_interruption_timeout_us`, `min_endpointing_delay_us`, `max_endpointing_delay_us`, `turn_end_delay_us` (how long after a speech ends the framework ends the user's turn, when no speech follows), `turn_detection`, and `extra_options` (any further options, by name, with their values) |
 | `delays` | Provider delays the scenario declares, each in place of what its code would ask for. Per delay: `of` (`llm.ttft`, `llm.duration`, `tts.ttfb` or `backend.latency`), `nth` (which model call, utterance or backend request, from 1) and `us`. Empty when the scenario declares none |
 | `faults` | Faults the scenario declares, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error`, `llm.tool_only` and `tts.burst`; optional for `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`). Empty when the scenario declares none |
@@ -518,7 +518,7 @@ differ only in when the session closes.
 
 ## Versioning
 
-`earful.ledger/2` is the ledger format (`schema_minor` 1). An optional field can be added
+`earful.ledger/2` is the ledger format (`schema_minor` 0). An optional field can be added
 to it without a new major version: readers ignore fields they do not know, and a field
 that is absent means what it meant before the field existed. Such an addition raises
 `schema_minor` once a release has shipped without it. A new kind, a new required field, a

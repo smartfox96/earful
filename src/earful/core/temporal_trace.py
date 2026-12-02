@@ -27,6 +27,7 @@ class Trace:
         self.audible: list[bool] = []
         self.claim_plays: dict[int, set[str]] = {}
         self.word_prefix: dict[int, tuple[str, str]] = {}  # idx -> (prev_prefix, curr_prefix)
+        self.call_agent: dict[int, str | None] = {}
         self._index_cache: dict[int, list[int]] = {}
 
         claims_by_call: dict[int, list[tuple[str, int, int]]] = {}
@@ -34,7 +35,9 @@ class Trace:
         stamp_to_word: dict[int, str] = {}
         for e in raw_events:
             kind, data = e["kind"], e["data"]
-            if kind == "llm.response":
+            if kind == "llm.request":
+                self.call_agent[int(data["call"])] = data.get("agent")
+            elif kind == "llm.response":
                 call = data["call"]
                 claims = data.get("claims") or ()
                 if claims:
@@ -91,7 +94,7 @@ class Trace:
                             "data": {"stamp": stamp, "word": word_text, "text_played": curr_prefix},
                         }
                         entries.append(
-                            ((w_t, 1, seq, pos), synth, intents, (prev_prefix, curr_prefix))
+                            ((w_t, seq, 0, pos), synth, intents, (prev_prefix, curr_prefix))
                         )
                         prev_prefix = curr_prefix
                 elif data.get("text_played"):
@@ -103,10 +106,10 @@ class Trace:
                         "kind": _WORD_EVENT,
                         "data": {"stamp": None, "word": text_played, "text_played": text_played},
                     }
-                    entries.append(((t_us, 1, seq, 0), synth, set(), ("", text_played)))
-                entries.append(((t_us, 2, seq, 0), e, set(), None))
+                    entries.append(((t_us, seq, 0, 0), synth, set(), ("", text_played)))
+                entries.append(((t_us, seq, 1, 0), e, set(), None))
             else:
-                entries.append(((t_us, 0, seq, 0), e, set(), None))
+                entries.append(((t_us, seq, 1, 0), e, set(), None))
 
         entries.sort(key=lambda item: item[0])
 
@@ -352,18 +355,26 @@ def user_speech(
                 return False
         return True
 
-    return _PredicateFormula(f"user_speech(phase={phase!r})", _pred)
+    parts = [f"phase={phase!r}"]
+    if index is not None:
+        parts.insert(0, f"index={index!r}")
+    if transcript is not None:
+        parts.append(f"transcript={transcript!r}")
+    return _PredicateFormula(f"user_speech({', '.join(parts)})", _pred)
 
 
 def model_call(
     call: int | None = None,
     *,
     agent: str | None = None,
-    phase: Literal["request", "response"] = "request",
+    phase: Literal["request", "response"] | None = None,
     text: str | Callable[[str], bool] | None = None,
 ) -> Formula:
     """Match an ``llm.request`` or ``llm.response`` event."""
-    kind = "llm.request" if phase == "request" else "llm.response"
+    effective_phase: Literal["request", "response"] = (
+        phase if phase is not None else ("response" if text is not None else "request")
+    )
+    kind = "llm.request" if effective_phase == "request" else "llm.response"
 
     def _pred(trace: Trace, idx: int) -> bool:
         e = trace.events[idx]
@@ -372,8 +383,16 @@ def model_call(
         data = e["data"]
         if call is not None and data.get("call") != call:
             return False
-        if agent is not None and data.get("agent") != agent:
-            return False
+        if agent is not None:
+            actual_agent = (
+                data.get("agent")
+                if "agent" in data
+                else trace.call_agent.get(int(data["call"]))
+                if "call" in data
+                else None
+            )
+            if actual_agent != agent:
+                return False
         if text is not None:
             got = data.get("text", "")
             if callable(text):
@@ -383,7 +402,14 @@ def model_call(
                 return False
         return True
 
-    return _PredicateFormula(f"model_call(phase={phase!r})", _pred)
+    parts = [f"phase={effective_phase!r}"]
+    if call is not None:
+        parts.insert(0, f"call={call!r}")
+    if agent is not None:
+        parts.append(f"agent={agent!r}")
+    if text is not None:
+        parts.append(f"text={text!r}")
+    return _PredicateFormula(f"model_call({', '.join(parts)})", _pred)
 
 
 def tool_call(
@@ -431,7 +457,13 @@ def word_played(
                 return False
         return True
 
-    return _PredicateFormula(f"word_played(claim={claim!r})", _pred)
+    parts = []
+    if claim is not None:
+        parts.append(f"claim={claim!r}")
+    if text is not None:
+        parts.append(f"text={text!r}")
+    label = f"word_played({', '.join(parts)})" if parts else "word_played()"
+    return _PredicateFormula(label, _pred)
 
 
 def sink_audible() -> Formula:

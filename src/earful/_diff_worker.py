@@ -18,6 +18,15 @@ from .core.diff import DiffResult, diff_runs
 from .core.search import DEFAULT_VARIABLES, OFFSETS_US, WAIT_US, CaseRefused
 
 
+def _framework_info(adapter: Any) -> dict[str, Any]:
+    """Read framework name and version from ``adapter`` without executing a case."""
+    env = adapter.scenario.environment()
+    for name in ("livekit-agents", "pipecat-ai"):
+        if name in env:
+            return {"name": name, "version": env[name]}
+    return {}
+
+
 def _serve(reference: str, seed: int) -> None:
     """Worker loop: read case JSON lines on stdin, write ledger JSON lines on stdout."""
     protocol_out = sys.stdout
@@ -28,37 +37,38 @@ def _serve(reference: str, seed: int) -> None:
             sys.path.insert(0, here)
         from . import _adapters
 
-        _adapter, source = _adapters.select(reference)
-        default_case = source.default(seed)
-        cache: dict[str, list[dict[str, Any]]] = {}
-        try:
-            fw_events = source.run(default_case)
-            cache[cases.canonical(default_case)] = fw_events
-            framework = fw_events[0]["data"]["framework"] if fw_events else {}
-        except Exception:  # noqa: BLE001
-            framework = {}
+        adapter, source = _adapters.select(reference)
+        framework = _framework_info(adapter)
 
     def send(payload: dict[str, Any]) -> None:
         protocol_out.write(json.dumps(payload, separators=(",", ":")) + "\n")
         protocol_out.flush()
 
-    send({"ok": True, "default": default_case, "framework": framework})
+    default_case: cases.Case | None = None
+    send({"ok": True, "framework": framework})
     for raw in sys.stdin:
         line = raw.strip()
         if not line:
             continue
         req = json.loads(line)
-        if req.get("cmd") == "quit":
+        cmd = req.get("cmd")
+        if cmd == "quit":
             break
-        case_data = req["case"]
-        key = cases.canonical(case_data)
-        if key in cache:
-            send({"ok": True, "events": cache[key]})
+        if cmd == "default":
+            try:
+                if default_case is None:
+                    with contextlib.redirect_stdout(sys.stderr):
+                        default_case = source.default(seed)
+                send({"ok": True, "default": default_case})
+            except CaseRefused as exc:
+                send({"ok": False, "refused": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                send({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
             continue
+        case_data = req["case"]
         try:
             with contextlib.redirect_stdout(sys.stderr):
                 events = source.run(case_data)
-            cache[key] = events
             send({"ok": True, "events": events})
         except CaseRefused as exc:
             send({"ok": False, "refused": str(exc)})
@@ -74,14 +84,13 @@ class VenvWorker:
         python: str | Path,
         proc: subprocess.Popen[str],
         err_file: IO[str],
-        default_case: cases.Case,
         framework: dict[str, Any],
     ) -> None:
         self.python = str(python)
         self._proc = proc
         self._err_file = err_file
-        self.default_case = default_case
         self.framework = framework
+        self._default_case: cases.Case | None = None
 
     @property
     def label(self) -> str:
@@ -94,20 +103,30 @@ class VenvWorker:
         self._err_file.seek(0)
         return self._err_file.read().strip()
 
-    def run(self, case: cases.Case) -> list[dict[str, Any]]:
+    def _rpc(self, payload: dict[str, Any]) -> dict[str, Any]:
         proc = self._proc
         assert proc.stdin is not None and proc.stdout is not None
-        proc.stdin.write(json.dumps({"case": case}, separators=(",", ":")) + "\n")
+        proc.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
         proc.stdin.flush()
         reply = proc.stdout.readline()
         if not reply:
             raise RuntimeError(f"worker {self.python} exited mid-run: {self._read_err()}")
-        msg = json.loads(reply)
+        msg: dict[str, Any] = json.loads(reply)
         if msg.get("ok"):
-            return list(msg["events"])
+            return msg
         if "refused" in msg:
             raise CaseRefused(msg["refused"])
         raise RuntimeError(msg.get("error", "worker error"))
+
+    @property
+    def default_case(self) -> cases.Case:
+        """Lazily fetch the scenario's default case only when needed."""
+        if self._default_case is None:
+            self._default_case = dict(self._rpc({"cmd": "default"})["default"])
+        return self._default_case
+
+    def run(self, case: cases.Case) -> list[dict[str, Any]]:
+        return list(self._rpc({"case": case})["events"])
 
 
 @contextlib.contextmanager
@@ -135,7 +154,7 @@ def open_worker(python: str | Path, scenario: str, *, seed: int = 0) -> Iterator
             msg = json.loads(hello)
             if not msg.get("ok"):
                 raise RuntimeError(f"worker {python} failed startup: {msg}")
-            yield VenvWorker(python, proc, err_file, msg["default"], msg.get("framework") or {})
+            yield VenvWorker(python, proc, err_file, msg.get("framework") or {})
         finally:
             with contextlib.suppress(OSError, ValueError):
                 if proc.stdin:
@@ -158,7 +177,8 @@ def diff_environments(
     seed: int = 0,
     aspects: Sequence[str] = ("effects",),
     variables: Iterable[str] = DEFAULT_VARIABLES,
-    faults: Iterable[str] = (),
+    faults: Iterable[str] | None = (),
+    fault_profile: str | None = None,
     offsets_us: Iterable[int] = OFFSETS_US,
     wait_us: int = WAIT_US,
     max_runs: int | None = None,
@@ -177,6 +197,7 @@ def diff_environments(
             aspects=aspects,
             variables=variables,
             faults=faults,
+            fault_profile=fault_profile,
             offsets_us=offsets_us,
             wait_us=wait_us,
             max_runs=max_runs,

@@ -999,7 +999,8 @@ Python environments (such as two framework releases).
 | `--seed N` | Seed of the runs. Default 0 |
 | `--aspects A,B` | Aspects to compare: `effects` (default), `spoken`, `liveness`, `verdicts`, `memory` |
 | `--variables A,B` | Kinds of time to search, or `none` |
-| `--faults A,B` | Faults to inject during search. Default `none` |
+| `--faults A,B` | Faults to inject during search. Default `none`, or `--fault-profile` |
+| `--fault-profile PROFILE` | Named fault set: `backend`, `providers`, `lifecycle`, or `all` |
 | `--max-runs N` | Maximum runs per side |
 | `--no-shrink` | Do not shrink a discovered divergence |
 | `--json` | The result as JSON |

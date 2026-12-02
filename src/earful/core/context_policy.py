@@ -53,7 +53,10 @@ class ContextPolicy:
                 raise ValueError(
                     "redact_patterns must be pairs of (regex_pattern, replacement) strings"
                 )
-            re.compile(entry[0])
+            try:
+                re.compile(entry[0])
+            except re.error as exc:
+                raise ValueError(f"invalid redact_patterns regex {entry[0]!r}: {exc}") from exc
         if not isinstance(self.redact_patterns, tuple) or any(
             not isinstance(p, tuple) for p in self.redact_patterns
         ):

@@ -292,6 +292,7 @@ class AdapterAPI(Generic[Case, RunResult]):
         """Reduce a case that breaks ``rule`` and write it to ``directory`` as a bundle. Raises
         ``ValueError`` if the scenario is not importable or no case breaks the rule every time."""
         predicate = Predicate.parse(rule) if isinstance(rule, str) else rule
+        bundle.check_bundle_predicate(predicate)
         reference = self.scenario.importable(found.case["scenario"], "keep a failure as a bundle")
         breaking = [tried.candidate.case for tried in found.breaking(predicate)]
         if not breaking and predicate in found.original.failures:
@@ -347,7 +348,8 @@ class AdapterAPI(Generic[Case, RunResult]):
         seed: int | None = None,
         aspects: Sequence[str] = ("effects",),
         variables: Iterable[str] = search.DEFAULT_VARIABLES,
-        faults: Iterable[str] = (),
+        faults: Iterable[str] | None = (),
+        fault_profile: str | None = None,
         max_runs: int | None = None,
         shrink: bool = True,
     ) -> diff.DiffResult:
@@ -372,6 +374,7 @@ class AdapterAPI(Generic[Case, RunResult]):
             aspects=aspects,
             variables=variables,
             faults=faults,
+            fault_profile=fault_profile,
             max_runs=max_runs,
             shrink=shrink,
             label_a=a.reference or "scenario A",

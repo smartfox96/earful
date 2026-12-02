@@ -1145,7 +1145,7 @@
             },
             "turn_end_delay_us": {
               "$ref": "#/$defs/microseconds",
-              "description": "How long after a speech ends the framework ends the user's turn, when no speech follows. Since schema_minor 1. Absent: the longer of min_silence_us and min_endpointing_delay_us."
+              "description": "How long after a speech ends the framework ends the user's turn, when no speech follows. Absent: the longer of min_silence_us and min_endpointing_delay_us."
             },
             "turn_detection": {
               "type": [
@@ -1206,11 +1206,11 @@
                 },
                 "word_timestamps": {
                   "type": "boolean",
-                  "description": "Whether the voice tells the framework when each word starts. Since schema_minor 1. Absent: the adapter has no such setting."
+                  "description": "Whether the voice tells the framework when each word starts. Absent: the adapter has no such setting."
                 },
                 "chunk_interval_us": {
                   "$ref": "#/$defs/microseconds",
-                  "description": "Paced interval between 20 ms synthesis chunks when tts_synthesis_rate differs from 2.0. Since schema_minor 1."
+                  "description": "Paced interval between 20 ms synthesis chunks when tts_synthesis_rate differs from 2.0."
                 }
               }
             },
@@ -1244,6 +1244,63 @@
                 }
               }
             }
+          }
+        },
+        "context_policy": {
+          "description": "Declared intentional context transformations (ContextPolicy).",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "window": {
+              "enum": [
+                "all",
+                "sliding"
+              ]
+            },
+            "min_kept_turns": {
+              "$ref": "#/$defs/count"
+            },
+            "allow_system_injections": {
+              "type": "boolean"
+            },
+            "allow_synthetic_turns": {
+              "type": "boolean"
+            },
+            "allow_synthetic_tools": {
+              "type": "boolean"
+            },
+            "redact_patterns": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "compact_tool_outputs": {
+              "type": "boolean"
+            },
+            "handoff": {
+              "enum": [
+                "inherit",
+                "fresh_allowed"
+              ]
+            }
+          }
+        },
+        "substituted": {
+          "description": "Providers or services substituted in an entrypoint run, mapping role name to description.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
           }
         }
       }
@@ -1789,7 +1846,7 @@
         },
         "supplied_audio": {
           "type": "boolean",
-          "description": "True when the application supplied audio frames directly rather than synthesizing them through TTS. Since schema_minor 1."
+          "description": "True when the application supplied audio frames directly rather than synthesizing them through TTS."
         }
       }
     },
@@ -1856,7 +1913,7 @@
           "type": "boolean"
         },
         "handoff": {
-          "description": "True when the tool returned an agent for the session to hand over to. Absent otherwise. Since schema_minor 1.",
+          "description": "True when the tool returned an agent for the session to hand over to. Absent otherwise.",
           "type": "boolean"
         }
       }
@@ -2048,7 +2105,7 @@
           "description": "Total generation time, as scripted."
         },
         "usage": {
-          "description": "Deterministic token counts for this model call. Since schema_minor 1.",
+          "description": "Deterministic token counts for this model call.",
           "type": "object",
           "additionalProperties": true,
           "required": [

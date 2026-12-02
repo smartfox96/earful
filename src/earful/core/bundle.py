@@ -16,9 +16,10 @@ from jsonschema import Draft202012Validator
 
 from . import case as cases
 from .checker import CONTRACTS, FAIL, PASS, check
+from .checker.report import RULES
 from .ledger import LAST_READER, ledger_hash, read_jsonl, write_jsonl
 from .ledger import SCHEMA as LEDGER
-from .predicate import Predicate, details_of, failures
+from .predicate import ExpectationPredicate, Predicate, details_of, failures
 from .schema import validate as ledger_errors
 from .search import Run, Runner, judged
 from .shrink import shrink
@@ -67,6 +68,15 @@ def case_digest(case: cases.Case) -> str:
     return hashlib.sha256(cases.canonical(case).encode("ascii")).hexdigest()
 
 
+def check_bundle_predicate(predicate: Predicate) -> None:
+    """Refuse predicates outside ``earful.contracts/3`` that ``earful.bundle/1`` cannot freeze."""
+    if isinstance(predicate, ExpectationPredicate) or predicate.contract not in RULES:
+        raise ValueError(
+            f"{predicate}: earful.bundle/1 freezes single-ledger earful.contracts/3 verdicts "
+            "only; re-run with run(scenario, data=...) using the reduced case JSON instead"
+        )
+
+
 def capture(
     directory: Path,
     case: cases.Case,
@@ -80,6 +90,7 @@ def capture(
     scenario_digest: str = "",
 ) -> dict[str, Any]:
     """Reduce a failing ``case``, write the bundle to ``directory`` and return its manifest."""
+    check_bundle_predicate(predicate)
     if repeats < 1:
         raise ValueError(f"a bundle's case is run again at least once; got repeats={repeats}")
     runner = run if isinstance(run, Runner) else Runner(run)
@@ -344,6 +355,7 @@ __all__ = [
     "Replay",
     "capture",
     "case_digest",
+    "check_bundle_predicate",
     "load",
     "load_schema",
     "replay",

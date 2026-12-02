@@ -18,13 +18,25 @@ from ..core.ledger import write_jsonl
 from .common import BROKEN, NO_VERDICT, OK, Refused, _case, _ledger, _running, _scenario
 
 
+def _looks_like_file(target: str) -> bool:
+    return target.endswith((".jsonl", ".json")) or "/" in target or "\\" in target
+
+
 def _diff(args: argparse.Namespace) -> int:
     aspects = tuple(a.strip() for a in args.aspects.split(",") if a.strip())
     unknown = sorted(set(aspects) - set(diff.DIFF_ASPECTS))
     if unknown:
         raise Refused(f"unknown diff aspects {unknown}; choose from {list(diff.DIFF_ASPECTS)}")
     variables = () if args.variables == "none" else tuple(args.variables.split(","))
-    faults = () if args.faults in (None, "none") else tuple(args.faults.split(","))
+    faults = (
+        None
+        if args.faults is None
+        else ()
+        if args.faults == "none"
+        else tuple(args.faults.split(","))
+    )
+    if faults is None and args.fault_profile is None:
+        faults = ()
     case = _case(args.case)
 
     if args.env_a or args.env_b:
@@ -41,10 +53,18 @@ def _diff(args: argparse.Namespace) -> int:
             aspects=aspects,
             variables=variables,
             faults=faults,
+            fault_profile=args.fault_profile,
             max_runs=args.max_runs,
             shrink=not args.no_shrink,
         )
-    elif args.other is not None and Path(args.target).is_file() and Path(args.other).is_file():
+    elif args.other is not None and (
+        (Path(args.target).is_file() and Path(args.other).is_file())
+        or _looks_like_file(args.target)
+        or _looks_like_file(args.other)
+    ):
+        for path_str in (args.target, args.other):
+            if _looks_like_file(path_str) and not Path(path_str).is_file():
+                raise Refused(f"cannot read {path_str}: No such file or directory")
         events_a, events_b = _ledger(Path(args.target)), _ledger(Path(args.other))
         for path, events in ((args.target, events_a), (args.other, events_b)):
             if errors := schema.validate(events):
@@ -76,6 +96,7 @@ def _diff(args: argparse.Namespace) -> int:
             aspects=aspects,
             variables=variables,
             faults=faults,
+            fault_profile=args.fault_profile,
             max_runs=args.max_runs,
             shrink=not args.no_shrink,
         )
@@ -219,9 +240,12 @@ def _init(args: argparse.Namespace) -> int:
             'pip install "earful[livekit]"'
         ) from exc
 
-    if bot and args.scripted_turns:
-        raise Refused("--scripted-turns applies to LiveKit agent classes")
-    made = scaffold(args.agent, writes=tuple(args.write))
+    if bot:
+        if args.scripted_turns:
+            raise Refused("--scripted-turns applies to LiveKit agent classes")
+        made = scaffold(args.agent, writes=tuple(args.write))
+    else:
+        made = scaffold(args.agent, scripted_turns=args.scripted_turns, writes=tuple(args.write))
     target: Path = args.output or Path(made.filename)
     if target.exists():
         raise Refused(f"{target} is already there; move it, or name another file with -o")

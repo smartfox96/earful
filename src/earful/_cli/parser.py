@@ -115,7 +115,7 @@ def _parser() -> argparse.ArgumentParser:
         "--fault-profile",
         choices=tuple(cases.FAULT_PROFILES),
         default=None,
-        help="named fault set: backend (default), providers, or all",
+        help="named fault set: backend (default), providers, lifecycle, or all",
     )
     sub.add_argument(
         "--metamorphic",
@@ -257,9 +257,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     sub.add_argument(
         "--faults",
-        default="none",
+        default=None,
         metavar="A,B",
-        help='faults to inject during search (default: "none")',
+        help='faults to inject during search (default: "none", or --fault-profile)',
+    )
+    sub.add_argument(
+        "--fault-profile",
+        choices=tuple(cases.FAULT_PROFILES),
+        default=None,
+        help="named fault set: backend, providers, lifecycle, or all",
     )
     sub.add_argument("--max-runs", type=int, metavar="N", help="maximum runs per side")
     sub.add_argument(

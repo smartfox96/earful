@@ -78,6 +78,11 @@ def _run(args: argparse.Namespace) -> int:
 def _search(args: argparse.Namespace) -> int:
     allow, require = _asked(args)
     keep = [Predicate.parse(rule) for rule in args.keep or []]
+    for predicate in keep:
+        try:
+            bundle.check_bundle_predicate(predicate)
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
     if args.out is not None and not keep:
         raise Refused("--out needs --keep to name the bundles to write")
     if args.out is not None and args.out.exists() and not args.out.is_dir():

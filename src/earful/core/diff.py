@@ -21,6 +21,7 @@ from .search import (
     Runner,
     Window,
     candidates,
+    check_arguments,
     delay_handles,
     faulted_versions,
     hangup_handle,
@@ -148,6 +149,44 @@ def _verdicts_diff(a: list[Event], b: list[Event]) -> list[AspectDiff]:
     return out
 
 
+def _memory_diff(a: list[Event], b: list[Event]) -> list[AspectDiff]:
+    tol = crosscheck.Tolerance(time_us=0, words=0)
+    out = [AspectDiff("memory", d.detail) for d in crosscheck.memory_diffs(a, b, tol)]
+
+    def _keys(events: list[Event]) -> set[str]:
+        found: set[str] = set()
+        for e in events:
+            if e["kind"] == "llm.request":
+                found.add(f"model call {e['data']['call']}")
+            elif e["kind"] == "history.final":
+                found.add("the final history")
+        return found
+
+    ours, theirs = _keys(a), _keys(b)
+    for missing in sorted(ours - theirs):
+        out.append(AspectDiff("memory", f"{missing} present in A only"))
+    for extra in sorted(theirs - ours):
+        out.append(AspectDiff("memory", f"{extra} present in B only"))
+
+    def _committed(events: list[Event]) -> list[list[tuple[Any, ...]]]:
+        return [
+            [crosscheck._item(i) for i in e["data"].get("items", ())]
+            for e in events
+            if e["kind"] == "memory.committed"
+        ]
+
+    comm_a, comm_b = _committed(a), _committed(b)
+    if comm_a != comm_b:
+        out.append(
+            AspectDiff(
+                "memory",
+                f"memory.committed differs: B recorded {len(comm_b)} commit(s); "
+                f"A recorded {len(comm_a)}",
+            )
+        )
+    return out
+
+
 def compare_ledgers(
     events_a: list[Event],
     events_b: list[Event],
@@ -171,11 +210,7 @@ def compare_ledgers(
         elif aspect == "verdicts":
             diffs.extend(_verdicts_diff(events_a, events_b))
         elif aspect == "memory":
-            tol = crosscheck.Tolerance(time_us=0, words=0)
-            diffs.extend(
-                AspectDiff("memory", d.detail)
-                for d in crosscheck.memory_diffs(events_a, events_b, tol)
-            )
+            diffs.extend(_memory_diff(events_a, events_b))
     return diffs
 
 
@@ -264,7 +299,8 @@ def diff_runs(
     *,
     aspects: Sequence[str] = ("effects",),
     variables: Iterable[str] = DEFAULT_VARIABLES,
-    faults: Iterable[str] = (),
+    faults: Iterable[str] | None = (),
+    fault_profile: str | None = None,
     offsets_us: Iterable[int] = OFFSETS_US,
     wait_us: int = WAIT_US,
     max_runs: int | None = None,
@@ -277,10 +313,7 @@ def diff_runs(
     unknown = sorted(set(chosen) - set(DIFF_ASPECTS))
     if unknown:
         raise ValueError(f"unknown diff aspects {unknown}; choose from {list(DIFF_ASPECTS)}")
-    if errors := cases.validate(case):
-        raise ValueError("not an earful.case/1 document: " + "; ".join(errors))
-    var_tuple = tuple(variables)
-    fault_tuple = tuple(faults)
+    var_tuple, fault_tuple = check_arguments(case, variables, faults, fault_profile=fault_profile)
     runner_a, runner_b = Runner(run_a), Runner(run_b)
 
     def compare_one(cand: cases.Case) -> tuple[list[AspectDiff], list[Event] | None]:

@@ -1917,7 +1917,7 @@ def render(
     error = ""
     try:
         report = check(events)
-    except PolicyError as exc:
+    except (PolicyError, ValueError) as exc:
         report, error = None, str(exc)
     return _page(events, report, title=title, manifest=manifest, error=error)
 

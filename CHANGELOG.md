@@ -80,7 +80,7 @@ formats have versions of their own
   realtime.
 - **Provider fidelity and adapter parity.**
   - Unified tool-offer validation (`tool_choice`, `parallel_tool_calls`, advertised schemas)
-    and deterministic token usage (`llm.response.usage` at `schema_minor` 1, framework usage
+    and deterministic token usage (`llm.response.usage`, framework usage
     metrics and realtime `response.done.usage`) across LiveKit and Pipecat, cascade and
     realtime.
   - Sub-threshold VAD burst filtering, 50 ms frame-step VAD inference ticks, and L2

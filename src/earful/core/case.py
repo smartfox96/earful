@@ -81,10 +81,10 @@ def validate(case: Any) -> list[str]:
         errors.append("faults: user.mid_speech_hangup may be declared at most once")
     for n, fault in enumerate(case["faults"]):
         if rules.wrong_wait(fault["of"], fault["us"]):
-            errors.append(
-                f"faults/{n}: {fault['of']} requires a wait/delay in microseconds; "
-                "backend.error must omit it"
-            )
+            if fault["us"] is not None:
+                errors.append(f"faults/{n}: {fault['of']} takes no wait/delay in microseconds")
+            else:
+                errors.append(f"faults/{n}: {fault['of']} requires a wait/delay in microseconds")
     return errors
 
 
@@ -282,7 +282,10 @@ def unapplied(events: list[dict[str, Any]]) -> list[str]:
                 out.append(f"{declared['of']} {declared['nth']}: the fault was never injected")
             continue
         counted, noun = _COUNTED_BY.get(declared["of"], ("effect.requested", "write"))
-        made = sum(e["kind"] == counted for e in events)
+        if declared["of"] == "tts.ttfb":
+            made = sum(e["kind"] == counted and not e["data"].get("supplied_audio") for e in events)
+        else:
+            made = sum(e["kind"] == counted for e in events)
         if declared["nth"] > made:
             out.append(f"{declared['of']} {declared['nth']}: the run made {made} {noun}(s)")
     return out
