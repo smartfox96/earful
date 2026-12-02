@@ -7565,4 +7565,11 @@ MUTANTS = [
         "                if name not in _DEFAULT_OMITTED\n",
         first="sink_real_clock_timer_race_guard_and_case_tts_synthesis_rate_roundtrip",
     ),
+    Mutant(
+        "hardening3: realtime note_interrupted sets reconnect before first utterance",
+        "src/earful/scripted/parties/realtime.py",
+        "        if self._utterances > 0:\n            self._needs_reconnect = True\n",
+        "        if True:\n            self._needs_reconnect = True\n",
+        first="livekit_realtime_trailing_noise_interims_reconnect_and_timing_faults",
+    ),
 ]

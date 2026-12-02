@@ -209,7 +209,8 @@ class ScriptedRealtimeServer:
             self._ledger.append("world", "provider.fault_injected", of=of, nth=nth, us=us)
 
     def note_interrupted(self) -> None:
-        self._needs_reconnect = True
+        if self._utterances > 0:
+            self._needs_reconnect = True
 
     async def maybe_reconnect(self) -> None:
         if not self._needs_reconnect:

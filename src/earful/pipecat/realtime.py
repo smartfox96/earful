@@ -211,6 +211,7 @@ class _InMemoryRealtimeWebSocket:
         elif kind == "conversation.item.truncate":
             item_id = str(msg.get("item_id", ""))
             audio_end_ms = int(msg.get("audio_end_ms", 0))
+            self._server.note_interrupted()
             self._server.truncate(item_id, audio_end_ms)
         elif kind == "response.create":
             resp_cfg = msg.get("response") or {}

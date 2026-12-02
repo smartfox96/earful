@@ -73,7 +73,10 @@ def _word_aligned_utterances(_case: cases.Case, events: list[Event]) -> list[int
     scenario = events[0]["data"]["scenario"]
     tts_cfg = scenario.get("providers", {}).get("tts", {})
     substituted = scenario.get("substituted") or {}
-    realtime = "realtime_model" in substituted or "realtime_llm" in substituted
+    realtime = any(
+        k in ("realtime_model", "realtime_llm") or k.endswith(".realtime_model")
+        for k in substituted
+    )
     if not (realtime or tts_cfg.get("word_timestamps")):
         return []
     return _synthesized_utterances(_case, events)

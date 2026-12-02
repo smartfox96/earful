@@ -104,13 +104,13 @@ def test_pipecat_realtime_reconnect_delay_not_absorbed_by_pacer():
         runner = WorkerRunner(handle_sigint=False)
         await runner.run(PipelineWorker(pipeline))
 
-    def _case(with_reconnect: bool) -> Case:
+    def _case(with_reconnect: bool, barge_at: float = 2.2) -> Case:
         return Case(
             name="pc_rt_reconnect",
             entrypoint=_entry,
             speeches=[
                 UserSpeech(0.5, 1.0, "Tell me the specials."),
-                UserSpeech(2.2, 2.8, "Stop now."),
+                UserSpeech(barge_at, barge_at + 0.6, "Stop now."),
             ],
             policy=ScriptedModel().otherwise(
                 say="Today we have tomato soup and roasted chicken with garlic herbs."
@@ -119,16 +119,18 @@ def test_pipecat_realtime_reconnect_delay_not_absorbed_by_pacer():
             faults=[Fault("tts.reconnect_delay", 1, 0.15)] if with_reconnect else [],
         )
 
-    base = run_case(_case(False))
-    delayed = run_case(_case(True))
-    assert any(
-        e["kind"] == "provider.fault_injected" and e["data"]["of"] == "tts.reconnect_delay"
-        for e in delayed.events
-    )
-    base_starts = [e["t_us"] for e in base.events if e["kind"] == "playout.started"]
-    del_starts = [e["t_us"] for e in delayed.events if e["kind"] == "playout.started"]
-    assert len(base_starts) >= 2 and len(del_starts) >= 2
-    assert del_starts[1] - base_starts[1] >= 140_000
+    for barge_at in (2.2, 3.6):
+        base = run_case(_case(False, barge_at))
+        delayed = run_case(_case(True, barge_at))
+        assert any(
+            e["kind"] == "provider.fault_injected" and e["data"]["of"] == "tts.reconnect_delay"
+            for e in delayed.events
+        )
+        base_starts = [e["t_us"] for e in base.events if e["kind"] == "playout.started"]
+        del_starts = [e["t_us"] for e in delayed.events if e["kind"] == "playout.started"]
+        assert len(base_starts) >= 2 and len(del_starts) >= 2
+        assert del_starts[0] == base_starts[0]
+        assert del_starts[1] - base_starts[1] >= 140_000
 
 
 def test_pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate():

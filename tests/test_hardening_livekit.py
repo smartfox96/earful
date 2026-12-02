@@ -164,7 +164,8 @@ def test_livekit_realtime_trailing_noise_interims_reconnect_and_timing_faults():
     base_starts = [e["t_us"] for e in base_r.events if e["kind"] == "playout.started"]
     del_starts = [e["t_us"] for e in delayed_r.events if e["kind"] == "playout.started"]
     assert len(base_starts) >= 2 and len(del_starts) >= 2
-    assert del_starts[0] - base_starts[0] >= 140_000
+    assert del_starts[0] == base_starts[0]
+    assert del_starts[1] - base_starts[1] >= 140_000
 
 
 def test_livekit_realtime_supplied_audio_and_cancelled_handle_leaves_no_phantom():

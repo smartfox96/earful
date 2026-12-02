@@ -325,6 +325,10 @@ def test_space_empty_word_samples_and_supplied_audio_ttfb_filtering():
     unapp = cases.unapplied(supplied)
     assert any("tts.ttfb 1: the run made 0 utterance(s)" in line for line in unapp)
 
+    agent_rt = _minimal_ledger(scenario_extra={"substituted": {"Concierge.realtime_model": "rt"}})
+    specs = search.provider_fault_specs(_sample_case(), agent_rt, ("tts.drop_word_events",))
+    assert specs == [("tts.drop_word_events", 1, 100_000)]
+
 
 def test_l2_dynamic_allow_interruptions_and_m1_unmatched_realtime_truncation():
     # Dynamic app.config_changed disables allow_interruptions before speech 1.

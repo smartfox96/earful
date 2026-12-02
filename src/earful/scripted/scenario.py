@@ -14,9 +14,7 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from importlib import metadata
-from typing import Any, ClassVar, Generic, TypeVar
-
-from typing_extensions import Self
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
 
 from ..core import case as case_format
 from ..core.search import CaseRefused
@@ -24,6 +22,9 @@ from ..core.timebase import seconds, to_seconds, to_us
 from .case import Case, Delay, Fault, check_case
 from .releases import SUPPORT, quiet_worker
 from .world import UserSpeech
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 CaseT = TypeVar("CaseT", bound=Case)
 
@@ -282,9 +283,6 @@ def environment(versions: dict[str, str]) -> dict[str, str]:
         "platform": f"{platform.system()}-{platform.machine()}",
         "packages": hashlib.sha256("\n".join(installed).encode("utf-8")).hexdigest(),
     }
-
-
-ScenarioT = TypeVar("ScenarioT", bound="ScenarioBase[Any]")
 
 
 @dataclass(frozen=True)
