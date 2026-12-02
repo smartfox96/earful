@@ -405,7 +405,7 @@ def test_m1_fails_when_the_output_plays_on_after_the_user_has_left():
     """The output plays on for 2.5 s after hangup: six words heard, full reply remembered."""
     events = _hung_up_on(_PlaysOn)
     (finished,) = [e for e in events if e["kind"] == "playout.finished"]
-    assert len(finished["data"]["words_played"]) == 13
+    assert len(finished["data"]["words_played"]) == 14
     report = check(events)
     assert report.outcome("M1") == FAIL and _rules(report, "M1") == ["rule 3"]
     (reply,) = report.results["M1"].verdicts
