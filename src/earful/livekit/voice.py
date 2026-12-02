@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Callable
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, NoReturn
@@ -84,6 +84,8 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
         burst: frozenset[int] | set[int] | None = None,
         stall: dict[int, int] | None = None,
         reconnect_delay: dict[int, int] | None = None,
+        table: StampTable | None = None,
+        next_utterance: Callable[[], int] | None = None,
     ) -> None:
         super().__init__(
             capabilities=lk_tts.TTSCapabilities(streaming=True),
@@ -108,9 +110,10 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
         if (sample_rate * self._letter_us + 500_000) // 1_000_000 < SHORTEST:
             raise ValueError(f"seconds_per_letter is shorter than {SHORTEST} audio samples")
         self._utterances = 0
+        self._next_utterance = next_utterance
         self._supplied: dict[int, _SuppliedUtterance] = {}
         self.activity = Activity()
-        self.table = StampTable(sample_rate=sample_rate)
+        self.table = table if table is not None else StampTable(sample_rate=sample_rate)
 
     async def maybe_reconnect(self) -> None:
         cleared = self._last_utterance_seq >= 0 and any(
@@ -136,15 +139,11 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
     def note_interrupted(self) -> None:
         self._needs_reconnect = True
 
-    def note_drop_words(self, utterance: int) -> None:
-        if utterance in self._drop_word_events:
-            self._ledger.append(
-                "world",
-                "provider.fault_injected",
-                of="tts.drop_word_events",
-                nth=utterance,
-                us=self._drop_word_events[utterance],
-            )
+    def _alloc_utterance(self) -> int:
+        if self._next_utterance is not None:
+            return self._next_utterance()
+        self._utterances += 1
+        return self._utterances
 
     def note_pacing_fault(self, utterance: int, of: str, us: int | None) -> None:
         self._ledger.append("world", "provider.fault_injected", of=of, nth=utterance, us=us)
@@ -162,10 +161,10 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
     def begin_supplied(
         self, text_parts: list[str], *, agent: str | None = None
     ) -> _SuppliedUtterance:
-        self._utterances += 1
+        number = self._alloc_utterance()
         self._last_utterance_seq = len(self._ledger.events)
         rec = _SuppliedUtterance(
-            number=self._utterances,
+            number=number,
             started_us=self._ledger.now_us(),
             sample_rate=self.sample_rate,
             text_parts=text_parts,
@@ -243,19 +242,19 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
 
     def _begin(self, served: tuple[int, int] | None, *, agent: str | None = None) -> _Synthesis:
         """A new utterance, spoken for the reply ``served`` names if a model call gave one."""
-        self._utterances += 1
+        number = self._alloc_utterance()
         self._last_utterance_seq = len(self._ledger.events)
         call = self._replies.serving.get(served) if served is not None else None
         handle = served[0] if served is not None else None
         if call is None and handle is not None:
-            self._replies.application.setdefault(handle, self._utterances)
+            self._replies.application.setdefault(handle, number)
         return _Synthesis(
-            self._utterances,
+            number,
             self._ledger,
             self.table,
             self.sample_rate,
             self._letter_us,
-            self._ttfb_by_utterance.get(self._utterances, self._ttfb_us),
+            self._ttfb_by_utterance.get(number, self._ttfb_us),
             call=call,
             part=self._replies.next_part(call),
             handle=handle,
@@ -265,55 +264,57 @@ class StampedTTS(lk_tts.TTS[NoReturn]):
 
 def watch_session_say(session: Any, tts: StampedTTS, handles: Handles) -> None:
     """Wrap ``session.say`` so application-supplied audio frames are tagged without altering PCM."""
-    orig_say = seams.field(session, "say")
-    if not callable(orig_say):
-        return
 
-    def _say(
-        text: str | AsyncIterable[str],
-        *args: Any,
-        audio: Any = seams.NOT_GIVEN,
-        **kwargs: Any,
-    ) -> Any:
-        if audio is seams.NOT_GIVEN or audio is None:
-            return orig_say(text, *args, audio=audio, **kwargs)
-        current = seams.current_agent(session)
-        agent_label = handles.agent_label(current) if current is not None else None
-        text_parts: list[str] = [text] if isinstance(text, str) else []
-        rec = tts.begin_supplied(text_parts, agent=agent_label)
-        utterance = rec.number
+    def _make_say(orig_say: Any) -> Any:
+        def _say(
+            text: str | AsyncIterable[str],
+            *args: Any,
+            audio: Any = seams.NOT_GIVEN,
+            **kwargs: Any,
+        ) -> Any:
+            if audio is seams.NOT_GIVEN or audio is None:
+                return orig_say(text, *args, audio=audio, **kwargs)
+            current = seams.current_agent(session)
+            agent_label = handles.agent_label(current) if current is not None else None
+            text_parts: list[str] = [text] if isinstance(text, str) else []
+            handle_box: list[Any] = []
 
-        forwarded_text: str | AsyncIterable[str]
-        if isinstance(text, str):
-            forwarded_text = text
-        else:
+            forwarded_text: str | AsyncIterable[str]
+            if isinstance(text, str):
+                forwarded_text = text
+            else:
 
-            async def _tee_text(src: AsyncIterable[str]) -> AsyncIterator[str]:
-                async for piece in src:
-                    text_parts.append(piece)
-                    yield piece
+                async def _tee_text(src: AsyncIterable[str]) -> AsyncIterator[str]:
+                    async for piece in src:
+                        text_parts.append(piece)
+                        yield piece
 
-            forwarded_text = _tee_text(text)
+                forwarded_text = _tee_text(text)
 
-        async def _tagged_audio(
-            src: AsyncIterable[rtc.AudioFrame],
-        ) -> AsyncIterator[rtc.AudioFrame]:
-            try:
-                async for frame in src:
-                    rec.sample_rate = frame.sample_rate
-                    rec.total_samples += frame.samples_per_channel
-                    frame.userdata[SUPPLIED_AUDIO_KEY] = (utterance, frame.samples_per_channel)
-                    yield frame
-                rec.exhausted = True
-            finally:
-                tts.finalize_supplied(utterance)
+            async def _tagged_audio(
+                src: AsyncIterable[rtc.AudioFrame],
+            ) -> AsyncIterator[rtc.AudioFrame]:
+                rec = tts.begin_supplied(text_parts, agent=agent_label)
+                utterance = rec.number
+                if handle_box and handle_box[0] is not None:
+                    tts.bind_supplied_handle(handles.number(handle_box[0]), utterance)
+                try:
+                    async for frame in src:
+                        rec.sample_rate = frame.sample_rate
+                        rec.total_samples += frame.samples_per_channel
+                        frame.userdata[SUPPLIED_AUDIO_KEY] = (utterance, frame.samples_per_channel)
+                        yield frame
+                    rec.exhausted = True
+                finally:
+                    tts.finalize_supplied(utterance)
 
-        handle = orig_say(forwarded_text, *args, audio=_tagged_audio(audio), **kwargs)
-        if handle is not None:
-            tts.bind_supplied_handle(handles.number(handle), utterance)
-        return handle
+            handle = orig_say(forwarded_text, *args, audio=_tagged_audio(audio), **kwargs)
+            handle_box.append(handle)
+            return handle
 
-    setattr(session, "say", _say)  # noqa: B010 - instance wrapper
+        return _say
+
+    seams.wrap_session_say(session, _make_say)
 
 
 class _StampedChunkedStream(lk_tts.ChunkedStream):
@@ -334,7 +335,6 @@ class _StampedChunkedStream(lk_tts.ChunkedStream):
         with tts.activity.working():
             await tts.maybe_reconnect()
             synthesis = tts._begin(self.served, agent=self.agent)
-            tts.note_drop_words(synthesis.number)
             pacer = tts.pacer_for(synthesis)
             try:
                 pcm = b"".join(synthesis.render(word) for word in seams.input_text(self).split())
@@ -379,7 +379,6 @@ class _StampedSynthesizeStream(lk_tts.SynthesizeStream):
                     if synthesis is None:
                         await tts.maybe_reconnect()
                         synthesis = tts._begin(self.served, agent=self.agent)
-                        tts.note_drop_words(synthesis.number)
                         pacer = tts.pacer_for(synthesis)
                         seams.mark_started(self)
                     assert pacer is not None

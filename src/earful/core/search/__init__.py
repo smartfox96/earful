@@ -31,7 +31,7 @@ from .space import (
     transitions,
     turn_end_delay,
 )
-from .windows import Spent, Window, window
+from .windows import Spent, Window, measure_window, window
 
 __all__ = [
     "DEFAULT_VARIABLES",
@@ -72,6 +72,7 @@ __all__ = [
     "faulted_versions",
     "hangup_handle",
     "judged",
+    "measure_window",
     "provider_fault_specs",
     "speech_handles",
     "transitions",

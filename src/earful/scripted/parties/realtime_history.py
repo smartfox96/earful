@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...core.ledger import Ledger
-from .realtime_wire import openai_item_to_ledger
 
 
 @dataclass
@@ -102,9 +101,18 @@ class RealtimeHistory:
                 continue
             self.upsert_item(item)
 
-    def upsert_openai_item(self, item: dict[str, Any]) -> None:
-        """Convert an OpenAI Realtime ``conversation.item.create`` payload into server history."""
-        entry = openai_item_to_ledger(item, self._items, self._user_speech_by_id)
+    @property
+    def raw_items(self) -> list[dict[str, Any]]:
+        """Read-only view of current items for protocol-specific converters."""
+        return self._items
+
+    @property
+    def user_speech_by_id(self) -> dict[str, list[int]]:
+        """Mapping from user message item id to observed speech indices."""
+        return self._user_speech_by_id
+
+    def upsert_external_item(self, entry: dict[str, Any] | None) -> None:
+        """Upsert a protocol-converted item while avoiding duplicate user speech entries."""
         if entry is None:
             return
         if entry.get("type") == "message" and entry.get("role") == "user":

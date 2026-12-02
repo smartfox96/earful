@@ -49,6 +49,7 @@ def _build_ledger(
     paused: bool = False,
     commits: int = 1,
     cancelled_tool: bool = False,
+    word_timestamps: bool = False,
     injected_faults: Sequence[tuple[str, int, int | None]] = (),
 ) -> list[dict[str, Any]]:
     clock = [0]
@@ -90,7 +91,11 @@ def _build_ledger(
         },
         "providers": {
             "vad": {"min_speech_us": 50_000, "min_silence_us": 500_000},
-            "tts": {"seconds_per_letter_us": 60_000, "ttfb_us": 200_000},
+            "tts": {
+                "seconds_per_letter_us": 60_000,
+                "ttfb_us": 200_000,
+                **({"word_timestamps": True} if word_timestamps else {}),
+            },
             "sink": {"can_pause": True},
             "backend": {"mode": mode},
         },
@@ -324,7 +329,7 @@ def test_fault_profiles_and_provider_fault_search():
             if f["of"] in cases.PROVIDER_FAULT_KINDS
         ]
         seen_faults.update(of for of, _, _ in injected)
-        return _build_ledger(c, injected_faults=injected)
+        return _build_ledger(c, injected_faults=injected, word_timestamps=True)
 
     found = search.explore(case, run_fn, variables=(), fault_profile="providers", max_runs=20)
     assert {
@@ -334,6 +339,21 @@ def test_fault_profiles_and_provider_fault_search():
         "turn.late_eou",
     } <= seen_faults
     assert found.runs > 1
+
+    # Standard cascade without word-timestamp alignment skips no-op tts.drop_word_events.
+    seen_plain: set[str] = set()
+
+    def run_plain(c: cases.Case) -> list[dict[str, Any]]:
+        injected = [
+            (f["of"], f["nth"], f["us"])
+            for f in c["faults"]
+            if f["of"] in cases.PROVIDER_FAULT_KINDS
+        ]
+        seen_plain.update(of for of, _, _ in injected)
+        return _build_ledger(c, injected_faults=injected, word_timestamps=False)
+
+    search.explore(case, run_plain, variables=(), fault_profile="providers", max_runs=20)
+    assert "tts.drop_word_events" not in seen_plain
 
 
 def test_metamorphic_noise_invariance_catches_pause_and_shrinks():

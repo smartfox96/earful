@@ -105,7 +105,6 @@ DECLARED: dict[str, Contract] = {
             codes=(
                 "run-ended",
                 "no-memory-after",
-                "memory-unaligned",
                 "handoff-context",
                 "history-before-playout",
                 "undeclared-context-transform",

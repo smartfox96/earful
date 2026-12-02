@@ -117,7 +117,7 @@ def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> N
             enter_voice_node(agent_name)
             return wrapped_tts(text, model_settings)
 
-        agent.tts_node = tts_node
+        seams.set_agent_hook(agent, "tts_node", tts_node)
 
     for hook_name, is_stream in (
         ("on_enter", False),
@@ -128,7 +128,7 @@ def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> N
     ):
         orig = seams.agent_hook(agent, hook_name)
         if callable(orig):
-            setattr(
+            seams.set_agent_hook(
                 agent,
                 hook_name,
                 raised.wrap(orig, where=f"{agent_name}.{hook_name}", stream=is_stream),
@@ -137,9 +137,6 @@ def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> N
 
 def watch_session_events(session: Any, raised: Raised) -> None:
     """Wrap application callbacks registered via session.on / session.once to capture errors."""
-    orig_on = session.on
-    orig_once = session.once
-    orig_off = session.off
     wrapped: dict[Any, Any] = {}
 
     def _wrap_reg(register: Any) -> Any:
@@ -160,12 +157,13 @@ def watch_session_events(session: Any, raised: Raised) -> None:
 
         return reg
 
-    def off(event: Any, callback: Any) -> Any:
-        return orig_off(event, wrapped.get(callback, callback))
+    def _wrap_off(orig_off: Any) -> Any:
+        def off(event: Any, callback: Any) -> Any:
+            return orig_off(event, wrapped.get(callback, callback))
 
-    session.on = _wrap_reg(orig_on)
-    session.once = _wrap_reg(orig_once)
-    session.off = off
+        return off
+
+    seams.wrap_session_events(session, _wrap_reg, _wrap_off)
 
 
 class Memory:

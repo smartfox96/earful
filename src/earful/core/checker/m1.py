@@ -202,8 +202,6 @@ def _check_realtime_truncations(view: View, policy: policies.M1) -> list[Verdict
         matched = [
             p for p in playouts if any(u in utt_nums for u in p["data"].get("utterances", ()))
         ]
-        if not matched:
-            continue
         played_us = sum(int(p["data"]["position_us"]) for p in matched)
         truncated_us = int(d["audio_end_ms"]) * 1000
         findings: list[Finding] = []

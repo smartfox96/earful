@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from functools import wraps
 from typing import Any
 
+from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.services.llm_service import FunctionCallParams
 
 from ..core.backend import Effect, current_tool
@@ -30,6 +31,7 @@ class ToolWitness:
         self.refusal: str | None = None
         self.names: set[str] = set()
         self.cancelled_call_ids: set[str] = set()
+        self.failed_call_ids: set[str] = set()
 
     def running(self) -> list[str]:
         """The names of the functions still running, in the order they were called."""
@@ -102,6 +104,7 @@ class ToolWitness:
             self.exceptions.append(exc)
             if told:
                 raise
+            self.failed_call_ids.add(params.tool_call_id)
             self._ledger.append(
                 "world",
                 "tool.raised",
@@ -115,3 +118,33 @@ class ToolWitness:
         finally:
             self._running.pop(tool, None)
             current_tool.reset(token)
+
+
+def witness_service_tools(
+    service: Any,
+    witness: ToolWitness,
+    witnessed: list[object],
+    *,
+    advertised: Any = None,
+    explicit: dict[str, Any] | None = None,
+) -> set[str]:
+    """Wrap every application-registered function on ``service`` with ``witness``.
+    Returns the set of registered tool names (with ``"*"`` for catch-all handlers)."""
+    functions, cancel = seams.registered(service), seams.cancel_tools(service)
+    if advertised is not None:
+        if explicit is not None:
+            explicit.clear()
+            explicit.update({name: item.handler for name, item in functions.items() if name})
+        seams.sync_handlers(service, advertised)
+    for name, item in functions.items():
+        if name in cancel or item.handler in witnessed:
+            continue  # Pipecat's own tool, or one already wrapped
+        if isinstance(item.handler, DirectFunctionWrapper):
+            item.handler.function = witness.wrap(item.handler.function, direct=True)
+            witnessed.append(item.handler)
+        else:
+            item.handler = witness.wrap(item.handler)
+            witnessed.append(item.handler)
+    names = {name or "*" for name in functions if name not in cancel}
+    witness.names = names
+    return names

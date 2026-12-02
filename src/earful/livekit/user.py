@@ -115,6 +115,9 @@ class ScriptedVAD(lk_vad.VAD):
         self._starts: set[int] = set()  # segments whose start is in the ledger
         self._ends: set[int] = set()  # segments whose end has been reported
 
+    def clear_late_eou(self) -> None:
+        self._late_eou.clear()
+
     def clear_turn_faults(self) -> None:
         self._early_eou.clear()
         self._late_eou.clear()

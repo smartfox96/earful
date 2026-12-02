@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,7 +17,6 @@ from .activity import Activity, Schedule
 from .faults import FaultPlan
 from .model import claim_spans, identified_calls, prepare_reply, reply_for
 from .realtime_history import AssistantItem, RealtimeHistory
-from .realtime_wire import CHUNK_MS, dump_event, stream_openai_events
 from .stt import Transcript, transcripts
 from .user import UserSpeech, _check_speeches
 from .vad import Detection, detections
@@ -136,6 +135,62 @@ class ScriptedRealtimeServer:
         self._call_ids: set[str] = set()
         self._needs_reconnect = False
         self._reconnects = 0
+        self._speech_segment: dict[int, int] = self._build_speech_segments()
+        self._seg_ended: set[int] = set()
+        self._seg_has_final: set[int] = set()
+        self._seg_triggered: set[int] = set()
+
+    def next_utterance(self) -> int:
+        """Allocate the next utterance number shared with supplied audio."""
+        self._utterances += 1
+        return self._utterances
+
+    def _build_speech_segments(self) -> dict[int, int]:
+        mapping: dict[int, int] = {}
+        seg = 0
+        start_speech: int | None = None
+        for det in detections(
+            self._speeches,
+            self._vad_min_speech_us,
+            self._vad_min_silence_us,
+            early_eou=self._early_eou,
+            late_eou=self._late_eou,
+        ):
+            if det.kind == "start":
+                seg += 1
+                start_speech = det.speech
+            elif det.kind == "end" and start_speech is not None:
+                for idx in range(start_speech, det.speech + 1):
+                    mapping[idx] = seg
+                start_speech = None
+        return mapping
+
+    def _trigger_segment(self, speech: int) -> bool:
+        seg = self._speech_segment.get(speech)
+        if seg is None:
+            return False
+        if seg in self._seg_ended and seg in self._seg_has_final and seg not in self._seg_triggered:
+            self._seg_triggered.add(seg)
+            return True
+        return False
+
+    def on_vad_end(self, speech: int) -> bool:
+        """Record a server-VAD segment end; return True when the segment should now respond."""
+        seg = self._speech_segment.get(speech)
+        if seg is not None:
+            self._seg_ended.add(seg)
+        return self._trigger_segment(speech)
+
+    def on_final(self, speech: int, text: str) -> bool:
+        """Record a final speech transcript; return True when its VAD segment should respond."""
+        seg = self._speech_segment.get(speech)
+        if seg is not None and text.strip():
+            self._seg_has_final.add(seg)
+        return self._trigger_segment(speech)
+
+    def record_user_interim(self, speech_index: int, text: str) -> None:
+        if text:
+            self._ledger.append("world", "user.transcript_interim", speech=speech_index, text=text)
 
     def next_event_id(self) -> str:
         self._event_seq += 1
@@ -154,7 +209,8 @@ class ScriptedRealtimeServer:
             self._ledger.append("world", "provider.fault_injected", of=of, nth=nth, us=us)
 
     def note_interrupted(self) -> None:
-        self._needs_reconnect = True
+        if self._utterances > 0:
+            self._needs_reconnect = True
 
     async def maybe_reconnect(self) -> None:
         if not self._needs_reconnect:
@@ -184,7 +240,6 @@ class ScriptedRealtimeServer:
             )
         for tr in transcripts(
             self._speeches,
-            chronological=True,
             trailing_interim=self._trailing,
             revise=self._revise,
         ):
@@ -237,8 +292,12 @@ class ScriptedRealtimeServer:
     ) -> None:
         self._history.sync_items(items, removed_ids=removed_ids)
 
-    def upsert_openai_item(self, item: dict[str, Any]) -> None:
-        self._history.upsert_openai_item(item)
+    @property
+    def history(self) -> RealtimeHistory:
+        return self._history
+
+    def upsert_external_item(self, entry: dict[str, Any] | None) -> None:
+        self._history.upsert_external_item(entry)
 
     def truncate(self, item_id: str, audio_end_ms: int) -> str | None:
         return self._history.truncate(item_id, audio_end_ms)
@@ -392,22 +451,11 @@ class ScriptedRealtimeServer:
             else None,
         )
 
-    def stream_openai_events(
-        self,
-        resp: RealtimeResponse,
-        *,
-        output_modalities: list[str] | None = None,
-    ) -> AsyncIterator[dict[str, Any]]:
-        """Yield OpenAI GA Realtime server JSON events for ``resp`` on the virtual clock."""
-        return stream_openai_events(self, resp, output_modalities=output_modalities)
-
 
 __all__ = [
-    "CHUNK_MS",
     "SAMPLE_RATE",
     "Claim",
     "RealtimeResponse",
     "ScriptedRealtimeServer",
     "ServerTimelineEvent",
-    "dump_event",
 ]

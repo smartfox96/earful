@@ -6,10 +6,10 @@ import asyncio
 import json
 from typing import Any
 
-from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.frames.frames import (
     Frame,
     FunctionCallCancelFrame,
+    FunctionCallResultFrame,
     LLMFullResponseStartFrame,
     StartFrame,
     TranscriptionFrame,
@@ -22,12 +22,16 @@ from ..scripted.parties.model import ToolSpec, validate_tool_calls
 from ..scripted.parties.realtime import (
     ScriptedRealtimeServer,
     ServerTimelineEvent,
+)
+from ..scripted.parties.realtime_wire import (
     dump_event,
+    openai_item_to_ledger,
+    stream_openai_events,
 )
 from ..scripted.timing import WorldOrigin
 from . import seams
 from .memory import CALL, SPEECH
-from .tools import ToolWitness
+from .tools import ToolWitness, witness_service_tools
 
 
 def _wire_tool_specs(raw_tools: Any) -> dict[str, ToolSpec] | None:
@@ -61,6 +65,7 @@ class _InMemoryRealtimeWebSocket:
         witness: ToolWitness,
         context: Any = None,
         sent_messages: list[dict[str, Any]] | None = None,
+        received_messages: list[dict[str, Any]] | None = None,
     ) -> None:
         self._server = server
         self._on_call = on_call
@@ -77,9 +82,13 @@ class _InMemoryRealtimeWebSocket:
         self.sent_messages: list[dict[str, Any]] = (
             sent_messages if sent_messages is not None else []
         )
+        self.received_messages: list[dict[str, Any]] = (
+            received_messages if received_messages is not None else []
+        )
 
     def push_server_event(self, payload: dict[str, Any]) -> None:
         if not self._closed:
+            self.received_messages.append(payload)
             self._incoming.put_nowait(dump_event(payload))
 
     def start_session(self) -> None:
@@ -148,8 +157,8 @@ class _InMemoryRealtimeWebSocket:
         self._on_call(resp.call)
 
         async def _stream() -> None:
-            async for evt in self._server.stream_openai_events(
-                resp, output_modalities=self._output_modalities
+            async for evt in stream_openai_events(
+                self._server, resp, output_modalities=self._output_modalities
             ):
                 if self._closed:
                     return
@@ -190,10 +199,19 @@ class _InMemoryRealtimeWebSocket:
         elif kind == "conversation.item.create":
             item = msg.get("item")
             if isinstance(item, dict):
-                self._server.upsert_openai_item(item)
+                entry = openai_item_to_ledger(
+                    item,
+                    self._server.history.raw_items,
+                    self._server.history.user_speech_by_id,
+                    failed_call_ids=(
+                        self._witness.failed_call_ids | self._witness.cancelled_call_ids
+                    ),
+                )
+                self._server.upsert_external_item(entry)
         elif kind == "conversation.item.truncate":
             item_id = str(msg.get("item_id", ""))
             audio_end_ms = int(msg.get("audio_end_ms", 0))
+            self._server.note_interrupted()
             self._server.truncate(item_id, audio_end_ms)
         elif kind == "response.create":
             resp_cfg = msg.get("response") or {}
@@ -258,11 +276,17 @@ class PipecatRealtimeBridge:
         self._last_speech: int | None = None
         self.server_vad = not seams.realtime_turn_detection_disabled(service)
         self._sent_messages: list[dict[str, Any]] = []
+        self._received_messages: list[dict[str, Any]] = []
 
     @property
     def sent_messages(self) -> list[dict[str, Any]]:
         """Client WebSocket JSON messages sent by the realtime service."""
         return list(self._sent_messages)
+
+    @property
+    def received_messages(self) -> list[dict[str, Any]]:
+        """Server WebSocket JSON messages pushed to the realtime service."""
+        return list(self._received_messages)
 
     def install(self) -> None:
         self.witness_tools()
@@ -271,66 +295,52 @@ class PipecatRealtimeBridge:
         self._wrap_frames()
 
     def witness_tools(self, advertised: Any = None) -> None:
-        functions, cancel_set = seams.registered(self.service), seams.cancel_tools(self.service)
-        if advertised is not None:
-            seams.sync_handlers(self.service, advertised)
-        for name, item in functions.items():
-            if name in cancel_set or item.handler in self._witnessed:
-                continue
-            if isinstance(item.handler, DirectFunctionWrapper):
-                item.handler.function = self._witness.wrap(item.handler.function, direct=True)
-                self._witnessed.append(item.handler)
-            else:
-                item.handler = self._witness.wrap(item.handler)
-                self._witnessed.append(item.handler)
-        self._witness.names = {name or "*" for name in functions if name not in cancel_set}
+        witness_service_tools(self.service, self._witness, self._witnessed, advertised=advertised)
 
     def _wrap_dynamic_tools(self) -> None:
-        orig_reg = self.service.register_function
-        orig_direct = self.service.register_direct_function
-
-        def register_function(*args: Any, **kwargs: Any) -> Any:
-            res = orig_reg(*args, **kwargs)
-            self.witness_tools()
-            return res
-
-        def register_direct_function(*args: Any, **kwargs: Any) -> Any:
-            res = orig_direct(*args, **kwargs)
-            self.witness_tools()
-            return res
-
-        self.service.register_function = register_function
-        self.service.register_direct_function = register_direct_function
+        seams.wrap_tool_registration(self.service, self.witness_tools)
 
     def _wrap_frames(self) -> None:
-        orig_process = self.service.process_frame
-        orig_push = self.service.push_frame
+        def _make_process(orig_process: Any) -> Any:
+            async def process_frame(frame: Frame, direction: FrameDirection) -> None:
+                await orig_process(frame, direction)
+                if (
+                    isinstance(frame, StartFrame)
+                    and self.server_vad
+                    and self._timeline_task is None
+                ):
+                    self._timeline_task = asyncio.ensure_future(self._drive_server_vad())
 
-        async def process_frame(frame: Frame, direction: FrameDirection) -> None:
-            await orig_process(frame, direction)
-            if isinstance(frame, StartFrame) and self.server_vad and self._timeline_task is None:
-                self._timeline_task = asyncio.ensure_future(self._drive_server_vad())
+            return process_frame
 
-        async def push_frame(
-            frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM
-        ) -> None:
-            if isinstance(frame, LLMFullResponseStartFrame) and self._last_call is not None:
-                frame.metadata.setdefault(CALL, self._last_call)
-            elif (
-                isinstance(frame, TranscriptionFrame)
-                and self._last_speech is not None
-                and SPEECH not in frame.metadata
-            ):
-                frame.metadata[SPEECH] = self._last_speech
-            elif (
-                isinstance(frame, FunctionCallCancelFrame)
-                and direction is FrameDirection.DOWNSTREAM
-            ):
-                self._witness.cancelled_call_ids.add(frame.tool_call_id)
-            await orig_push(frame, direction)
+        def _make_push(orig_push: Any) -> Any:
+            async def push_frame(
+                frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM
+            ) -> None:
+                if isinstance(frame, LLMFullResponseStartFrame) and self._last_call is not None:
+                    frame.metadata.setdefault(CALL, self._last_call)
+                elif (
+                    isinstance(frame, TranscriptionFrame)
+                    and self._last_speech is not None
+                    and SPEECH not in frame.metadata
+                ):
+                    frame.metadata[SPEECH] = self._last_speech
+                elif (
+                    isinstance(frame, FunctionCallResultFrame)
+                    and direction is FrameDirection.DOWNSTREAM
+                    and (frame.error or not self.service.has_function(frame.function_name))
+                ):
+                    self._witness.failed_call_ids.add(frame.tool_call_id)
+                elif (
+                    isinstance(frame, FunctionCallCancelFrame)
+                    and direction is FrameDirection.DOWNSTREAM
+                ):
+                    self._witness.cancelled_call_ids.add(frame.tool_call_id)
+                await orig_push(frame, direction)
 
-        self.service.process_frame = process_frame
-        self.service.push_frame = push_frame
+            return push_frame
+
+        seams.wrap_processor_frames(self.service, _make_process, _make_push)
 
     async def _connect(self) -> None:
         ws = _InMemoryRealtimeWebSocket(
@@ -340,6 +350,7 @@ class PipecatRealtimeBridge:
             witness=self._witness,
             context=self._context,
             sent_messages=self._sent_messages,
+            received_messages=self._received_messages,
         )
         self._ws = ws
         seams.install_realtime_websocket(self.service, ws)
@@ -362,19 +373,7 @@ class PipecatRealtimeBridge:
     async def _drive_server_vad(self) -> None:
         self._origin.mark("pipeline", now_us())
         assert self._origin.t0_us is not None
-        vad_ended: set[int] = set()
-        finals: set[int] = set()
-        triggered: set[int] = set()
-
-        def _maybe_respond(ws: _InMemoryRealtimeWebSocket, speech: int) -> None:
-            if (
-                not ws.turn_detection_disabled
-                and speech in vad_ended
-                and speech in finals
-                and speech not in triggered
-            ):
-                triggered.add(speech)
-                ws.trigger_response()
+        prev_interim: dict[int, str] = {}
 
         async def _on_event(ev: ServerTimelineEvent) -> None:
             ws = self._ws
@@ -402,19 +401,24 @@ class PipecatRealtimeBridge:
                         "item_id": f"rt_user_{ev.speech}",
                     }
                 )
-                vad_ended.add(ev.speech)
-                _maybe_respond(ws, ev.speech)
+                if not ws.turn_detection_disabled and self.server.on_vad_end(ev.speech):
+                    ws.trigger_response()
             elif ev.kind == "interim":
+                self.server.record_user_interim(ev.speech, ev.text)
+                prev = prev_interim.get(ev.speech, "")
+                delta = ev.text.removeprefix(prev)
+                prev_interim[ev.speech] = ev.text
                 ws.push_server_event(
                     {
                         "event_id": self.server.next_event_id(),
                         "type": "conversation.item.input_audio_transcription.delta",
                         "item_id": f"rt_user_{ev.speech}",
                         "content_index": 0,
-                        "delta": ev.text,
+                        "delta": delta,
                     }
                 )
             elif ev.kind == "final":
+                prev_interim.pop(ev.speech, None)
                 iid = self.server.record_user_speech(ev.speech, ev.text)
                 self._set_speech(ev.speech)
                 ws.push_server_event(
@@ -426,8 +430,8 @@ class PipecatRealtimeBridge:
                         "transcript": ev.text,
                     }
                 )
-                finals.add(ev.speech)
-                _maybe_respond(ws, ev.speech)
+                if not ws.turn_detection_disabled and self.server.on_final(ev.speech, ev.text):
+                    ws.trigger_response()
 
         try:
             await self.server.drive_timeline(

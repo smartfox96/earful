@@ -154,7 +154,7 @@ def test_framework_private_access_and_attribute_defaults_live_in_seams(adapter):
     folder = SRC / "earful" / adapter
     offenders = []
     for path in sorted(folder.rglob("*.py")):
-        if path == folder / "seams.py":
+        if path == folder / "seams.py" or path.parent == folder / "seams":
             continue
         tree = ast.parse(path.read_text())
         owned = _owned_accesses(tree)
@@ -225,7 +225,7 @@ def test_each_module_fits_its_line_budget():
     offenders = []
     for path in sorted(root.rglob("*.py")):
         name = path.relative_to(root).as_posix()
-        if name in {"cli.py", "core/html.py"}:
+        if name in {"core/html.py"}:
             continue
         budget = budgets.get(name, 500)
         lines = len(path.read_text().splitlines())
@@ -234,9 +234,39 @@ def test_each_module_fits_its_line_budget():
     assert not offenders, offenders
 
 
+def test_shared_modules_import_only_declared_runtime_dependencies():
+    """Top-level imports outside adapters and pytest_plugin must stick to stdlib + jsonschema."""
+    allowed = set(sys.stdlib_module_names) | {"earful", "jsonschema"}
+    root = SRC / "earful"
+    offenders = []
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        if rel.startswith(("livekit/", "pipecat/")) or rel == "pytest_plugin.py":
+            continue
+        tree = ast.parse(path.read_text())
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    top = alias.name.split(".")[0]
+                    if top not in allowed:
+                        offenders.append(f"{rel}:{stmt.lineno} imports {alias.name}")
+            elif isinstance(stmt, ast.ImportFrom) and stmt.level == 0 and stmt.module:
+                top = stmt.module.split(".")[0]
+                if top not in allowed:
+                    offenders.append(f"{rel}:{stmt.lineno} imports {stmt.module}")
+    assert not offenders, offenders
+
+
 def test_they_import_with_every_framework_unavailable():
-    modules = sorted(_module(p) for p in _sources())
-    assert {"earful.core.checker", "earful.scripted.clock"} <= set(modules)
+    modules = sorted(
+        {
+            "earful",
+            "earful.cli",
+            *(_module(p) for p in _sources()),
+            *(_module(p) for p in (SRC / "earful/_cli").glob("*.py")),
+        }
+    )
+    assert {"earful.cli", "earful.core.checker", "earful.scripted.clock"} <= set(modules)
     code = (
         "import sys, importlib\n"
         "sys.modules['livekit'] = sys.modules['pipecat'] = None\n"  # importing either now raises

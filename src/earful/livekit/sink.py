@@ -12,8 +12,8 @@ from livekit import rtc
 
 from ..core.ledger import Ledger
 from ..core.timebase import US_PER_SECOND, to_seconds
+from ..scripted.provider_errors import scripted, scripted_call
 from ..scripted.voice import StampReader, StampTable, words_altered, words_heard
-from .providers import scripted, scripted_call
 from .seams import io
 from .voice import SUPPLIED_AUDIO_KEY
 
@@ -272,6 +272,13 @@ class ClockedSink(io.AudioOutput):
             "sink", f"sink.{name}", segment=self._segment.number if self._segment else None
         )
 
+    def _open_segment(self, sample_rate: int, *, supplied: Any) -> _Segment:
+        self._segments += 1
+        segment = self._segment = _Segment(self._segments, sample_rate)
+        if supplied is None and sample_rate != self._table.sample_rate:
+            self._resampled += 1  # a word's sample count is at the voice's rate
+        return segment
+
     @scripted("output")
     async def capture_frame(self, frame: rtc.AudioFrame) -> None:
         await super().capture_frame(frame)
@@ -279,10 +286,7 @@ class ClockedSink(io.AudioOutput):
         supplied = frame.userdata.get(SUPPLIED_AUDIO_KEY)
         segment = self._segment
         if segment is None:
-            self._segments += 1
-            segment = self._segment = _Segment(self._segments, frame.sample_rate)
-            if supplied is None and frame.sample_rate != self._table.sample_rate:
-                self._resampled += 1  # a word's sample count is at the voice's rate
+            segment = self._open_segment(frame.sample_rate, supplied=supplied)
         elif frame.sample_rate != segment.sample_rate:
             self._resampled += 1  # resampled mid-segment: stamps can no longer be trusted
         if (
@@ -290,8 +294,25 @@ class ClockedSink(io.AudioOutput):
             and segment.pause_began_us is None
             and segment.played_us(self._ledger.now_us()) > segment.pushed_us()
         ):
-            # Playback ran past the buffer's end: word times can no longer be trusted.
-            self.underruns += 1
+            if self._finish_handle is not None and not self._finish_handle.cancelled():
+                # Real-clock timer race: the due exhaustion timer had not run yet when the next
+                # frame arrived. Settle exhaustion cleanly instead of miscounting an underrun.
+                if segment.flushed:
+                    self._finish(segment, interrupted=False)
+                    segment = self._open_segment(frame.sample_rate, supplied=supplied)
+                else:
+                    self._cancel_finish()
+                    segment.starved = True
+                    segment.pause_began_us = segment.time_of(segment.pushed_us())
+                    self._ledger.append(
+                        "sink",
+                        "playout.paused",
+                        segment=segment.number,
+                        played_us=segment.pushed_us(),
+                    )
+            else:
+                # Playback ran past the buffer's end: word times can no longer be trusted.
+                self.underruns += 1
 
         if supplied is not None:
             utt, count = supplied

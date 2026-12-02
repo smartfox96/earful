@@ -6,13 +6,15 @@ import copy
 import hashlib
 import importlib
 import inspect
+import math
 import multiprocessing
 import platform
 import re
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from importlib import metadata
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
 
 from ..core import case as case_format
 from ..core.search import CaseRefused
@@ -20,6 +22,9 @@ from ..core.timebase import seconds, to_seconds, to_us
 from .case import Case, Delay, Fault, check_case
 from .releases import SUPPORT, quiet_worker
 from .world import UserSpeech
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 CaseT = TypeVar("CaseT", bound=Case)
 
@@ -118,6 +123,9 @@ def fingerprint(scenario: str) -> str:
     return hashlib.sha256(source.encode("utf-8")).hexdigest() if source else ""
 
 
+_DEFAULT_OMITTED: dict[str, Any] = {"tts_synthesis_rate": 2.0}
+
+
 def _check_settings(
     values: dict[str, Any], times: dict[str, str], plain: dict[str, tuple[str, type]]
 ) -> None:
@@ -128,10 +136,19 @@ def _check_settings(
         wanted = int if name in times else plain[name][1]
         if wanted is int:
             ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            kind = "time in microseconds"
+        elif wanted is float:
+            ok = (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and value > 0
+            )
+            kind = "positive number"
         else:
             ok = isinstance(value, wanted)
+            kind = wanted.__name__
         if not ok:
-            kind = "time in microseconds" if wanted is int else wanted.__name__
             raise CaseRefused(f"setting {name!r} takes a {kind}, not {value!r}")
 
 
@@ -177,7 +194,11 @@ def describe(
         ],
         "settings": {
             **{name: to_us(seconds(attr, getattr(case, attr))) for name, attr in times.items()},
-            **{name: getattr(case, attr) for name, (attr, _kind) in plain.items()},
+            **{
+                name: getattr(case, attr)
+                for name, (attr, _kind) in plain.items()
+                if not (name in _DEFAULT_OMITTED and getattr(case, attr) == _DEFAULT_OMITTED[name])
+            },
         },
         "contracts": copy.deepcopy(case.contracts),
     }
@@ -229,6 +250,8 @@ def build(
     for name, value in data["settings"].items():
         if name in times:
             setattr(case, times[name], to_seconds(value))
+        elif plain[name][1] is float:
+            setattr(case, plain[name][0], float(value))
         else:
             setattr(case, plain[name][0], value)
     case.contracts = copy.deepcopy(data["contracts"])
@@ -260,3 +283,58 @@ def environment(versions: dict[str, str]) -> dict[str, str]:
         "platform": f"{platform.system()}-{platform.machine()}",
         "packages": hashlib.sha256("\n".join(installed).encode("utf-8")).hexdigest(),
     }
+
+
+@dataclass(frozen=True)
+class ScenarioBase(Generic[CaseT]):
+    """A scenario's code: what builds its ``Case``, and its name if it has one."""
+
+    make: Callable[[], CaseT]
+    reference: str | None  # module:function; None for a scenario built inline
+
+    _case_type: ClassVar[type[Any]]
+    _times: ClassVar[dict[str, str]]
+    _plain: ClassVar[dict[str, tuple[str, type]]]
+
+    @classmethod
+    def _copy_case(cls, case: CaseT) -> CaseT:
+        raise NotImplementedError
+
+    @classmethod
+    def _run_case(cls, case: CaseT, seed: int) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    @classmethod
+    def of(cls, source: Any) -> Self:
+        """The scenario ``source`` gives: a ``module:function`` reference, a function that
+        returns a ``Case``, or a ``Case``, which is copied for each run. Raises ``TypeError``
+        for anything else."""
+        if isinstance(source, cls):
+            return source
+        if isinstance(source, str):
+            return cls(resolve(source), source)
+        if isinstance(source, cls._case_type):
+            return cls(lambda: cls._copy_case(source), None)
+        if callable(source):
+            return cls(source, reference_of(source))
+        raise TypeError(
+            "a scenario is a Case, a function that returns one, or a module:function "
+            f"reference; got {type(source).__name__}"
+        )
+
+    @property
+    def name(self) -> str:
+        """What the data of this scenario's cases names as their scenario."""
+        return self.reference or INLINE
+
+    def default(self, seed: int = 0) -> dict[str, Any]:
+        """The scenario as its author wrote it, as earful.case/1."""
+        return describe(self.make(), self.name, seed, self._times, self._plain)
+
+    def build(self, data: dict[str, Any]) -> CaseT:
+        """The ``Case`` that ``data`` describes, with this scenario's code."""
+        return build(data, self.make, self._case_type, self._times, self._plain)
+
+    def run(self, data: dict[str, Any]) -> list[dict[str, Any]]:
+        """Run the case ``data`` describes, in this process, and return its ledger."""
+        return self._run_case(self.build(data), data["seed"])

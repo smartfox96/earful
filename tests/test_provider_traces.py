@@ -73,7 +73,7 @@ def test_streaming_stt_trace_equivalence():
         STREAMING_STT_CONFIG["transcript"],
         stt_delay=STREAMING_STT_CONFIG["stt_delay"],
     )
-    events = list(transcripts([speech], chronological=True))
+    events = list(transcripts([speech]))
     times = [ev.at_us for ev in events]
     assert times == sorted(times)
     interims = [ev for ev in events if not ev.final]
@@ -194,10 +194,12 @@ def test_openai_ga_realtime_wire_trace_equivalence():
             elif ev.kind == "final":
                 timeline_kinds.append("conversation.item.input_audio_transcription.completed")
 
+        from earful.scripted.parties.realtime_wire import stream_openai_events
+
         server.record_user_speech(0, speeches[0].transcript)
         resp = server.prepare_response()
         wire_events = []
-        async for msg in server.stream_openai_events(resp):
+        async for msg in stream_openai_events(server, resp):
             wire_events.append(msg)
         return timeline_kinds, wire_events
 

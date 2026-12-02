@@ -60,7 +60,11 @@ def check(view: View, policy: policies.L2) -> ContractResult:
         # The floor opens when the VAD has reported the speech, and no earlier than its start.
         opened, closed = max(speech.vad_start["t_us"], speech.start), speech.end
         # The framework counts speech from the start of the VAD's segment, not of this speech.
-        minimum = view.session_at(speech.start)["min_interruption_duration_us"]
+        session_now = view.session_at(speech.start)
+        minimum = session_now["min_interruption_duration_us"]
+        interruptions_allowed = policy.interruptions_allowed and (
+            session_now.get("allow_interruptions", True) is not False
+        )
         reached = max(speech.segment_start + minimum, opened)
         point = reached if reached <= speech.end else None
         following = (
@@ -82,7 +86,7 @@ def check(view: View, policy: policies.L2) -> ContractResult:
         run = None
         if point is not None:
             run = next((r for r in runs if r[0][0][0] <= point <= r[0][-1][1]), None)
-        if policy.interruptions_allowed and point is not None:
+        if interruptions_allowed and point is not None:
             # What was heard of it from the point on: a gap that outlasts the floor ends it.
             heard = [b for a, b in run[0] if a < closed and b >= point] if run else []
             if run is not None and heard:
@@ -124,7 +128,7 @@ def check(view: View, policy: policies.L2) -> ContractResult:
 
         # With no reply to stop or to hold back there is nothing to judge, unless one started.
         missing = []
-        if not policy.interruptions_allowed:
+        if not interruptions_allowed:
             active_seg = run[1].number if run is not None else None
             if not findings and not waiting_in_flight(opened, closed, active_seg):
                 why = (

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import AsyncIterator
+from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any
 
 from ..clock import now_us
@@ -29,9 +30,9 @@ async def stream_openai_events(
 ) -> AsyncIterator[dict[str, Any]]:
     """Yield OpenAI GA Realtime server JSON events for ``resp`` on the virtual clock."""
     modalities = output_modalities or ["audio"]
-    t0 = now_us()
     with server.activity.working():
         await server.maybe_reconnect()
+        t0 = now_us()
         if resp.ttft_us > 0:
             await sleep_until(t0, resp.ttft_us)
         yield {
@@ -162,10 +163,16 @@ async def stream_openai_events(
         }
 
 
+_PIPECAT_SAVED_PREFIX = "This is a previously saved conversation."
+_PIPECAT_SAVED_SUFFIX = "This is the end of the previously saved conversation."
+
+
 def openai_item_to_ledger(
     item: dict[str, Any],
     existing_items: list[dict[str, Any]],
     user_speech_by_id: dict[str, list[int]],
+    *,
+    failed_call_ids: AbstractSet[str] = frozenset(),
 ) -> dict[str, Any] | None:
     """Convert an OpenAI Realtime ``conversation.item.create`` payload into a ledger item."""
     kind = item.get("type")
@@ -186,7 +193,7 @@ def openai_item_to_ledger(
             "call_id": call_id,
             "name": name,
             "output": str(item.get("output", "")),
-            "is_error": False,
+            "is_error": call_id in failed_call_ids,
         }
     if kind == "function_call":
         return {
@@ -204,6 +211,8 @@ def openai_item_to_ledger(
             for p in parts
             if isinstance(p, dict) and (p.get("text") or p.get("transcript"))
         )
+        if role == "user" and _PIPECAT_SAVED_PREFIX in text and _PIPECAT_SAVED_SUFFIX in text:
+            return None
         entry: dict[str, Any] = {
             "type": "message",
             "id": iid,

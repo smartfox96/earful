@@ -149,7 +149,7 @@ option and what Earful does with it.
 ### A rule or a contract that does not exist
 
 ```text
-earful: no contract rule 'A3'. A rule is CONTRACT/RULE, one of: A1/rule, A1/in-flight, A2/rule, A3/rule, M1/rule 1, M1/rule 2, M1/rule 3, M1/rule 4, M1/rule 5, M2/rule a, M2/rule b, M2/rule c, M2/rule d, M2/rule e, M2/rule f, L1/milestone 3, L1/stalled, L2/rule a, L2/rule b; or evidence lost, CONTRACT/CODE, one of: A1/outside-backend, A2/outside-backend, A2/work-pending, A3/outside-backend, A3/word-start-unknown, M1/memory-unaligned, M1/handoff-context, M1/history-before-playout, M1/undeclared-context-transform, M2/no-stable-text, M2/tool-unwitnessed, M2/handoff-context, M2/undeclared-context-transform, L1/handoff-context, L1/tool-unwitnessed
+earful: no contract rule 'A3'. A rule is CONTRACT/RULE, one of: A1/rule, A1/in-flight, A2/rule, A3/rule, M1/rule 1, M1/rule 2, M1/rule 3, M1/rule 4, M1/rule 5, M2/rule a, M2/rule b, M2/rule c, M2/rule d, M2/rule e, M2/rule f, L1/milestone 3, L1/stalled, L2/rule a, L2/rule b; or evidence lost, CONTRACT/CODE, one of: A1/outside-backend, A2/outside-backend, A2/work-pending, A3/outside-backend, A3/word-start-unknown, M1/handoff-context, M1/history-before-playout, M1/undeclared-context-transform, M2/no-stable-text, M2/tool-unwitnessed, M2/handoff-context, M2/undeclared-context-transform, L1/handoff-context, L1/tool-unwitnessed
 ```
 
 ```text

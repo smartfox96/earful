@@ -7,13 +7,13 @@ import copy
 import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 import livekit.agents as lk
 from livekit import rtc
 
 from ..scripted import scenario as shared
-from ..scripted.scenario import INLINE, fingerprint, importable, pool, resolve
+from ..scripted.scenario import INLINE, ScenarioBase, fingerprint, importable, pool, resolve
 from .harness import Case, run_case
 
 # Setting name -> the Case field that holds it, in seconds.
@@ -33,6 +33,7 @@ _TIMES = {
 _PLAIN: dict[str, tuple[str, type]] = {
     "backend_mode": ("backend_mode", str),
     "sink_can_pause": ("sink_can_pause", bool),
+    "tts_synthesis_rate": ("tts_synthesis_rate", float),
 }
 
 SETTINGS = (*_TIMES, *_PLAIN)
@@ -50,50 +51,25 @@ def _copied(case: Case) -> Case:
         delays=list(case.delays),
         faults=list(case.faults),
         session_kwargs=dict(case.session_kwargs),
+        participant_attributes=dict(case.participant_attributes),
     )
 
 
 @dataclass(frozen=True)
-class Scenario:
-    """A scenario's code: what builds its ``Case``, and its name if it has one."""
+class Scenario(ScenarioBase[Case]):
+    """A LiveKit scenario's code: what builds its ``Case``, and its name if it has one."""
 
-    make: Callable[[], Case]
-    reference: str | None  # module:function; None for a scenario built inline
+    _case_type: ClassVar[type[Case]] = Case
+    _times: ClassVar[dict[str, str]] = _TIMES
+    _plain: ClassVar[dict[str, tuple[str, type]]] = _PLAIN
 
     @classmethod
-    def of(cls, source: Source) -> Scenario:
-        """The scenario ``source`` gives: a ``module:function`` reference, a function that
-        returns a ``Case``, or a ``Case``, which is copied for each run. Raises ``TypeError``
-        for anything else."""
-        if isinstance(source, cls):
-            return source
-        if isinstance(source, str):
-            return cls(resolve(source), source)
-        if isinstance(source, Case):
-            return cls(lambda: _copied(source), None)
-        if callable(source):
-            return cls(source, shared.reference_of(source))
-        raise TypeError(
-            "a scenario is a Case, a function that returns one, or a module:function "
-            f"reference; got {type(source).__name__}"
-        )
+    def _copy_case(cls, case: Case) -> Case:
+        return _copied(case)
 
-    @property
-    def name(self) -> str:
-        """What the data of this scenario's cases names as their scenario."""
-        return self.reference or INLINE
-
-    def default(self, seed: int = 0) -> dict[str, Any]:
-        """The scenario as its author wrote it, as earful.case/1."""
-        return describe(self.make(), self.name, seed)
-
-    def build(self, data: dict[str, Any]) -> Case:
-        """The ``Case`` that ``data`` describes, with this scenario's code."""
-        return build(data, self.make)
-
-    def run(self, data: dict[str, Any]) -> list[dict[str, Any]]:
-        """Run the case ``data`` describes, in this process, and return its ledger."""
-        return run_case(self.build(data), seed=data["seed"], require_valid=False).ledger.events
+    @classmethod
+    def _run_case(cls, case: Case, seed: int) -> list[dict[str, Any]]:
+        return run_case(case, seed=seed, require_valid=False).ledger.events
 
 
 def describe(case: Case, scenario: str, seed: int = 0) -> dict[str, Any]:

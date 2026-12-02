@@ -284,9 +284,93 @@ def provider_model(provider: object) -> str | None:
     return model if isinstance(model, str) and model else None
 
 
-def field(obj: Any, name: str, default: Any = None) -> Any:
-    """Read an optional attribute from a framework request/object."""
-    return getattr(obj, name, default)
+def request_room(request: Any, default: str) -> str:
+    """Read ``request.room`` from a LiveKit room-API request, falling back to ``default``."""
+    return str(getattr(request, "room", None) or default)
+
+
+def request_identity(request: Any) -> Any:
+    """Read ``request.identity`` from a LiveKit participant-removal request."""
+    return getattr(request, "identity", None)
+
+
+def sip_transfer_fields(request: Any) -> dict[str, Any]:
+    """Read the room, participant, and destination fields from a LiveKit SIP transfer request."""
+    return {
+        "room": getattr(request, "room_name", ""),
+        "participant": getattr(request, "participant_identity", ""),
+        "transfer_to": getattr(request, "transfer_to", ""),
+    }
+
+
+def set_supplied_finalizer(sink: Any, finalizer: Callable[[int], Any]) -> None:
+    """Attach a supplied-audio finalizer callback to ``sink`` if it supports one."""
+    setter = getattr(sink, "set_supplied_finalizer", None)
+    if callable(setter):
+        setter(finalizer)
+
+
+def wrap_session_update_options(
+    session: Any, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
+) -> None:
+    """Wrap ``session.update_options`` on a LiveKit session instance when present."""
+    orig = getattr(session, "update_options", None)
+    if callable(orig):
+        setattr(session, "update_options", make_wrapper(orig))  # noqa: B010 - instance wrapper
+
+
+def wrap_session_aclose(
+    session: Any, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
+) -> None:
+    """Wrap ``session.aclose`` on a LiveKit session instance when present."""
+    orig = getattr(session, "aclose", None)
+    if callable(orig):
+        setattr(session, "aclose", make_wrapper(orig))  # noqa: B010 - instance wrapper
+
+
+def wrap_session_update_agent(
+    session: Any, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
+) -> None:
+    """Wrap ``session.update_agent`` on a LiveKit session instance."""
+    orig = getattr(session, "update_agent", None)
+    if callable(orig):
+        setattr(session, "update_agent", make_wrapper(orig))  # noqa: B010 - instance wrapper
+
+
+def wrap_session_say(
+    session: Any, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
+) -> None:
+    """Wrap ``session.say`` on a LiveKit session instance when present."""
+    orig = getattr(session, "say", None)
+    if callable(orig):
+        setattr(session, "say", make_wrapper(orig))  # noqa: B010 - instance wrapper
+
+
+def wrap_session_events(
+    session: Any,
+    make_register: Callable[[Callable[..., Any]], Callable[..., Any]],
+    make_off: Callable[[Callable[..., Any]], Callable[..., Any]],
+) -> None:
+    """Wrap ``session.on``, ``session.once``, and ``session.off`` on a LiveKit session instance."""
+    session.on = make_register(session.on)
+    session.once = make_register(session.once)
+    session.off = make_off(session.off)
+
+
+def wrap_agent_update_tools(
+    agent: lk.Agent, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
+) -> None:
+    """Wrap ``agent.update_tools`` once, marking the wrapper as witnessed."""
+    if is_witnessed(agent.update_tools):
+        return
+    wrapped = make_wrapper(agent.update_tools)
+    mark_witnessed(wrapped, None)
+    setattr(agent, "update_tools", wrapped)  # noqa: B010 - instance wrapper
+
+
+def set_agent_hook(agent: lk.Agent, hook_name: str, hook: Callable[..., Any]) -> None:
+    """Bind a wrapped lifecycle or node hook onto a LiveKit ``Agent`` instance."""
+    setattr(agent, hook_name, hook)
 
 
 def clear_agent_provider(agent: lk.Agent, option: str) -> None:

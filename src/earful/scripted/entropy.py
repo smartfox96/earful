@@ -119,14 +119,22 @@ def _restore_newly_imported(
 
 
 @contextlib.contextmanager
-def patch_entropy(now_fn: Callable[[], float | None], *, seed: int | None = None) -> Iterator[None]:
-    """Patch ``datetime.datetime`` and (when seeded) ``uuid.uuid4`` / ``secrets`` across
-    both the standard library modules and direct-import bindings in loaded app modules."""
+def patch_entropy(
+    now_fn: Callable[[], float | None],
+    *,
+    seed: int | None = None,
+    patch_datetime: bool = True,
+) -> Iterator[None]:
+    """Patch ``datetime.datetime`` (when ``patch_datetime``) and (when seeded) ``uuid.uuid4`` /
+    ``secrets`` across both the standard library modules and direct-import bindings."""
     global _ACTIVE_NOW, _ACTIVE_RNG
     prev_now, prev_rng = _ACTIVE_NOW, _ACTIVE_RNG
-    _ACTIVE_NOW = now_fn
+    if patch_datetime:
+        _ACTIVE_NOW = now_fn
     _ACTIVE_RNG = random.Random(seed) if seed is not None else None
-    replacements: list[tuple[object, object]] = [(_REAL_DATETIME, _VirtualDatetime)]
+    replacements: list[tuple[object, object]] = (
+        [(_REAL_DATETIME, _VirtualDatetime)] if patch_datetime else []
+    )
     if seed is not None:
         replacements.extend(
             [
@@ -139,16 +147,19 @@ def patch_entropy(now_fn: Callable[[], float | None], *, seed: int | None = None
     before_modules = set(sys.modules)
     try:
         with contextlib.ExitStack() as stack:
-            stack.enter_context(mock.patch.object(datetime, "datetime", _VirtualDatetime))
+            if patch_datetime:
+                stack.enter_context(mock.patch.object(datetime, "datetime", _VirtualDatetime))
             if seed is not None:
                 stack.enter_context(mock.patch.object(uuid, "uuid4", _virtual_uuid4))
                 stack.enter_context(mock.patch.object(secrets, "choice", _virtual_choice))
                 stack.enter_context(mock.patch.object(secrets, "token_bytes", _virtual_token_bytes))
                 stack.enter_context(mock.patch.object(secrets, "token_hex", _virtual_token_hex))
-            _rebind_module_globals(stack, replacements)
+            if replacements:
+                _rebind_module_globals(stack, replacements)
             yield
     finally:
-        _restore_newly_imported(before_modules, replacements)
+        if replacements:
+            _restore_newly_imported(before_modules, replacements)
         _ACTIVE_NOW, _ACTIVE_RNG = prev_now, prev_rng
 
 

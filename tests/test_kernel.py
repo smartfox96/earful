@@ -56,7 +56,7 @@ def _run_stub(*, hangup=None, early=False, contracts=None, leaves=False):
 
     @asynccontextmanager
     async def build(case, context):
-        script = Recognition(case.speeches, chronological=True)
+        script = Recognition(case.speeches)
         reply = Activity()
         completed = asyncio.get_running_loop().create_future()
 
@@ -206,7 +206,7 @@ def test_timed_parties_deliver_their_events_without_framework_scheduling():
     ]
 
     async def deliver():
-        script = Recognition([speech], chronological=True)
+        script = Recognition([speech])
         assert not script.quiet()
         events = [(e.text, e.final, now_us()) async for e in script.events(0)]
         assert script.quiet() and script.last_us == 500_000
@@ -261,7 +261,7 @@ def test_a_transcript_goes_to_each_recognizer_that_heard_its_speech_end_and_none
     speeches = [UserSpeech(0, 1.0, "first words"), UserSpeech(2.5, 3.0, "second words")]
 
     async def deliver():
-        script = Recognition(speeches, chronological=True)
+        script = Recognition(speeches)
         sent = []
 
         async def send(listener, event):

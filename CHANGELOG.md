@@ -24,8 +24,9 @@ formats have versions of their own
     in place.
 - **Realtime speech-to-speech support.** Unmodified entrypoints using LiveKit
   `RealtimeModel` or Pipecat `OpenAIRealtimeLLMService` run against Earful's in-process
-  realtime server (`ScriptedRealtimeServer`), emitting stamped audio, server-VAD events
-  and `realtime.truncated` events checked for truncation accuracy under M1.
+  realtime server (`ScriptedRealtimeServer`), emitting stamped audio, server-VAD events,
+  `user.transcript_interim` events, and `realtime.truncated` events checked for truncation
+  accuracy under M1.
 
 ### Contracts and oracles
 
@@ -65,7 +66,7 @@ formats have versions of their own
 - **Differential search (`diff`, `compare_ledgers`, `diff_runs`, `diff_environments`,
   `earful diff`).** Compares two scenarios, two ledgers, or one scenario across two Python
   environments (`--env-a` / `--env-b`) on `effects`, `spoken`, `liveness`, `verdicts`, and
-  `memory`, shrinking the first divergence.
+  `memory` (with `fault_profile` / `--fault-profile`), shrinking the first divergence.
 
 ### Search, provider fidelity and lifecycle faults
 
@@ -80,14 +81,15 @@ formats have versions of their own
   realtime.
 - **Provider fidelity and adapter parity.**
   - Unified tool-offer validation (`tool_choice`, `parallel_tool_calls`, advertised schemas)
-    and deterministic token usage (`llm.response.usage` at `schema_minor` 1, framework usage
+    and deterministic token usage (`llm.response.usage`, framework usage
     metrics and realtime `response.done.usage`) across LiveKit and Pipecat, cascade and
     realtime.
   - Sub-threshold VAD burst filtering, 50 ms frame-step VAD inference ticks, and L2
     interruption-point clamping at `vad_start`.
   - Progressive cumulative mid-speech STT interims delivered in strict chronological order.
-  - Paced 20 ms voice chunk streaming (`Case.tts_synthesis_rate`, default `2.0`, recording
-    optional `providers.tts.chunk_interval_us`), plus LiveKit `session.say(..., audio=...)`
+  - Paced 20 ms voice chunk streaming (`Case.tts_synthesis_rate`, default `2.0`,
+    round-tripped in `earful.case/1` when non-default and recording optional
+    `providers.tts.chunk_interval_us`), plus LiveKit `session.say(..., audio=...)`
     supplied-audio tracking (`tts.synthesized.supplied_audio`) without relaxing `StampReader`.
   - Pipecat `result_callback(None)` silence parity, cancelled tool-call error attribution,
     final-chunk clear completion handling, and LiveKit `session.aclose` refusal inside a

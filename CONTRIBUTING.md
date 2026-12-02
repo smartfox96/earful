@@ -154,11 +154,11 @@ data. `tests/test_core_boundary.py` fails if a module there imports `livekit`, `
 or either Earful adapter. The same rule covers `src/earful/scripted/`. Neither adapter
 imports the other or the other's framework. Shared code reaches an adapter through its public
 case and result types, scenario or ports. Each adapter keeps private SDK fields,
-release-specific imports and attribute defaults in its own `seams.py`.
+release-specific imports and attribute defaults in its own `seams.py` or `seams/` package.
 
 **Module budgets.** New modules have a 500-line limit. The two harnesses and the
 kernel's run module have a 150-line limit, and its ports have a 100-line limit.
-Only `earful/cli.py` and `earful/core/html.py` are exempt. The import, seam and size
+Only `earful/core/html.py` is exempt. The import, seam and size
 checks live in `tests/test_core_boundary.py`. Exercise the shared lifecycle and party
 schedules in `tests/test_kernel.py` with the bare interpreter.
 

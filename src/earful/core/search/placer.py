@@ -157,7 +157,10 @@ def explore(
         from ..metamorphic import metamorphic as run_metamorphic
 
         rels = RELATIONS if metamorphic is True else tuple(metamorphic)
-        m_report = run_metamorphic(case, runner, relations=rels, max_runs=max_runs, wait_us=wait_us)
+        remaining = None if max_runs is None else max(0, max_runs - runner.runs)
+        m_report = run_metamorphic(
+            case, runner, relations=rels, max_runs=remaining, wait_us=wait_us
+        )
         found.metamorphic = m_report
         for mf in m_report.failures:
             fail_case = mf.minimal or mf.case or case

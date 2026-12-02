@@ -49,14 +49,15 @@ The adapter defines which settings exist. The LiveKit adapter has
 `seconds_per_letter_us`, `tts_ttfb_us`, `vad_min_speech_us`, `vad_min_silence_us`,
 `min_interruption_duration_us`, `false_interruption_timeout_us`,
 `min_endpointing_delay_us`, `max_endpointing_delay_us`, `drain_delay_us`,
-`drain_timeout_us`, `backend_mode` and `sink_can_pause`. It refuses any other name and
+`drain_timeout_us`, `backend_mode`, `sink_can_pause` and optional `tts_synthesis_rate`
+(omitted when at its default `2.0`). It refuses any other name and
 any value of the wrong kind. `scenario.default(reference)` gives the case as its author
 wrote it; `scenario.describe(case, reference)` gives the data of a `Case` built in Python;
 and running a case from its data gives the same ledger, byte for byte, as running it
 directly.
 
 The Pipecat adapter shares `seconds_per_letter_us`, `tts_ttfb_us`, `drain_delay_us`,
-`drain_timeout_us` and `backend_mode`. Its turn settings are `vad_start_us`, `vad_stop_us`,
+`drain_timeout_us`, `backend_mode` and optional `tts_synthesis_rate`. Its turn settings are `vad_start_us`, `vad_stop_us`,
 `user_speech_timeout_us` and `user_turn_stop_timeout_us`. Its voice accepts
 `tts_word_timestamps` as a boolean. [Pipecat scenarios](pipecat.md)
 

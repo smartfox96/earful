@@ -32,7 +32,6 @@ from provider_traces import (
     normalize_vad_trace,
 )
 
-from earful import ContextPolicy
 from earful.core.ledger import Ledger
 from earful.core.timebase import to_us
 from earful.pipecat import (
@@ -176,7 +175,6 @@ def test_pipecat_realtime_matches_canonical_trace(monkeypatch):
             )
             .otherwise(say="One moment.", call=("create_booking", {"guests": 2})),
             intents=[Intent("book-table", tools=("create_booking",))],
-            context_policy=ContextPolicy(allow_synthetic_turns=True),
         )
     )
     assert res.report.valid
@@ -185,6 +183,7 @@ def test_pipecat_realtime_matches_canonical_trace(monkeypatch):
         ("user.vad_start", "user.vad_end", "user.transcript_final", "llm.response"),
         kinds,
     )
+    assert any(e["kind"] == "user.transcript_interim" for e in res.events)
     assert any(e["kind"] == "tool.returned" for e in res.events)
     assert any(e["kind"] == "realtime.truncated" for e in res.events)
     resps = [e["data"] for e in res.events if e["kind"] == "llm.response"]
@@ -203,5 +202,15 @@ def test_pipecat_realtime_matches_canonical_trace(monkeypatch):
     assert any(m.get("type") == "response.create" for m in sent)
     truncates = [m for m in sent if m.get("type") == "conversation.item.truncate"]
     assert truncates and any(int(m.get("audio_end_ms", 0)) > 0 for m in truncates)
+    # Server transcription deltas are incremental suffixes whose concatenation has no duplication.
+    deltas_by_item: dict[str, list[str]] = {}
+    for msg in bridges[0].received_messages:
+        if msg.get("type") == "conversation.item.input_audio_transcription.delta":
+            deltas_by_item.setdefault(str(msg.get("item_id")), []).append(str(msg.get("delta", "")))
+    multi = [parts for parts in deltas_by_item.values() if len(parts) >= 2]
+    assert multi
+    joined = "".join(multi[0])
+    assert "Book a table for two.".startswith(joined) and "BookBook" not in joined
     assert res.report.results["A2"].outcome == "pass"
     assert res.report.results["A3"].outcome == "pass"
+    assert res.report.results["M2"].outcome == "pass"

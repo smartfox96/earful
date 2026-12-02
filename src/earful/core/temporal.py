@@ -36,6 +36,7 @@ class _Always(Formula):
 
     def _collect(self, trace: Trace, start: int) -> list[Witness]:
         failures: list[Witness] = []
+        is_implies = isinstance(self.inner, _Implies)
         if isinstance(self.inner, _Implies):
             candidates = [i for i in trace.matches(self.inner.trigger) if i >= start]
         else:
@@ -44,11 +45,12 @@ class _Always(Formula):
         for idx in candidates:
             res = self.inner.eval_at(trace, idx)
             if not res.ok:
-                tail = res.seqs[1:] if len(res.seqs) > 1 else ()
-                if tail and tail in seen_tails:
-                    continue
-                if tail:
-                    seen_tails.add(tail)
+                if not is_implies:
+                    tail = res.seqs[1:] if len(res.seqs) > 1 else ()
+                    if tail and tail in seen_tails:
+                        continue
+                    if tail:
+                        seen_tails.add(tail)
                 failures.append(res)
         return failures
 

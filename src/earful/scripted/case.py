@@ -163,11 +163,17 @@ def check_case(case: Case) -> None:
             raise ValueError("fault.nth must be an integer")
         if fault.of not in ALL_FAULT_KINDS:
             raise ValueError(f"unknown fault {fault.of!r}; choose from {list(ALL_FAULT_KINDS)}")
-        if fault.nth < 1 or rules.wrong_wait(fault.of, fault.seconds):
+        if fault.nth < 1:
+            raise ValueError(f"fault {fault.of} #{fault.nth}: nth counts from 1")
+        if rules.wrong_wait(fault.of, fault.seconds):
+            if fault.seconds is not None:
+                raise ValueError(
+                    f"fault {fault.of} #{fault.nth}: {fault.of} takes no wait/delay in seconds "
+                    "(an error does not)"
+                )
             raise ValueError(
-                f"fault {fault.of} #{fault.nth}: nth counts from 1; timeout, drop and "
-                "provider faults take how long the caller waits or the fault's delay, "
-                "and an error does not"
+                f"fault {fault.of} #{fault.nth}: {fault.of} requires a wait/delay in seconds "
+                "(how long the caller waits, or the fault's delay)"
             )
         scope = rules.fault_scope(fault.of)
         if rules.repeated((scope, fault.nth), faulted):
