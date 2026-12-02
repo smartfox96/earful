@@ -311,3 +311,129 @@ def test_the_microphone_carries_the_users_voice_only_while_a_speech_lasts():
 
     # The frames from 0.50 s up to the one that holds the end at 1.00 s.
     assert run_virtual(voiced) == list(range(10, 21))
+
+
+def test_tts_synthesis_rate_pacing_faults_and_supplied_audio_barge_in():
+    from earful.livekit import Fault, ScriptedModel
+
+    def _make(**kwargs):
+        return Case(
+            "pacing",
+            lambda: lk.Agent(instructions="help"),
+            [UserSpeech(0.5, 1.5, "Hi.")],
+            ScriptedModel().otherwise(say=LONG_REPLY),
+            **kwargs,
+        )
+
+    res_default = run_case(_make())
+    assert "chunk_interval_us" not in res_default.events[0]["data"]["scenario"]["providers"]["tts"]
+    assert not any(e["kind"] == "playout.paused" for e in res_default.events)
+    synth_default = next(e for e in res_default.events if e["kind"] == "tts.synthesized")
+    play_default = next(e for e in res_default.events if e["kind"] == "playout.started")
+
+    res_slow = run_case(_make(tts_synthesis_rate=1.0))
+    assert res_slow.events[0]["data"]["scenario"]["providers"]["tts"]["chunk_interval_us"] == 20_000
+    assert not any(e["kind"] == "playout.paused" for e in res_slow.events)
+    synth_slow = next(e for e in res_slow.events if e["kind"] == "tts.synthesized")
+    play_slow = next(e for e in res_slow.events if e["kind"] == "playout.started")
+    assert play_slow["t_us"] == play_default["t_us"]
+    assert synth_slow["t_us"] > synth_default["t_us"]
+
+    res_burst = run_case(_make(faults=[Fault("tts.burst", 1)]))
+    synth_burst = next(e for e in res_burst.events if e["kind"] == "tts.synthesized")
+    assert synth_burst["t_us"] < synth_default["t_us"]
+    assert any(
+        e["kind"] == "provider.fault_injected"
+        and e["source"] == "world"
+        and e["data"] == {"of": "tts.burst", "nth": 1, "us": None}
+        for e in res_burst.events
+    )
+
+    res_stall = run_case(_make(faults=[Fault("tts.stall", 1, 0.4)]))
+    synth_stall = next(e for e in res_stall.events if e["kind"] == "tts.synthesized")
+    assert synth_stall["t_us"] >= synth_default["t_us"] + 350_000
+    assert any(
+        e["kind"] == "provider.fault_injected"
+        and e["source"] == "world"
+        and e["data"] == {"of": "tts.stall", "nth": 1, "us": 400_000}
+        for e in res_stall.events
+    )
+
+    class _InterruptibleRecordedGreeting(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="greet with supplied audio")
+
+        async def on_enter(self) -> None:
+            async def _frames():
+                frame = rtc.AudioFrame(
+                    data=b"\x00\x00" * 480,
+                    sample_rate=24_000,
+                    num_channels=1,
+                    samples_per_channel=480,
+                )
+                for _ in range(300):  # 6.0 s of 20 ms frames
+                    yield frame
+                    await asyncio.sleep(0.02)
+
+            self.session.say(
+                "Welcome to our downtown restaurant reservation desk, please stay on the "
+                "line while our host prepares your dining table.",
+                audio=_frames(),
+            )
+
+    case_supplied = Case(
+        "supplied_barge_in",
+        _InterruptibleRecordedGreeting,
+        [UserSpeech(0.25, 1.25, "Skip the intro.")],
+        ScriptedModel().otherwise(say="Right away."),
+    )
+    res_sup = run_case(case_supplied)
+    assert res_sup.report.valid
+    assert res_sup.report.results["L2"].outcome == "pass"
+    assert res_sup.report.results["M1"].outcome == "pass"
+    assert res_sup.events[-1]["data"]["stamp_errors"] == 0
+    synths = [e["data"] for e in res_sup.events if e["kind"] == "tts.synthesized"]
+    assert synths[0].get("supplied_audio") is True
+    playouts = [e["data"] for e in res_sup.events if e["kind"] == "playout.finished"]
+    assert playouts[0]["interrupted"] is True
+    assert playouts[0]["utterances"] == [synths[0]["utterance"]]
+    # Interrupted at ~0.75 s into an 18-word 6.0 s clip: only ~1-3 words played, not half.
+    assert 1 <= len(playouts[0]["words_played"]) <= 3
+
+
+def test_sink_preserves_arrival_order_when_mixing_synthesized_and_supplied_audio():
+    from earful.livekit.sink import ClockedSink
+    from earful.livekit.voice import SUPPLIED_AUDIO_KEY
+
+    async def main():
+        ledger = Ledger(now_us, run="test")
+        tts = StampedTTS(ledger, Replies())
+        sink = ClockedSink(ledger, tts.table)
+        sink.set_supplied_finalizer(tts.finalize_supplied)
+
+        # Utterance 1 (synthesized), Utterance 2 (supplied), Utterance 3 (synthesized)
+        s1 = tts._begin(None)
+        pcm1 = s1.render("hello")
+        s1.finish()
+        rec2 = tts.begin_supplied(["welcome aboard"])
+        rec2.total_samples = 4800
+        rec2.exhausted = True
+        s3 = tts._begin(None)
+        pcm3 = s3.render("ready")
+        s3.finish()
+
+        await sink.capture_frame(rtc.AudioFrame(pcm1, 24_000, 1, len(pcm1) // 2))
+        sup_frame = rtc.AudioFrame(
+            b"\x00\x00" * 4800, 24_000, 1, 4800, userdata={SUPPLIED_AUDIO_KEY: (rec2.number, 4800)}
+        )
+        await sink.capture_frame(sup_frame)
+        await sink.capture_frame(rtc.AudioFrame(pcm3, 24_000, 1, len(pcm3) // 2))
+        sink.flush()
+        await asyncio.sleep(2.0)
+        return ledger.events, sink.stamp_errors
+
+    events, stamp_errors = run_virtual(main)
+    assert stamp_errors == 0
+    finished = next(e["data"] for e in events if e["kind"] == "playout.finished")
+    assert finished["utterances"] == [1, 2, 3]
+    assert finished["text_played"] == "hello welcome aboard ready"

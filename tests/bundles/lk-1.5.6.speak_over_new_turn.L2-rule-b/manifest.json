@@ -1,10 +1,10 @@
 {
   "clock": "virtual",
   "environment": {
-    "earful": "0.3.1",
+    "earful": "0.3.3",
     "livekit": "1.1.5",
     "livekit-agents": "1.5.6",
-    "packages": "2b20b417f5ace6b900e8e07ec649a017d537be83c834b7a19e1a14c86e48c450",
+    "packages": "57ab401e7488a6b75cec7408249ecbfeba5e28f00a6c5455c91436b7bd11dd89",
     "platform": "Darwin-arm64",
     "python": "3.13.12"
   },
@@ -18,23 +18,23 @@
     "version": "1.5.6"
   },
   "minimal": {
-    "case_digest": "7df06a1a2f2bb64100804f8799c873bf8e7d38ef454e8b42d84e38396ca58076",
+    "case_digest": "ecfc736cfca7dfacbcfe73052bd6dcae607995710159f665a97a86ac7fe9dbca",
     "delays": 0,
     "faults": 0,
     "findings": [
-      "segment 1 started 268000 us after the user took the floor"
+      "segment 1 started 118000 us after the user took the floor"
     ],
-    "hash": "235cc8a597f43919d4a7eba0a0ed4bdec1397ab05702d21dbc1f3db249a1f947",
+    "hash": "d6ea35bee2c68a8a09226b10e2aabef266a8e35fa6b535b15ebfce05af6ea552",
     "speeches": 2
   },
   "original": {
-    "case_digest": "102b6223f7c4a410b098fc53d4a2b12d4752c9580a1063070cc0bb96e37f714f",
+    "case_digest": "fa50330e4becc3b4d3b3ac8894e03e3a8749f7187a2cc51231df8daf04fe87bb",
     "delays": 1,
     "faults": 0,
     "findings": [
-      "segment 1 started 250000 us after the user took the floor"
+      "segment 1 started 100000 us after the user took the floor"
     ],
-    "hash": "0d7aed083a85713a7f86eb87a0c8247698d403ccb5bf705e894487690059b7cc",
+    "hash": "251d0b4b4b0f1d7245fe22b45267411136068b3720c571786e10aa9587eb9b49",
     "speeches": 2
   },
   "predicate": {
@@ -44,7 +44,7 @@
   "reduction": {
     "complete": true,
     "differences": [],
-    "runs": 56,
+    "runs": 49,
     "steps": [
       "kept 0 of 1 differences from the author's scenario"
     ]
@@ -53,29 +53,29 @@
     "distinct_hashes": 1,
     "repeats": 3
   },
-  "scenario_digest": "07d47d9d9aab4c2916303a52e07687b205d3d049914410787b70a60583578429",
+  "scenario_digest": "6ea05b2de14e7a506120d942c94a55d05beac1d707b8c74176a72933857bcb11",
   "schema": "earful.bundle/1",
   "schema_minor": 1,
   "windows": [
     {
       "hi_end": "passes",
-      "hi_us": 681000,
+      "hi_us": 611000,
       "instant": false,
       "lo_end": "passes",
-      "lo_us": 233000,
+      "lo_us": 383000,
       "resolution_us": 1000,
       "variable": "speech.position 0",
-      "width_us": 448000
+      "width_us": 228000
     },
     {
       "hi_end": "passes",
-      "hi_us": 3467000,
+      "hi_us": 3317000,
       "instant": false,
       "lo_end": "passes",
-      "lo_us": 3019000,
+      "lo_us": 3089000,
       "resolution_us": 1000,
       "variable": "speech.position 1",
-      "width_us": 448000
+      "width_us": 228000
     }
   ]
 }

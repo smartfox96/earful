@@ -163,6 +163,7 @@ def test_pipecat_provider_fault_stt_trailing_interim_red_and_green():
 def test_pipecat_provider_fault_tts_drop_word_events_red_and_green():
     # Red: dropping word timestamps after 0.1s causes M1 failure on interrupted speech.
     red = barge_in()
+    red.speeches[1] = UserSpeech(start=5.5, end=6.5, transcript="Stop.")
     red.faults.append(Fault("tts.drop_word_events", 1, 0.1))
     res_red = run_case(red)
     assert any(
@@ -174,6 +175,7 @@ def test_pipecat_provider_fault_tts_drop_word_events_red_and_green():
 
     # Green control: full word timestamps pass M1 cleanly.
     green = barge_in()
+    green.speeches[1] = UserSpeech(start=5.5, end=6.5, transcript="Stop.")
     res_green = run_case(green)
     assert res_green.report.results["M1"].outcome == "pass"
 

@@ -141,10 +141,18 @@
               "backend.drop",
               "stt.trailing_interim",
               "stt.revise",
+              "llm.stall",
+              "llm.cancelled_stream",
+              "llm.tool_only",
               "tts.drop_word_events",
+              "tts.burst",
+              "tts.stall",
               "tts.reconnect_delay",
               "turn.early_eou",
-              "turn.late_eou"
+              "turn.late_eou",
+              "user.mid_speech_hangup",
+              "client.duplicate_write",
+              "session.close_with_write_pending"
             ],
             "description": "backend.*: backend write rejection, timeout, or drop. stt.*: trailing interim or revised final transcript. tts.*: dropped word alignment events or reconnection stall. turn.*: early or late end-of-turn perturbation."
           },

@@ -17,4 +17,3 @@ def case() -> Case:
 
 
 SHOULD = judged(L2="pass")
-DEFECT = judged(L2="rule a")  # the interruption point falls before the detector reports speech

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from bisect import bisect_right
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from pipecat.frames.frames import (
@@ -49,16 +50,25 @@ class ClockedOutput(BaseOutputTransport):
     transport one chunk at a time and waits for the write to return. A chunk plays for
     its own length here, and what was written is what was heard."""
 
-    def __init__(self, ledger: Ledger, table: StampTable, *, late_us: int = 0) -> None:
+    def __init__(
+        self,
+        ledger: Ledger,
+        table: StampTable,
+        *,
+        late_us: int = 0,
+        is_utterance_open: Callable[[int], bool] | None = None,
+    ) -> None:
         super().__init__(
             TransportParams(
                 audio_out_enabled=True,
                 audio_out_sample_rate=SAMPLE_RATE,
+                audio_out_10ms_chunks=2,
                 audio_out_end_silence_secs=0,
             )
         )
         self._ledger, self._table = ledger, table
         self._late_us = late_us  # how late a write may come and still join the audio before it
+        self._is_utterance_open = is_utterance_open or (lambda _u: False)
         self.set_table(table)
 
     def set_table(self, table: StampTable) -> None:
@@ -101,7 +111,7 @@ class ClockedOutput(BaseOutputTransport):
             if segment is not None:
                 segment.cleared = True
                 if not self._writing:
-                    self._finish(segment, interrupted=True)
+                    self._finish(segment, interrupted=True, after_clear=True)
         elif isinstance(frame, TTSStoppedFrame):
             self._ledger.append(
                 "sink", "sink.flush", segment=self._segment.number if self._segment else None
@@ -118,7 +128,11 @@ class ClockedOutput(BaseOutputTransport):
             and self._segment is not None
             and not self._writing
         ):
-            self._finish(self._segment, interrupted=self._segment.cleared)
+            self._finish(
+                self._segment,
+                interrupted=self._segment.cleared,
+                after_clear=self._segment.cleared,
+            )
         await super().push_frame(frame, direction)
 
     async def write_audio_frame(self, frame: OutputAudioRawFrame) -> bool:
@@ -156,21 +170,30 @@ class ClockedOutput(BaseOutputTransport):
             elapsed = max(0, self._ledger.now_us() - start)
             segment.heard += min(len(samples), elapsed * SAMPLE_RATE // US_PER_SECOND)
         if segment.cleared:
-            self._finish(segment, interrupted=True)
+            self._finish(segment, interrupted=True, after_clear=True)
         return True
 
-    def _finish(self, segment: _Segment, *, interrupted: bool) -> None:
+    def _finish(self, segment: _Segment, *, interrupted: bool, after_clear: bool = False) -> None:
         self._take(segment, self._reader.end())
         self._altered += words_altered(segment.runs, self._table)
         played, ended, cut, cut_samples = words_heard(segment.runs, segment.heard, self._table)
         heard = [*played, *([] if cut is None else [cut])]
+        utterances = list(dict.fromkeys(self._table.words[s]["utterance"] for s in heard))
+        if interrupted and after_clear and cut is None and segment.heard == segment.pushed:
+            utt_stamps = {s for s, w in self._table.words.items() if w["utterance"] in utterances}
+            if (
+                utt_stamps
+                and utt_stamps <= set(played)
+                and not any(self._is_utterance_open(u) for u in utterances)
+            ):
+                interrupted = False
         self._ledger.append(
             "sink",
             "playout.finished",
             segment=segment.number,
             interrupted=interrupted,
             audible=True,
-            utterances=list(dict.fromkeys(self._table.words[s]["utterance"] for s in heard)),
+            utterances=utterances,
             position_us=_duration(segment.heard),
             pushed_us=_duration(segment.pushed),
             words_played=played,

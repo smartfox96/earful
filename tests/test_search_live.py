@@ -31,8 +31,9 @@ FIX_3702 = (1, 6, 6)
 FIX_5509 = (1, 5, 7)
 
 SLOW_TO_STOP = Predicate("L2", "rule a")
-# A search of the host's reply also meets livekit/agents#5509 on the releases that have it.
-KNOWN_ON_THIS_RELEASE = ["L2/rule b"] if VERSION < FIX_5509 else []
+# A search of the host's reply also meets livekit/agents#5509 on the releases that have it,
+# and LiveKit's unaligned text synchronizer lags 1.08 s behind paced streaming TTS near 8.47 s.
+KNOWN_ON_THIS_RELEASE = ["L2/rule b", "M1/rule 2"] if VERSION < FIX_5509 else ["M1/rule 2"]
 STOP = Variable("speech.position", 1)
 REPLY_STARTS_US = 3_200_000  # the long reply's first audio, in every release
 

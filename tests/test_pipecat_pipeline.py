@@ -122,7 +122,7 @@ def options(result):
 
 
 def timeline(result):
-    return [(e["t_us"], e["kind"]) for e in result.events[1:]]
+    return sorted((e["t_us"], e["kind"]) for e in result.events[1:])
 
 
 @pytest.mark.parametrize("wrap", [list, Pipeline], ids=["a list", "a Pipeline"])
@@ -248,7 +248,8 @@ def test_the_default_start_strategies_run_and_a_late_transcript_starts_a_turn():
     def default():
         return turns(start=[VADUserTurnStartStrategy(), TranscriptionUserTurnStartStrategy()])
 
-    # Pipecat ends the turn 5 s after the VAD's stop. The first words come at 6.75 s.
+    # Pipecat ends the turn 5 s after the VAD's stop. Progressive interims begin at 0.35 s
+    # and the final transcript arrives late at 12.75 s, starting a second turn.
     late = pc.UserSpeech(0.25, 0.75, "What is on the menu?", stt_delay=12.0)
 
     def run(pipeline):
@@ -264,7 +265,7 @@ def test_the_default_start_strategies_run_and_a_late_transcript_starts_a_turn():
         "VADUserTurnStartStrategy, TranscriptionUserTurnStartStrategy"
     )
     assert on_the_vad == [450_000]
-    assert on_either == [450_000, 6_750_000, 12_750_000]
+    assert on_either == [350_000, 12_750_000]
     result.assert_contracts()
 
 

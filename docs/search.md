@@ -36,7 +36,7 @@ without touching code.
 | `speeches` | The scripted user's speeches, in order of their start. Per speech: `start_us`, `end_us`, `transcript` (empty for noise), `stt_delay_us`, `expects_reply` (null: yes, unless noise or a backchannel), `backchannel`, `retires` |
 | `hangup_us` | When the user hangs up, as an offset from the origin, or null if they stay. The session is closed at that time |
 | `delays` | Provider delays declared as data, each in place of what the scenario's code would ask for. Per delay: `of` (`llm.ttft`, `llm.duration`, `tts.ttfb` or `backend.latency`), `nth` (which model call, utterance or backend request, from 1) and `us` |
-| `faults` | Faults declared as data, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`, or provider faults `stt.trailing_interim`, `stt.revise`, `tts.drop_word_events`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error` and optional for `tts.drop_word_events`) |
+| `faults` | Faults declared as data, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error`, `llm.tool_only` and `tts.burst`; optional for `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`) |
 | `settings` | Timing and provider settings, by name. Times are integer microseconds |
 | `contracts` | Contract id to the policy values declared for it, as in the ledger header |
 
@@ -105,21 +105,34 @@ A write's outcome does not depend on its caller. It is scheduled when the write 
 requested, and a tool that is cancelled while it waits has still written. A backend that
 abandons a write when its caller goes away is the `backend.drop` fault on that write.
 
-**Provider faults** (profile `providers`; combined with backend faults in `all`):
+**Provider faults** (profile `providers`; combined with backend and lifecycle faults in `all`):
 
 | Fault | Occurrence (`nth`) | What the provider does |
 | --- | --- | --- |
 | `stt.trailing_interim` | Speech | Emits an extra interim transcript after speech ends, delayed by `us` |
 | `stt.revise` | Speech | Emits an initial transcript then revises the final transcript after `us` |
+| `llm.stall` | Model call | Pauses generation by `us` after the first token |
+| `llm.cancelled_stream` | Model call | Truncates the model stream mid-reply and drops tool calls |
+| `llm.tool_only` | Model call | Strips spoken text from a call that also invokes tools |
 | `tts.drop_word_events` | Utterance | Drops word alignment / timestamp callbacks from the scripted voice |
-| `tts.reconnect_delay` | Utterance | Stalls synthesis by `us` before emitting audio, modeling a provider reconnect |
+| `tts.burst` | Utterance | Releases all synthesized audio at `ttfb_us` with no inter-chunk pacing |
+| `tts.stall` | Utterance | Pauses audio synthesis by `us` after the first 20 ms chunk |
+| `tts.reconnect_delay` | Reconnect | Stalls synthesis by `us` before resuming after an interruption |
 | `turn.early_eou` | Turn | Signals end-of-turn `us` early |
 | `turn.late_eou` | Turn | Delays end-of-turn detection by `us` |
 
-Each provider fault records a `provider.fault_injected` event in the ledger when it fires.
-Pass `fault_profile="providers"` or `fault_profile="all"` to `explore` (or
-`--fault-profile providers` / `--fault-profile all` to `earful search`) to include them
-without listing every fault name.
+**Lifecycle faults** (profile `lifecycle`; combined with backend and provider faults in `all`):
+
+| Fault | Occurrence (`nth`) | What the lifecycle does |
+| --- | --- | --- |
+| `user.mid_speech_hangup` | Speech | Hangs up during speech `nth` (at midpoint when `us` is null, or clamped offset `us`) |
+| `client.duplicate_write` | Write | Sends a synthetic duplicate of primary write `nth` after `us` (or 0) with the same payload and key |
+| `session.close_with_write_pending` | Write | Extends write `nth` latency past close and closes the session after `us` (default 50 ms) while the write is still in flight |
+
+Each provider and lifecycle fault records a `provider.fault_injected` event in the ledger
+when it fires. Pass `fault_profile="providers"`, `"lifecycle"`, or `"all"` to `explore`
+(or `--fault-profile providers` / `--fault-profile lifecycle` / `--fault-profile all` to
+`earful search`) to include them without listing every fault name.
 
 ### Hangup
 
@@ -267,7 +280,7 @@ says what it is about to run. `earful search` prints it on standard error, and
 `explore(..., planned=print)` hands it to a function. For the README's booking example:
 
 ```
-earful: 736 cases (733 placements of a time, and the faults); 732 to run, after 6 run(s) to find them. Measuring where each failure starts and ends takes more runs
+earful: 774 cases (805 placements of a time, and the faults); 770 to run, after 6 run(s) to find them. Measuring where each failure starts and ends takes more runs
 ```
 
 `max_runs`, `--max-runs N` on the command line, is a budget. The runs that read the
@@ -570,10 +583,11 @@ the one way they change.
   passes. A failure that stops and starts again is several windows, found from several
   candidates.
 - **The reduced case is 1-minimal.** A smaller failing case may exist.
-- **Fault scope.** Backend writes can fail, time out or be dropped, providers can inject
-  STT interim/revision, TTS alignment/reconnect and early/late end-of-turn faults, and the
-  user can hang up once their last speech is over. A hangup in the middle of a speech or a
-  caller that sends a write twice on its own cannot be declared as a single fault yet.
+- **Fault scope.** Backend writes can fail, time out or be dropped; providers can inject
+  STT interim/revision, LLM stall/cancellation/tool-only, TTS alignment/burst/stall/reconnect
+  and early/late end-of-turn faults; and lifecycle faults can hang up mid-speech, duplicate
+  a primary write, or close the session while a write is pending (`fault_profile="all"`).
+  Multi-fault combinations beyond pairs are not explored automatically.
 
 The bundle copies the capture-time framework metadata. On an untested release,
 its `framework` contains `support` set to `untested` and its `schema_minor` is 2.

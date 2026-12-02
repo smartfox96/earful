@@ -200,7 +200,8 @@ def _noise_candidates(case: cases.Case, base_events: list[Event]) -> list[cases.
     header = base_events[0]["data"]["scenario"]
     origin = next((e["t_us"] for e in base_events if e["kind"] == "user.origin"), 0)
     min_int = header["session"].get("min_interruption_duration_us") or 500_000
-    duration_us = max(20_000, min_int // 2)
+    min_speech = header["providers"]["vad"].get("min_speech_us", 0)
+    duration_us = max(20_000, min_speech, min_int // 2)
     points: set[int] = set()
     for tr in transitions(base_events, words=False):
         rel = tr.t_us - origin

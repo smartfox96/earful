@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..clock import now_us
 from ..timing import sleep_until
+from .voice import VoicePacer
 
 if TYPE_CHECKING:
     from .realtime import RealtimeResponse, ScriptedRealtimeServer
@@ -42,6 +43,7 @@ async def stream_openai_events(
                 "status": "in_progress",
             },
         }
+        stalled = False
         if resp.word_chunks:
             yield {
                 "event_id": server.next_event_id(),
@@ -54,14 +56,31 @@ async def stream_openai_events(
                     "content": [],
                 },
             }
-            if resp.ttfb_us > resp.ttft_us:
-                await sleep_until(t0, resp.ttfb_us)
-            chunk_bytes = (server.sample_rate * CHUNK_MS // 1000) * 2
-            for idx, (word, pcm, _end_ms) in enumerate(resp.word_chunks):
+            if resp.drop_words and resp.utterance is not None:
+                server.record_fault(
+                    "tts.drop_word_events", resp.utterance, resp.drop_word_cutoff_us
+                )
+            pacer = VoicePacer(
+                t0_us=t0,
+                ttfb_us=max(resp.ttfb_us, resp.ttft_us),
+                sample_rate=server.sample_rate,
+                rate=server.tts_synthesis_rate,
+                burst=resp.tts_burst,
+                stall_us=resp.tts_stall_us,
+            )
+
+            def _on_pacing_fault(of: str, us: int | None) -> None:
+                if resp.utterance is not None:
+                    server.record_fault(of, resp.utterance, us)
+
+            prev_end_ms = 0
+            for idx, (word, pcm, end_ms) in enumerate(resp.word_chunks):
                 prefix = "" if idx == 0 else " "
+                word_start_us = prev_end_ms * 1000
+                prev_end_ms = end_ms
                 if "audio" in modalities:
-                    for off in range(0, len(pcm), chunk_bytes):
-                        b64 = base64.b64encode(pcm[off : off + chunk_bytes]).decode("ascii")
+                    async for piece in pacer.chunks(pcm, _on_pacing_fault):
+                        b64 = base64.b64encode(piece).decode("ascii")
                         yield {
                             "event_id": server.next_event_id(),
                             "type": "response.output_audio.delta",
@@ -71,15 +90,20 @@ async def stream_openai_events(
                             "content_index": 0,
                             "delta": b64,
                         }
-                    yield {
-                        "event_id": server.next_event_id(),
-                        "type": "response.output_audio_transcript.delta",
-                        "response_id": resp.response_id,
-                        "item_id": resp.item_id,
-                        "output_index": 0,
-                        "content_index": 0,
-                        "delta": f"{prefix}{word}",
-                    }
+                    keep_transcript = not resp.drop_words or (
+                        resp.drop_word_cutoff_us is not None
+                        and word_start_us < resp.drop_word_cutoff_us
+                    )
+                    if keep_transcript:
+                        yield {
+                            "event_id": server.next_event_id(),
+                            "type": "response.output_audio_transcript.delta",
+                            "response_id": resp.response_id,
+                            "item_id": resp.item_id,
+                            "output_index": 0,
+                            "content_index": 0,
+                            "delta": f"{prefix}{word}",
+                        }
                 else:
                     yield {
                         "event_id": server.next_event_id(),
@@ -90,6 +114,13 @@ async def stream_openai_events(
                         "content_index": 0,
                         "delta": f"{prefix}{word}",
                     }
+                if idx == 0 and resp.stall_us is not None:
+                    server.record_fault("llm.stall", resp.call, resp.stall_us)
+                    await sleep_until(now_us(), resp.stall_us)
+                    stalled = True
+        if not stalled and resp.stall_us is not None:
+            server.record_fault("llm.stall", resp.call, resp.stall_us)
+            await sleep_until(now_us(), resp.stall_us)
         for out_idx, tc in enumerate(resp.tool_calls, start=1 if resp.word_chunks else 0):
             fc_id = f"rt_fc_{tc.call_id}"
             yield {
@@ -113,15 +144,20 @@ async def stream_openai_events(
                 "call_id": tc.call_id or "",
                 "arguments": tc.arguments,
             }
-        if resp.duration_us > 0:
-            await sleep_until(t0, resp.duration_us)
+        if not resp.incomplete and resp.duration_us > 0:
+            await sleep_until(t0, resp.duration_us + (resp.stall_us or 0))
         yield {
             "event_id": server.next_event_id(),
             "type": "response.done",
             "response": {
                 "id": resp.response_id,
                 "object": "realtime.response",
-                "status": "completed",
+                "status": "incomplete" if resp.incomplete else "completed",
+                "usage": {
+                    "total_tokens": resp.usage["input_tokens"] + resp.usage["output_tokens"],
+                    "input_tokens": resp.usage["input_tokens"],
+                    "output_tokens": resp.usage["output_tokens"],
+                },
             },
         }
 

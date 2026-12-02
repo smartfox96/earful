@@ -403,9 +403,9 @@ def test_a_scenario_that_contradicts_itself_is_refused_before_it_runs():
 
 def test_the_scripted_vad_declares_the_interval_it_reports_at():
     ledger = Ledger(lambda: 0)
-    for seconds in (0.05, 0.2):
+    for seconds in (0.02, 0.05, 0.2):
         vad = ScriptedVAD(ledger, [], WorldOrigin(ledger), min_speech_duration=seconds)
-        assert vad.capabilities.update_interval == seconds
+        assert vad.capabilities.update_interval == min(seconds, 0.05)
 
 
 def test_speech_that_resumes_within_the_vads_silence_window_is_one_segment_to_it():

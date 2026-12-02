@@ -86,15 +86,25 @@ def test_the_scripted_vad_reports_what_the_silero_plugin_reports():
 
     assert run_virtual(main) == [
         ("START_OF_SPEECH", 1_100_000, 100_000, 0, 100_000, 0, True),
+        ("INFERENCE_DONE", 1_150_000, 150_000, 0, 150_000, 0, True),
         ("INFERENCE_DONE", 1_200_000, 200_000, 0, 200_000, 0, True),
-        ("INFERENCE_DONE", 1_300_000, 300_000, 0, 0, 100_000, True),  # the pause
+        ("INFERENCE_DONE", 1_250_000, 250_000, 0, 0, 50_000, True),  # the pause
+        ("INFERENCE_DONE", 1_300_000, 300_000, 0, 0, 100_000, True),
+        ("INFERENCE_DONE", 1_350_000, 350_000, 0, 0, 150_000, True),
         ("INFERENCE_DONE", 1_400_000, 400_000, 0, 0, 200_000, True),
+        ("INFERENCE_DONE", 1_450_000, 450_000, 0, 0, 250_000, True),
         ("INFERENCE_DONE", 1_500_000, 500_000, 0, 0, 0, True),  # the second speech starts
+        ("INFERENCE_DONE", 1_550_000, 550_000, 0, 50_000, 0, True),
         ("INFERENCE_DONE", 1_600_000, 600_000, 0, 100_000, 0, True),
-        ("INFERENCE_DONE", 1_700_000, 700_000, 0, 0, 100_000, True),  # silence, still counted
+        ("INFERENCE_DONE", 1_650_000, 650_000, 0, 0, 50_000, True),  # silence, still counted
+        ("INFERENCE_DONE", 1_700_000, 700_000, 0, 0, 100_000, True),
+        ("INFERENCE_DONE", 1_750_000, 750_000, 0, 0, 150_000, True),
         ("INFERENCE_DONE", 1_800_000, 800_000, 0, 0, 200_000, True),
+        ("INFERENCE_DONE", 1_850_000, 850_000, 0, 0, 250_000, True),
         ("INFERENCE_DONE", 1_900_000, 900_000, 0, 0, 300_000, True),
+        ("INFERENCE_DONE", 1_950_000, 950_000, 0, 0, 350_000, True),
         ("INFERENCE_DONE", 2_000_000, 1_000_000, 0, 0, 400_000, True),
+        ("INFERENCE_DONE", 2_050_000, 1_050_000, 0, 0, 450_000, True),
         ("END_OF_SPEECH", 2_100_000, 600_000, 500_000, 0, 500_000, False),
     ]
 

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from array import array
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from ...core.ledger import Ledger
 from ..clock import now_us
+from ..timing import sleep_until
+
+TTS_CHUNK_MS = 20
 
 MAX_STAMP = 32767  # 0 is reserved for "no word"
 
@@ -53,6 +56,21 @@ class StampTable:
             raise OverflowError("more than 32767 words synthesized in one run")
         if samples < SHORTEST:
             raise ValueError(f"a word of {samples} audio sample(s) is too short to stamp")
+        self.words[stamp] = {
+            "utterance": utterance,
+            "index": index,
+            "text": text,
+            "samples": samples,
+        }
+        return stamp
+
+    def add_unencoded(self, utterance: int, index: int, text: str, samples: int) -> int:
+        """Register a word stamp for application-supplied audio without PCM stamp encoding."""
+        stamp = len(self.words) + 1
+        if stamp > MAX_STAMP:
+            raise OverflowError("more than 32767 words synthesized in one run")
+        if samples < 1:
+            raise ValueError("a supplied-audio word must have at least 1 sample")
         self.words[stamp] = {
             "utterance": utterance,
             "index": index,
@@ -240,6 +258,72 @@ def words_altered(runs: Sequence[Sequence[int]], table: StampTable) -> int:
 def letters(word: str) -> int:
     """How long a word is to say, counted in letters and digits; never less than one."""
     return sum(ch.isalnum() for ch in word) or 1
+
+
+@dataclass
+class VoicePacer:
+    """Paces 20 ms PCM chunks for one utterance, applying tts.burst and tts.stall faults."""
+
+    t0_us: int
+    ttfb_us: int
+    sample_rate: int
+    rate: float = 2.0
+    burst: bool = False
+    stall_us: int | None = None
+    anchor_us: int = 0
+    anchor_samples: int = 0
+    chunk_count: int = 0
+    stalled: bool = False
+    fault_logged: bool = False
+
+    async def chunks(
+        self,
+        pcm: bytes,
+        on_fault: Callable[[str, int | None], None],
+        *,
+        before_first: Callable[[], Any] | None = None,
+    ) -> AsyncIterator[bytes]:
+        if not pcm:
+            return
+        chunk_bytes = (self.sample_rate * TTS_CHUNK_MS // 1000) * 2
+        for off in range(0, len(pcm), chunk_bytes):
+            piece = pcm[off : off + chunk_bytes]
+            if self.chunk_count == 0:
+                await sleep_until(self.t0_us, self.ttfb_us)
+                if before_first is not None:
+                    res = before_first()
+                    if hasattr(res, "__await__"):
+                        await res
+                if self.burst and not self.fault_logged:
+                    self.fault_logged = True
+                    on_fault("tts.burst", None)
+                self.anchor_us = now_us()
+                self.anchor_samples = 0
+            elif not self.burst:
+                if self.chunk_count == 1 and self.stall_us is not None and not self.stalled:
+                    self.stalled = True
+                    if not self.fault_logged:
+                        self.fault_logged = True
+                        on_fault("tts.stall", self.stall_us)
+                    await sleep_until(now_us(), self.stall_us)
+                    self.anchor_us = now_us()
+                    self.anchor_samples = 0
+                elif self.chunk_count == 1 and self.stall_us is None:
+                    # Emit a 2-chunk (40 ms) prebuffer at ttfb_us so AudioEmitter's 10 ms tail
+                    # holdback clears immediately and playout never starves on healthy runs.
+                    self.anchor_us = now_us()
+                    self.anchor_samples = 0
+                else:
+                    emitted_audio_us = self.anchor_samples * 1_000_000 // self.sample_rate
+                    target_offset_us = round(emitted_audio_us / self.rate)
+                    if now_us() > self.anchor_us + target_offset_us:
+                        self.anchor_us = now_us()
+                        self.anchor_samples = 0
+                    else:
+                        await sleep_until(self.anchor_us, target_offset_us)
+            self.chunk_count += 1
+            self.anchor_samples += len(piece) // 2
+            yield piece
 
 
 @dataclass

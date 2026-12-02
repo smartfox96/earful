@@ -605,8 +605,10 @@ def test_m1_memory_agrees_exactly_with_or_without_the_cut_word_and_no_further(
     barge, kept, drift_us, broken
 ):
     """Nine words played and the tenth, "then", was cut. No drift is allowed."""
+    words = of(barge, "llm.response")["data"]["text"].split()
+    _set_text(of(barge, "memory.committed")["data"]["item"], " ".join(words[:9]))
     message = remembered(barge, 2)
-    _set_text(message, " ".join(of(barge, "llm.response")["data"]["text"].split()[:kept]))
+    _set_text(message, " ".join(words[:kept]))
     report = check(declare(barge, M1={"ahead_us": 0, "behind_us": 0}))
     first = report.results["M1"].verdicts[0]
     assert (first.measures["played"], first.measures["cut"]) == (9, 1)
@@ -658,8 +660,8 @@ def test_m1_a_context_requested_as_the_playout_finishes_judges_it_only_if_it_cam
 
 def test_m1_reports_the_measured_difference_on_every_instance(fixed):
     row = check(fixed).results["M1"].verdicts[0].measures["contexts"][0]
-    assert (row["remembered"], row["drift_us"]) == (10, 0)
-    assert (row["remembered_minus_played"], row["remembered_minus_played_and_cut"]) == (0, -1)
+    assert (row["remembered"], row["drift_us"]) == (8, -360_000)
+    assert (row["remembered_minus_played"], row["remembered_minus_played_and_cut"]) == (-2, -3)
 
 
 def test_m1_fails_when_memory_falls_behind_what_was_played(barge):
@@ -892,7 +894,10 @@ def test_m1_a_flush_as_the_audio_ends_is_no_stop(barge):
 
 def test_m1_a_stop_as_the_last_word_ends_excuses_nothing_if_a_word_was_skipped(barge):
     message, segment = _last_reply(barge)
-    segment.update(words_played=[31], words_completed_us=segment["words_completed_us"][1:])
+    segment.update(
+        words_played=segment["words_played"][1:],
+        words_completed_us=segment["words_completed_us"][1:],
+    )
     finished = of(barge, "playout.finished", 1)
     clear = copy.deepcopy(of(barge, "sink.clear"))
     clear["data"]["segment"] = None
@@ -1979,9 +1984,11 @@ def test_m1_a_reply_whose_audio_may_be_in_a_segment_that_never_started_has_nothi
 
 def test_l2_a_speech_the_vad_never_reported_holds_no_floor(barge):
     cut = barge.index(of(barge, "user.vad_start", 1))
+    synth = copy.deepcopy(of(barge, "tts.synthesized"))
+    synth["t_us"] = barge[cut - 1]["t_us"]
     history = copy.deepcopy(of(barge, "history.final"))
     history["data"]["items"] = history["data"]["items"][:4]
-    result = check(seal([*barge[:cut], history, barge[-1]])).results["L2"]
+    result = check(seal([*barge[:cut], synth, history, barge[-1]])).results["L2"]
     assert [v.instance for v in result.verdicts] == [{"speech": 0}]
     assert result.notes == ("speech 1: the VAD never reported it, so it held no floor",)
 

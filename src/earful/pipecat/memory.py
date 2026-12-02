@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from typing import Any, cast
 
 from pipecat.frames.frames import (
@@ -254,7 +255,10 @@ def _fit_parts(parts: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
 
 
 def summarize(
-    messages: list[Any], error_results: dict[str, str], memory: Memory | None
+    messages: list[Any],
+    error_results: dict[str, str],
+    memory: Memory | None,
+    cancelled_calls: AbstractSet[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """Summarize the messages visible to the model, including deferred tool results, with
     observed reply and speech lineage."""
@@ -277,13 +281,18 @@ def summarize(
                 text = deferred.result
             if text == IN_PROGRESS:
                 continue  # no result yet; the summaries have no word for that
+            is_error = (
+                (call_id in error_results and error_results[call_id] == text)
+                or (call_id is not None and call_id in cancelled_calls)
+                or seams.is_cancelled_async_payload(deferred)
+            )
             out_item: dict[str, Any] = {
                 "type": "function_call_output",
                 "id": key,
                 "name": names.get(call_id or ""),
                 "output": text,
                 "call_id": call_id,
-                "is_error": call_id in error_results and error_results[call_id] == text,
+                "is_error": is_error,
             }
             op = context_op_of(message)
             if op is not None:

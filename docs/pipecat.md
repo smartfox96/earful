@@ -425,19 +425,19 @@ pytest -q
 The conversation as written passes. On Pipecat 1.17.0, the search reports three broken rules.
 
 ```text
-ContractFailure: booking on pipecat-ai 1.17.0: 753 cases tried, 753 judged, 3 contract rule(s) broken
+ContractFailure: booking on pipecat-ai 1.17.0: 775 cases tried, 775 judged, 3 contract rule(s) broken
 Earful ran the case's bot with Earful's standard pipeline, scripted recognition, model replies and voice. Application entry code was not run.
-    858 run(s): 6 to find where to put things, 749 for the cases, 101 to measure the failures, 2 to read an example of each
+    880 run(s): 6 to find where to put things, 771 for the cases, 101 to measure the failures, 2 to read an example of each
     by contract: pass, fail, nothing to judge, evidence lost
-    A1      0     0   753     0
-    A2    465   278    10     0
-    A3    687     0    66     0
-    M1    749     3     1     0
-    M2    727    26     0     0
-    L1    739     0    14     0
-    L2      0     0   753     0
+    A1      0     0   775     0
+    A2    479   286    10     0
+    A3    708     0    67     0
+    M1    771     3     1     0
+    M2    750    25     0     0
+    L1    761     0    14     0
+    L2      0     0   775     0
 
-A2/rule  in 278 case(s)
+A2/rule  in 286 case(s)
     2 durable effects for 'book-table'; the scenario authorized 1
     changed: backend.timeout 1, commit first
     also by changing: backend.timeout 1, commit first + backend.latency 1; backend.timeout 1, commit first + backend.wait 1; backend.timeout 1, commit later; backend.timeout 1, commit later + backend.wait 1
@@ -447,13 +447,13 @@ A2/rule  in 278 case(s)
 
 M1/rule 2  in 3 case(s)
     final history: 5 word(s) were played but only 0 are remembered: 1080000 us of played audio is forgotten
-    changed: user.hangup 0 at 6.540 s (not declared as written)
-    breaks with user.hangup 0 from 6.540 s (passes beyond it) to 6.899 s (passes beyond it)
+    changed: user.hangup 0 at 6.520 s (not declared as written)
+    breaks with user.hangup 0 from 6.520 s (passes beyond it) to 6.879 s (passes beyond it)
 
-M2/rule d  in 26 case(s)
+M2/rule d  in 25 case(s)
     create_reservation (call-1-1) finished before this context, which holds 0 call item(s) and 0 result item(s) for it
     changed: user.hangup 0 at 3.600 s (not declared as written)
-    breaks with user.hangup 0 from 3.600 s (passes beyond it) to 4.959 s (passes beyond it)
+    breaks with user.hangup 0 from 3.600 s (passes beyond it) to 4.939 s (passes beyond it)
 ```
 
 **A2 is the application's.** The service committed a booking and told the bot it had
@@ -469,7 +469,7 @@ scenario does not declare: the search tried it.
 
 **M2 rule d: a booking with no trace in the context.** Pipecat adds a function call and
 its result to the context once the speech before them has played. The user hangs up
-while "Let me book that for you." plays, between 3.6 and 4.96 s. The hangup cancels the
+while "Let me book that for you." plays, between 3.6 and 4.94 s. The hangup cancels the
 pipeline, as an application does when its client disconnects, and the context it leaves
 has neither the call nor its result. The booking was made.
 

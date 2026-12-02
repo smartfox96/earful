@@ -130,8 +130,8 @@ def speak_over_new_turn() -> Case:
             UserSpeech(start=3.2, end=4.6, transcript="Actually what about dessert?"),
         ],
         policy=_slow_menu_policy,
-        # Puts the first audio after the new turn's VAD start, which is the upstream race.
-        tts_ttfb=0.5,
+        # Puts the first audio after the new turn's VAD start and before its first interim.
+        tts_ttfb=0.35,
     )
 
 

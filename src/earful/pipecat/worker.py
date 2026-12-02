@@ -132,6 +132,7 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         witness,
         ttft_us=faults.ttft_us,
         duration_us=faults.duration_us,
+        faults=faults,
         allow_dynamic_tools=allow_dynamic_tools,
     )
     voice = StampedTTS(
@@ -140,11 +141,19 @@ def _scripted(case: Case, context: RunContext, *, allow_dynamic_tools: bool = Fa
         seconds_per_letter=case.seconds_per_letter,
         ttfb=case.tts_ttfb,
         ttfb_us=faults.ttfb_us,
+        synthesis_rate=case.tts_synthesis_rate,
         word_timestamps=case.tts_word_timestamps,
         drop_word_events=faults.drop_word_events,
+        burst=faults.tts_burst,
+        stall=faults.tts_stall,
         reconnect_delay=faults.reconnect_delay,
     )
-    output = ClockedOutput(ledger, voice.table, late_us=0 if virtual else REAL_CLOCK_LATE_US)
+    output = ClockedOutput(
+        ledger,
+        voice.table,
+        late_us=0 if virtual else REAL_CLOCK_LATE_US,
+        is_utterance_open=voice.is_utterance_open,
+    )
     return _Scripted(
         context.backend, faults, origin, witness, left, user, stt, model, voice, output
     )

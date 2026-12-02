@@ -156,11 +156,12 @@ class View(Playing):
 
         # Speeches of one VAD segment share its start and end reports.
         min_silence = self.providers["vad"]["min_silence_us"]
+        min_speech = self.providers["vad"]["min_speech_us"]
         heard: list[list[Speech]] = []
         for speech in sorted(self.speeches, key=lambda sp: sp.start):
             if heard and speech.start - heard[-1][-1].end < min_silence:
                 heard[-1].append(speech)
-            else:
+            elif speech.end - speech.start >= min_speech:
                 heard.append([speech])
         for group in heard:
             for speech in group:

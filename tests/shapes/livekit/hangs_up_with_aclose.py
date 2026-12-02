@@ -5,7 +5,7 @@ from __future__ import annotations
 import livekit.agents as lk
 
 from earful.livekit import Case, ScriptedModel, UserSpeech, tool_returned
-from shapes.corpus import invalid, judged
+from shapes.corpus import refused
 
 
 class HangsUp(lk.Agent):
@@ -30,11 +30,4 @@ def case() -> Case:
     )
 
 
-SHOULD = judged()
-CLOSE_AWAITS_THE_TOOL = not lk.__version__.startswith("1.5.")
-if CLOSE_AWAITS_THE_TOOL:
-    # The close waits for the tool, which waits for the close: the tool never finishes.
-    DEFECT = invalid("end_call")
-else:
-    # The session takes 7 s to close without making the reply audible.
-    DEFECT = judged(L1="milestone 3")
+SHOULD = refused("session.shutdown")

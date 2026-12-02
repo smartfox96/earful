@@ -33,6 +33,7 @@ from .substitution import (
     substitute_agent_providers,
     substitute_session_kwargs,
 )
+from .voice import watch_session_say
 from .wiring import NullTextOutput, build_kit, session_ports
 from .witness import _tap
 
@@ -118,6 +119,7 @@ async def start_entrypoint(
                 faults=kit.faults,
                 seconds_per_letter=case.seconds_per_letter,
                 tts_ttfb=case.tts_ttfb,
+                tts_synthesis_rate=case.tts_synthesis_rate,
                 vad_min_speech_us=to_us(case.vad_min_speech),
                 vad_min_silence_us=to_us(case.vad_min_silence),
             )
@@ -200,6 +202,8 @@ async def start_entrypoint(
         )
         session.on("close", lambda ev: _finish_closed(seams.close_reason(ev.reason)))
         watch_session_options(session, ledger, witness, allow_provider_substitution=True)
+        if "rt_server" not in captured:
+            watch_session_say(session, kit.tts, kit.handles)
         watch_agent(agent, context.raised, kit.handles)
         active_memory.seed(list(agent.chat_ctx.items))
         clean_kwargs = {k: v for k, v in kwargs.items() if k not in _ROOM_START_KWARGS}

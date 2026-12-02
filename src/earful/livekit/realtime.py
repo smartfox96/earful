@@ -12,12 +12,13 @@ from livekit.agents.types import NOT_GIVEN, NotGivenOr
 
 from ..scripted.ceilings import cancel
 from ..scripted.clock import now_us
+from ..scripted.parties.model import validate_tool_calls
 from ..scripted.parties.realtime import (
-    CHUNK_MS,
     RealtimeResponse,
     ScriptedRealtimeServer,
     ServerTimelineEvent,
 )
+from ..scripted.parties.voice import VoicePacer
 from ..scripted.timing import WorldOrigin, sleep_until
 from . import seams
 from .memory import EXTRA, Handles, Memory
@@ -85,6 +86,8 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         self._turn_detection_disabled = turn_detection_disabled
         self._chat_ctx = lk_llm.ChatContext.empty()
         self._tools = lk_llm.ToolContext([])
+        self._tool_list: list[Any] = []
+        self._tool_choice: Any = None
         self._instructions = ""
         self._closed = False
         self._timeline_started = False
@@ -115,10 +118,12 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         )
 
     async def update_tools(self, tools: list[Any]) -> None:
+        self._tool_list = list(tools)
         self._tools = lk_llm.ToolContext(tools)
 
     def update_options(self, *, tool_choice: NotGivenOr[Any] = NOT_GIVEN) -> None:
-        _ = tool_choice
+        if tool_choice is not NOT_GIVEN:
+            self._tool_choice = seams.normalize_option(tool_choice)
 
     def push_audio(self, frame: rtc.AudioFrame) -> None:
         if self._closed:
@@ -162,10 +167,18 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         tool_choice: NotGivenOr[Any] = NOT_GIVEN,
         tools: NotGivenOr[list[Any]] = NOT_GIVEN,
     ) -> asyncio.Future[lk_llm.GenerationCreatedEvent]:
-        _ = (instructions, tool_choice, tools)
+        _ = instructions
+        eff_choice = (
+            seams.normalize_option(tool_choice)
+            if tool_choice is not NOT_GIVEN
+            else self._tool_choice
+        )
+        eff_tools = list(tools) if isinstance(tools, list) else self._tool_list
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[lk_llm.GenerationCreatedEvent] = loop.create_future()
-        ev = self._create_generation(user_initiated=True)
+        ev = self._create_generation(
+            user_initiated=True, tool_choice=eff_choice, offered_tools=eff_tools
+        )
         fut.set_result(ev)
         return fut
 
@@ -231,12 +244,29 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         except Exception as exc:  # noqa: BLE001
             self._server.record_error(f"realtime timeline failed: {type(exc).__name__}: {exc}")
 
-    def _create_generation(self, *, user_initiated: bool) -> lk_llm.GenerationCreatedEvent:
+    def _create_generation(
+        self,
+        *,
+        user_initiated: bool,
+        tool_choice: Any = NOT_GIVEN,
+        offered_tools: list[Any] | None = None,
+    ) -> lk_llm.GenerationCreatedEvent:
         if self._active_cancel is not None:
             self._active_cancel.set()
         cancel_ev = asyncio.Event()
         self._active_cancel = cancel_ev
-        resp = self._server.prepare_response()
+        eff_choice = (
+            self._tool_choice if tool_choice is NOT_GIVEN else seams.normalize_option(tool_choice)
+        )
+        eff_tools = self._tool_list if offered_tools is None else offered_tools
+        resp = self._server.prepare_response(
+            validate_calls=lambda calls: validate_tool_calls(
+                calls,
+                offered=seams.offered_tool_specs(eff_tools),
+                offer_owner="agent",
+                tool_choice=eff_choice,
+            )
+        )
         if resp.word_chunks:
             self._rt_model.memory.bind_realtime_message(resp.item_id, resp.call, resp.utterance)
 
@@ -260,6 +290,9 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
             t0 = now_us()
             if resp.ttft_us > 0:
                 await sleep_until(t0, resp.ttft_us)
+            if resp.stall_us is not None:
+                self._server.record_fault("llm.stall", resp.call, resp.stall_us)
+                await sleep_until(now_us(), resp.stall_us)
             for tc in resp.tool_calls:
                 if cancel_ev.is_set() or self._closed:
                     return
@@ -283,33 +316,58 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         t0 = now_us()
         if resp.ttft_us > 0:
             await sleep_until(t0, resp.ttft_us)
-        for idx, (word, _pcm, _end_ms) in enumerate(resp.word_chunks):
+        if resp.drop_words and resp.utterance is not None:
+            self._server.record_fault(
+                "tts.drop_word_events", resp.utterance, resp.drop_word_cutoff_us
+            )
+        prev_end_ms = 0
+        for idx, (word, _pcm, end_ms) in enumerate(resp.word_chunks):
+            word_start_us = prev_end_ms * 1000
+            prev_end_ms = end_ms
             if cancel_ev.is_set() or self._closed:
                 return
-            yield word if idx == 0 else f" {word}"
+            keep = not resp.drop_words or (
+                resp.drop_word_cutoff_us is not None and word_start_us < resp.drop_word_cutoff_us
+            )
+            if keep:
+                yield word if idx == 0 else f" {word}"
+            if idx == 0 and resp.stall_us is not None:
+                self._server.record_fault("llm.stall", resp.call, resp.stall_us)
+                await sleep_until(now_us(), resp.stall_us)
 
     async def _audio_stream(
         self, resp: RealtimeResponse, cancel_ev: asyncio.Event
     ) -> AsyncIterator[rtc.AudioFrame]:
         t0 = now_us()
         rate = self._server.sample_rate
-        chunk_samples = rate * CHUNK_MS // 1000
-        chunk_bytes = chunk_samples * 2
+        pacer = VoicePacer(
+            t0_us=t0,
+            ttfb_us=resp.ttfb_us,
+            sample_rate=rate,
+            rate=self._server.tts_synthesis_rate,
+            burst=resp.tts_burst,
+            stall_us=resp.tts_stall_us,
+        )
+
+        def _on_pacing_fault(of: str, us: int | None) -> None:
+            if resp.utterance is not None:
+                self._server.record_fault(of, resp.utterance, us)
+
         with self._server.activity.working():
             await self._server.maybe_reconnect()
-            if resp.ttfb_us > 0:
-                await sleep_until(t0, resp.ttfb_us)
-            for _word, pcm, _end_ms in resp.word_chunks:
-                for off in range(0, len(pcm), chunk_bytes):
+            for idx, (_word, pcm, _end_ms) in enumerate(resp.word_chunks):
+                async for piece in pacer.chunks(pcm, _on_pacing_fault):
                     if cancel_ev.is_set() or self._closed:
                         return
-                    piece = pcm[off : off + chunk_bytes]
                     yield rtc.AudioFrame(
                         data=piece,
                         sample_rate=rate,
                         num_channels=1,
                         samples_per_channel=len(piece) // 2,
                     )
+                if idx == 0 and resp.stall_us is not None:
+                    self._server.record_fault("llm.stall", resp.call, resp.stall_us)
+                    await sleep_until(now_us(), resp.stall_us)
 
 
 __all__ = ["ScriptedRealtimeModel", "ScriptedRealtimeSession"]

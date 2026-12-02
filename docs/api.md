@@ -107,6 +107,7 @@ and every run calls it first.
 | `backend_mode` | `'plain'` | `'plain'` commits every write. `'keyed'` deduplicates a write whose idempotency key has committed |
 | `seconds_per_letter` | `0.06` | How long the scripted voice takes for each letter of a word |
 | `tts_ttfb` | `0.2` | The scripted voice's time to first audio |
+| `tts_synthesis_rate` | `2.0` | Synthesis throughput multiplier for pacing 20 ms voice chunks |
 | `context_policy` | `ContextPolicy()` | Declared intentional context transformations for M1 and M2 |
 | `vad_min_speech` | `0.05` | How much speech the scripted VAD hears before it reports the start |
 | `vad_min_silence` | `0.5` | How much silence it hears before it reports the end |
@@ -150,6 +151,7 @@ LiveKit.
 | `backend_mode` | `'plain'` | `'plain'` or `'keyed'` |
 | `seconds_per_letter` | `0.06` | How long the scripted voice takes for each letter of a word |
 | `tts_ttfb` | `0.2` | The scripted voice's time to first audio |
+| `tts_synthesis_rate` | `2.0` | Synthesis throughput multiplier for pacing 20 ms voice chunks |
 | `context_policy` | `ContextPolicy()` | Declared intentional context transformations for M1 and M2 |
 | `vad_start_secs` | `0.2` | Pipecat's `VADParams.start_secs`, for the scripted VAD |
 | `vad_stop_secs` | `0.2` | Pipecat's `VADParams.stop_secs`, for the scripted VAD |

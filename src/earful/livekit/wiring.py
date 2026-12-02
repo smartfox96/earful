@@ -15,7 +15,7 @@ from ..scripted.kernel.run import RunContext
 from ..scripted.parties.activity import Observed
 from ..scripted.parties.faults import FaultPlan
 from ..scripted.parties.realtime import ScriptedRealtimeServer
-from . import tools
+from . import seams, tools
 from .case import Case
 from .memory import Handles, Memory
 from .providers import ScriptedLLM, StampedTTS
@@ -76,6 +76,7 @@ def build_kit(case: Case, context: RunContext) -> SessionKit:
         harness_errors,
         ttft_us=faults.ttft_us,
         duration_us=faults.duration_us,
+        faults=faults,
         handles=handles,
         delivered=stt.delivered,
     )
@@ -86,11 +87,17 @@ def build_kit(case: Case, context: RunContext) -> SessionKit:
         seconds_per_letter=case.seconds_per_letter,
         ttfb=case.tts_ttfb,
         ttfb_us=faults.ttfb_us,
+        synthesis_rate=case.tts_synthesis_rate,
         drop_word_events=faults.drop_word_events,
+        burst=faults.tts_burst,
+        stall=faults.tts_stall,
         reconnect_delay=faults.reconnect_delay,
     )
     microphone = Microphone(case.speeches, world_origin)
     sink = case.sink(ledger, tts.table, can_pause=case.sink_can_pause)
+    finalizer = seams.field(sink, "set_supplied_finalizer")
+    if callable(finalizer):
+        finalizer(tts.finalize_supplied)
     sync = TranscriptSynchronizer(next_in_chain_audio=sink, next_in_chain_text=NullTextOutput())
     return SessionKit(faults, vad, stt, handles, model, tts, microphone, sink, sync)
 

@@ -56,6 +56,11 @@ def _header(
                 "seconds_per_letter_us": to_us(case.seconds_per_letter),
                 "ttfb_us": to_us(case.tts_ttfb),
                 "word_timestamps": case.tts_word_timestamps,
+                **(
+                    {"chunk_interval_us": round(20_000 / case.tts_synthesis_rate)}
+                    if case.tts_synthesis_rate != 2.0
+                    else {}
+                ),
             },
             "sink": {"can_pause": False},
             "backend": {"mode": case.backend_mode},

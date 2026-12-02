@@ -15,6 +15,7 @@ from ..core.timebase import US_PER_SECOND, to_seconds
 from ..scripted.voice import StampReader, StampTable, words_altered, words_heard
 from .providers import scripted, scripted_call
 from .seams import io
+from .voice import SUPPLIED_AUDIO_KEY
 
 
 class _Segment:
@@ -35,7 +36,7 @@ class _Segment:
 
     def __init__(self, number: int, sample_rate: int) -> None:
         self.number = number
-        self.runs: list[list[int]] = []  # [stamp, sample count], in arrival order
+        self.runs: list[list[int]] = []  # [stamp, sample count] (>0 synth, <0 -utterance supplied)
         self.pushed_samples = 0
         self.sample_rate = sample_rate
         self.announced = False  # the framework has been told playback started
@@ -82,6 +83,13 @@ class ClockedSink(io.AudioOutput):
         self._resampled = 0
         self._short = 0  # words that reached the sink with part of their audio missing or repeated
         self.underruns = 0
+        self._finalize_supplied: Callable[[int], tuple[list[int], list[int]] | None] | None = None
+
+    def set_supplied_finalizer(
+        self, finalizer: Callable[[int], tuple[list[int], list[int]] | None]
+    ) -> None:
+        """Register the callback that finalizes application-supplied utterances."""
+        self._finalize_supplied = finalizer
 
     @property
     def stamp_errors(self) -> int:
@@ -105,10 +113,14 @@ class ClockedSink(io.AudioOutput):
     def _utterances(self, segment: _Segment) -> list[int]:
         seen: list[int] = []
         for stamp, _count in segment.runs:
-            if stamp:
+            if stamp > 0:
                 u = self._table.words[stamp]["utterance"]
-                if u not in seen:
-                    seen.append(u)
+            elif stamp < 0:
+                u = -stamp
+            else:
+                continue
+            if u not in seen:
+                seen.append(u)
         return seen
 
     def _cancel_finish(self) -> None:
@@ -189,7 +201,41 @@ class ClockedSink(io.AudioOutput):
         else:
             position_us, position_samples = pushed_us, segment.pushed_samples
         self._take(segment, self._reader.end())
-        self._short += words_altered(segment.runs, self._table)
+        synth_runs = [run for run in segment.runs if run[0] >= 0]
+        self._short += words_altered(synth_runs, self._table)
+        if any(stamp < 0 for stamp, _ in segment.runs) and self._finalize_supplied is not None:
+            expanded: list[list[int]] = []
+            cursors: dict[int, int] = {}
+            for stamp, count in segment.runs:
+                if stamp >= 0:
+                    if expanded and expanded[-1][0] == stamp:
+                        expanded[-1][1] += count
+                    else:
+                        expanded.append([stamp, count])
+                    continue
+                utt = -stamp
+                record = self._finalize_supplied(utt)
+                if record is None:
+                    continue
+                stamps, word_samples = record
+                skip = cursors.get(utt, 0)
+                cursors[utt] = skip + count
+                remaining = count
+                for word_stamp, ws in zip(stamps, word_samples):
+                    if remaining <= 0:
+                        break
+                    if skip >= ws:
+                        skip -= ws
+                        continue
+                    avail = ws - skip
+                    skip = 0
+                    take = min(remaining, avail)
+                    if expanded and expanded[-1][0] == word_stamp:
+                        expanded[-1][1] += take
+                    else:
+                        expanded.append([word_stamp, take])
+                    remaining -= take
+            segment.runs = expanded
         played, done, cut, cut_samples = self._words_at(segment, position_samples)
         self._ledger.append(
             "sink",
@@ -230,11 +276,12 @@ class ClockedSink(io.AudioOutput):
     async def capture_frame(self, frame: rtc.AudioFrame) -> None:
         await super().capture_frame(frame)
 
+        supplied = frame.userdata.get(SUPPLIED_AUDIO_KEY)
         segment = self._segment
         if segment is None:
             self._segments += 1
             segment = self._segment = _Segment(self._segments, frame.sample_rate)
-            if frame.sample_rate != self._table.sample_rate:
+            if supplied is None and frame.sample_rate != self._table.sample_rate:
                 self._resampled += 1  # a word's sample count is at the voice's rate
         elif frame.sample_rate != segment.sample_rate:
             self._resampled += 1  # resampled mid-segment: stamps can no longer be trusted
@@ -246,9 +293,15 @@ class ClockedSink(io.AudioOutput):
             # Playback ran past the buffer's end: word times can no longer be trusted.
             self.underruns += 1
 
-        samples = memoryview(frame.data).cast("B").cast("h")
-        self._take(segment, self._reader.read(samples))
-        segment.pushed_samples += len(samples)
+        if supplied is not None:
+            utt, count = supplied
+            self._take(segment, self._reader.end())
+            self._take(segment, [(-utt, count)])
+            segment.pushed_samples += count
+        else:
+            samples = memoryview(frame.data).cast("B").cast("h")
+            self._take(segment, self._reader.read(samples))
+            segment.pushed_samples += len(samples)
 
         if segment.starved:
             segment.starved = False

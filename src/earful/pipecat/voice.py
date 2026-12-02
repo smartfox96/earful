@@ -24,9 +24,8 @@ from ..core.timebase import to_seconds, to_us
 from ..scripted.clock import now_us
 from ..scripted.model import Replies
 from ..scripted.parties.activity import Activity
-from ..scripted.parties.voice import Synthesis
+from ..scripted.parties.voice import Synthesis, VoicePacer
 from ..scripted.voice import SHORTEST, StampTable
-from ..scripted.world import sleep_until
 from .memory import CALL
 
 SAMPLE_RATE = 24000
@@ -44,8 +43,11 @@ class StampedTTS(TTSService):
         seconds_per_letter: float,
         ttfb: float,
         ttfb_us: dict[int, int],
+        synthesis_rate: float = 2.0,
         word_timestamps: bool = False,
         drop_word_events: dict[int, int | None] | None = None,
+        burst: frozenset[int] | set[int] | None = None,
+        stall: dict[int, int] | None = None,
         reconnect_delay: dict[int, int] | None = None,
     ) -> None:
         # A voice that says when each word starts lets Pipecat keep, of an interrupted
@@ -65,10 +67,13 @@ class StampedTTS(TTSService):
             to_us(ttfb),
             ttfb_us,
         )
+        self._synthesis_rate = synthesis_rate
         if (SAMPLE_RATE * self._letter_us + 500_000) // 1_000_000 < SHORTEST:
             raise ValueError(f"seconds_per_letter is shorter than {SHORTEST} audio samples")
         self._drop_word_events = dict(drop_word_events or {})
         self._dropped_logged: set[int] = set()
+        self._burst = frozenset(burst or ())
+        self._stall = dict(stall or {})
         self._reconnect_delay = dict(reconnect_delay or {})
         self._reconnects = 0
         self._utterances = 0
@@ -93,6 +98,10 @@ class StampedTTS(TTSService):
             return None, None
         return self._bound.get(context_id), self._own.get(context_id)
 
+    def is_utterance_open(self, utterance: int) -> bool:
+        """Whether ``utterance`` still has an open synthesis context."""
+        return any(one.number == utterance for one in self._open.values())
+
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
         # Pipecat hands over one sentence at a time. A reply's sentences are one utterance,
         # as a reply's stream is one in the LiveKit adapter, even where Pipecat ends an
@@ -116,16 +125,26 @@ class StampedTTS(TTSService):
                 part=self._replies.next_part(call),
                 handle=None,
             )
+        if first or one.pacer is None:
+            one.pacer = VoicePacer(
+                t0_us=now_us(),
+                ttfb_us=one.ttfb_us,
+                sample_rate=SAMPLE_RATE,
+                rate=self._synthesis_rate,
+                burst=one.number in self._burst,
+                stall_us=self._stall.get(one.number),
+            )
         one.contexts.add(context_id)
-        t0, starts, pcm = now_us(), [], bytearray()
+        starts, pcm = [], bytearray()
         for word in text.split():
             starts.append((word, one.spoken[context_id] / SAMPLE_RATE))
             pcm.extend(one.render(word))
             one.spoken[context_id] += one.word_samples[-1]
-        with self.activity.working():
-            if first:
-                await sleep_until(t0, one.ttfb_us)
-            if pcm and one.number in self._drop_word_events:
+
+        async def _emit_timestamps() -> None:
+            if not pcm:
+                return
+            if one.number in self._drop_word_events:
                 cutoff_us = self._drop_word_events[one.number]
                 if one.number not in self._dropped_logged:
                     self._dropped_logged.add(one.number)
@@ -142,10 +161,23 @@ class StampedTTS(TTSService):
                     ]
                     if kept:
                         await self.add_word_timestamps(kept, context_id)
-            elif pcm and self._word_timestamps:
+            elif self._word_timestamps:
                 await self.add_word_timestamps(starts, context_id)
+
+        def _on_pacing_fault(of: str, us: int | None) -> None:
+            self._ledger.append("world", "provider.fault_injected", of=of, nth=one.number, us=us)
+
+        with self.activity.working():
+            assert one.pacer is not None
+            if not first:
+                await _emit_timestamps()
             if pcm:
-                yield TTSAudioRawFrame(bytes(pcm), SAMPLE_RATE, 1, context_id=context_id)
+                async for piece in one.pacer.chunks(
+                    bytes(pcm),
+                    _on_pacing_fault,
+                    before_first=_emit_timestamps if first else None,
+                ):
+                    yield TTSAudioRawFrame(piece, SAMPLE_RATE, 1, context_id=context_id)
 
     async def push_frame(
         self, frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM
@@ -203,6 +235,7 @@ class StampedTTS(TTSService):
 class _Utterance(Synthesis):
     contexts: set[str] = field(default_factory=set)  # audio contexts still open
     spoken: Counter[str] = field(default_factory=Counter)  # samples so far, by context
+    pacer: VoicePacer | None = None
 
 
 __all__ = ["SAMPLE_RATE", "StampedTTS"]

@@ -147,11 +147,17 @@ async def start_entrypoint(
                 sample_rate=SAMPLE_RATE,
                 seconds_per_letter=case.seconds_per_letter,
                 tts_ttfb=case.tts_ttfb,
+                tts_synthesis_rate=case.tts_synthesis_rate,
                 vad_min_speech_us=to_us(vp.vad_start_secs),
                 vad_min_silence_us=to_us(vp.vad_stop_secs),
             )
             bridge = PipecatRealtimeBridge(
-                vp.realtime_service, rt_server, run.origin, run.disconnected, s.witness
+                vp.realtime_service,
+                rt_server,
+                run.origin,
+                run.disconnected,
+                s.witness,
+                context=vp.context,
             )
             bridge.install()
             bridge.witness_tools(seams.advertised_tools(vp.context))
@@ -245,7 +251,12 @@ async def start_entrypoint(
         s.voice.close_all()
         return {
             "read_from": "LLMContext.get_messages",
-            "items": summarize(context.get_messages(), s.model.error_results, s.model.memory),
+            "items": summarize(
+                context.get_messages(),
+                s.model.error_results,
+                s.model.memory,
+                cancelled_calls=s.model.cancelled_calls | s.witness.cancelled_call_ids,
+            ),
         }
 
     return worker_ports(

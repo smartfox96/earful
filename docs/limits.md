@@ -37,11 +37,12 @@ a defect of the framework, of the application or of the test is decided by a per
   constructors, local variables, and module functions or methods in the selected agent's
   module to report scope; use `Case(entrypoint=...)` to run unmodified `entrypoint(ctx)`
   code and LiveKit `RealtimeModel` sessions directly.
-- **The backend and providers.** Backend writes can fail, time out or be lost, and
-  providers can inject STT interim/revision, TTS alignment/reconnect and early/late
-  end-of-turn faults (`fault_profile="providers"` or `"all"`). A hangup in the middle of a
-  speech or a caller that sends one write twice on its own cannot be declared as a single
-  fault yet ([`search.md`](search.md#7-limits)).
+- **The backend, providers and lifecycle.** Backend writes can fail, time out or be lost;
+  providers can inject STT interim/revision, LLM stall/cancellation/tool-only, TTS
+  alignment/burst/stall/reconnect and early/late end-of-turn faults; and lifecycle faults
+  can inject mid-speech hangups, duplicate client writes and session closes with a write
+  pending (`fault_profile="providers"`, `"lifecycle"`, or `"all"`)
+  ([`search.md`](search.md#7-limits)).
 
 ## What cannot be run
 
@@ -49,7 +50,6 @@ a defect of the framework, of the application or of the test is decided by a per
   APIs). In `entrypoint=` mode, Earful supplies an in-memory `JobContext` / `Room` (LiveKit)
   or `VirtualTransport` (Pipecat) and substitutes providers — including LiveKit
   `RealtimeModel` and Pipecat `OpenAIRealtimeLLMService` — in place.
-- A hangup in the middle of a speech. The user can leave once their last speech is over.
 - Two speeches of the user that overlap. A case or a ledger that declares them is refused.
 - On LiveKit in direct `agent=` mode: an `AgentSession` or `Agent` option outside the
   table in [`compatibility.md`](compatibility.md#the-options-earful-models-on-livekit),
@@ -231,19 +231,11 @@ Earful is right. A test holds this list to them.
 
 ### LiveKit applications
 
-| Application | Earful reports | A correct result |
-| --- | --- | --- |
-| [A tool that awaits `session.aclose()`](../tests/shapes/livekit/hangs_up_with_aclose.py) | From livekit-agents 1.6 the run is invalid: the close waits for the tool, and the tool for the close. On 1.5 L1 fails milestone 3 | None fails |
-| [A greeting from recorded audio: `session.say` with the text and its audio frames](../tests/shapes/livekit/recorded_greeting.py) | The run is invalid: the audio reached the sink altered | None fails |
-| [A voice activity detector that needs 0.35 s of speech before it reports any](../tests/shapes/livekit/slow_voice_detection.py) | L2 fails rule a | L2 passes |
+None.
 
 ### Pipecat applications
 
-| Application | Earful reports | A correct result |
-| --- | --- | --- |
-| [A function Pipecat cancels at its timeout, after which the model tries once more and apologises](../tests/shapes/pipecat/booking_service_times_out.py) | A3 fails | None fails |
-| [A user who speaks up inside the last 40 ms of a reply, with a voice that says when each word starts](../tests/shapes/pipecat/stops_in_the_last_word.py) | M1 fails rule 5 | M1 passes |
-| [A bot that registers a function it does not offer its model, which the scripted model calls](../tests/shapes/pipecat/unadvertised_function.py) | No contract fails | The run is invalid and names the function |
+None.
 
 ### A scenario changed in a way that should not matter
 
@@ -259,13 +251,11 @@ verdict unchanged across the shape corpus on both LiveKit and Pipecat.
 | An exception in application code is recorded | Holds | Holds |
 | A closed session ends the run | Holds | Holds |
 | A stuck pipeline hits the ceiling | Holds | Holds |
-| `tool_choice` is honoured | Holds | A call the request did not allow is judged as any other |
+| `tool_choice` is honoured | Holds | Holds |
 | Two runs give one ledger | Holds | Holds |
 | The user is still heard after the active agent changes | Holds | Holds |
 | A reply's voice and memory carry its id | Holds | Holds |
 
 ### Elsewhere
 
-| What happens | What is right |
-| --- | --- |
-| The scripted VAD reports a sound shorter than its start time | On Pipecat a sound shorter than the VAD's start time is no speech |
+None.

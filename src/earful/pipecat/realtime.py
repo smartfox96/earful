@@ -9,6 +9,7 @@ from typing import Any
 from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.frames.frames import (
     Frame,
+    FunctionCallCancelFrame,
     LLMFullResponseStartFrame,
     StartFrame,
     TranscriptionFrame,
@@ -17,6 +18,7 @@ from pipecat.processors.frame_processor import FrameDirection
 
 from ..scripted.ceilings import cancel
 from ..scripted.clock import now_us
+from ..scripted.parties.model import ToolSpec, validate_tool_calls
 from ..scripted.parties.realtime import (
     ScriptedRealtimeServer,
     ServerTimelineEvent,
@@ -28,6 +30,25 @@ from .memory import CALL, SPEECH
 from .tools import ToolWitness
 
 
+def _wire_tool_specs(raw_tools: Any) -> dict[str, ToolSpec] | None:
+    if not isinstance(raw_tools, list):
+        return None
+    specs: dict[str, ToolSpec] = {}
+    for entry in raw_tools:
+        if isinstance(entry, dict) and entry.get("type") == "function":
+            name = entry.get("name")
+            if isinstance(name, str):
+                params = entry.get("parameters")
+                props = params.get("properties") if isinstance(params, dict) else None
+                req = params.get("required") if isinstance(params, dict) else ()
+                specs[name] = ToolSpec(
+                    name=name,
+                    properties=frozenset(props) if isinstance(props, dict) else None,
+                    required=frozenset(req) if isinstance(req, list) else frozenset(),
+                )
+    return specs
+
+
 class _InMemoryRealtimeWebSocket:
     """In-memory async-iterable WebSocket wired straight to ``ScriptedRealtimeServer``."""
 
@@ -37,15 +58,25 @@ class _InMemoryRealtimeWebSocket:
         *,
         on_call: Any,
         on_speech: Any,
+        witness: ToolWitness,
+        context: Any = None,
+        sent_messages: list[dict[str, Any]] | None = None,
     ) -> None:
         self._server = server
         self._on_call = on_call
         self._on_speech = on_speech
+        self._witness = witness
+        self._context = context
         self._incoming: asyncio.Queue[str | None] = asyncio.Queue()
         self._closed = False
         self._response_task: asyncio.Task[None] | None = None
         self._output_modalities: list[str] = ["audio"]
+        self._session_tools: dict[str, ToolSpec] | None = None
+        self._session_tool_choice: Any = None
         self.turn_detection_disabled = False
+        self.sent_messages: list[dict[str, Any]] = (
+            sent_messages if sent_messages is not None else []
+        )
 
     def push_server_event(self, payload: dict[str, Any]) -> None:
         if not self._closed:
@@ -69,11 +100,51 @@ class _InMemoryRealtimeWebSocket:
             cancel(self._response_task)
         self._response_task = None
 
-    def trigger_response(self) -> None:
+    def on_speech_started(self, *, had_response: bool) -> None:
+        """Server VAD cancels any active response when user speech begins."""
+        if self._response_task is not None and not self._response_task.done():
+            self._cancel_response()
+            self._server.note_interrupted()
+        elif had_response:
+            self._server.note_interrupted()
+
+    def trigger_response(
+        self,
+        *,
+        response_tools: dict[str, ToolSpec] | None = None,
+        response_tool_choice: Any = None,
+    ) -> None:
         if self._closed:
             return
         self._cancel_response()
-        resp = self._server.prepare_response()
+        ctx_offered = seams.offered_tool_specs(self._context) if self._context is not None else None
+        offered = (
+            response_tools
+            if response_tools is not None
+            else (
+                ctx_offered
+                if ctx_offered is not None
+                else (self._session_tools if self._session_tools else None)
+            )
+        )
+        ctx_choice = seams.context_tool_choice(self._context) if self._context is not None else None
+        tool_choice = (
+            response_tool_choice
+            if response_tool_choice is not None
+            else (
+                self._session_tool_choice if self._session_tool_choice is not None else ctx_choice
+            )
+        )
+        resp = self._server.prepare_response(
+            validate_calls=lambda calls: validate_tool_calls(
+                calls,
+                registered=self._witness.names,
+                has_catchall="*" in self._witness.names,
+                offered=offered,
+                offer_owner="context",
+                tool_choice=tool_choice,
+            )
+        )
         self._on_call(resp.call)
 
         async def _stream() -> None:
@@ -90,12 +161,17 @@ class _InMemoryRealtimeWebSocket:
         if self._closed:
             return
         msg = json.loads(raw)
+        self.sent_messages.append(msg)
         kind = msg.get("type")
         if kind == "session.update":
             sess = msg.get("session") or {}
             mods = sess.get("output_modalities")
             if isinstance(mods, list) and mods:
                 self._output_modalities = list(mods)
+            if "tools" in sess:
+                self._session_tools = _wire_tool_specs(sess.get("tools"))
+            if "tool_choice" in sess:
+                self._session_tool_choice = sess.get("tool_choice")
             audio = sess.get("audio") or {}
             inp = audio.get("input") if isinstance(audio, dict) else None
             if isinstance(inp, dict) and "turn_detection" in inp:
@@ -124,7 +200,17 @@ class _InMemoryRealtimeWebSocket:
             mods = resp_cfg.get("output_modalities") if isinstance(resp_cfg, dict) else None
             if isinstance(mods, list) and mods:
                 self._output_modalities = list(mods)
-            self.trigger_response()
+            resp_tools = (
+                _wire_tool_specs(resp_cfg.get("tools"))
+                if isinstance(resp_cfg, dict) and "tools" in resp_cfg
+                else None
+            )
+            resp_choice = (
+                resp_cfg.get("tool_choice")
+                if isinstance(resp_cfg, dict) and "tool_choice" in resp_cfg
+                else None
+            )
+            self.trigger_response(response_tools=resp_tools, response_tool_choice=resp_choice)
         elif kind == "response.cancel":
             self._server.note_interrupted()
             self._cancel_response()
@@ -156,18 +242,27 @@ class PipecatRealtimeBridge:
         origin: WorldOrigin,
         left: asyncio.Event,
         witness: ToolWitness,
+        *,
+        context: Any = None,
     ) -> None:
         self.service = service
         self.server = server
         self._origin = origin
         self._left = left
         self._witness = witness
+        self._context = context
         self._ws: _InMemoryRealtimeWebSocket | None = None
         self._timeline_task: asyncio.Task[None] | None = None
         self._witnessed: list[object] = []
         self._last_call: int | None = None
         self._last_speech: int | None = None
         self.server_vad = not seams.realtime_turn_detection_disabled(service)
+        self._sent_messages: list[dict[str, Any]] = []
+
+    @property
+    def sent_messages(self) -> list[dict[str, Any]]:
+        """Client WebSocket JSON messages sent by the realtime service."""
+        return list(self._sent_messages)
 
     def install(self) -> None:
         self.witness_tools()
@@ -227,6 +322,11 @@ class PipecatRealtimeBridge:
                 and SPEECH not in frame.metadata
             ):
                 frame.metadata[SPEECH] = self._last_speech
+            elif (
+                isinstance(frame, FunctionCallCancelFrame)
+                and direction is FrameDirection.DOWNSTREAM
+            ):
+                self._witness.cancelled_call_ids.add(frame.tool_call_id)
             await orig_push(frame, direction)
 
         self.service.process_frame = process_frame
@@ -237,6 +337,9 @@ class PipecatRealtimeBridge:
             self.server,
             on_call=self._set_call,
             on_speech=self._set_speech,
+            witness=self._witness,
+            context=self._context,
+            sent_messages=self._sent_messages,
         )
         self._ws = ws
         seams.install_realtime_websocket(self.service, ws)
@@ -278,6 +381,8 @@ class PipecatRealtimeBridge:
             if ws is None or self._left.is_set():
                 return
             if ev.kind == "vad_start":
+                if not ws.turn_detection_disabled:
+                    ws.on_speech_started(had_response=self._last_call is not None)
                 self.server.record_vad("start", ev.speech)
                 ws.push_server_event(
                     {

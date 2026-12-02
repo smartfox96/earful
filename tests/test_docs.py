@@ -51,13 +51,11 @@ def test_every_kind_and_field_in_the_schema_is_documented():
 
 
 def test_every_kind_the_document_names_is_in_the_schema():
-    # The names of the delays a scenario can declare look like kinds and are not.
-    delays = set(
-        load_schema()["$defs"]["scenario"]["properties"]["delays"]["items"]["properties"]["of"][
-            "enum"
-        ]
-    )
-    documented = {token for token in MENTIONED if _KIND.match(token)} - delays
+    # The names of delays and faults a scenario can declare look like event kinds and are not.
+    scenario_props = load_schema()["$defs"]["scenario"]["properties"]
+    delays = set(scenario_props["delays"]["items"]["properties"]["of"]["enum"])
+    faults = set(scenario_props["faults"]["items"]["properties"]["of"]["enum"])
+    documented = {token for token in MENTIONED if _KIND.match(token)} - delays - faults
     assert documented and documented <= set(kinds()), documented - set(kinds())
 
 
@@ -369,7 +367,7 @@ def test_the_readme_shows_the_example_as_it_is_in_the_repository():
         assert f"```python\n{source}```" in README, f"the README does not show {name} as it is"
     assert 'idempotency_key=f"table-for-{party_size}"' in README
     for line in (
-        "A2/rule  in 272 case(s)",
+        "A2/rule  in 287 case(s)",
         "2 durable effects for 'book-table'; the scenario authorized 1",
         "changed: backend.timeout 1, commit first",
         "search 1 (booking) breaks A2/rule: backend.timeout 1, commit first",

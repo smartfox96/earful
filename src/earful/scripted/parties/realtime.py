@@ -15,7 +15,7 @@ from ..timing import WorldOrigin, sleep_until
 from ..voice import SHORTEST, StampTable
 from .activity import Activity, Schedule
 from .faults import FaultPlan
-from .model import claim_spans, identified_calls, reply_for
+from .model import claim_spans, identified_calls, prepare_reply, reply_for
 from .realtime_history import AssistantItem, RealtimeHistory
 from .realtime_wire import CHUNK_MS, dump_event, stream_openai_events
 from .stt import Transcript, transcripts
@@ -40,6 +40,13 @@ class RealtimeResponse:
     ttft_us: int
     duration_us: int
     ttfb_us: int
+    usage: dict[str, int]
+    stall_us: int | None = None
+    incomplete: bool = False
+    tts_burst: bool = False
+    tts_stall_us: int | None = None
+    drop_word_cutoff_us: int | None = None
+    drop_words: bool = False
 
 
 @dataclass
@@ -72,6 +79,7 @@ class ScriptedRealtimeServer:
         sample_rate: int = SAMPLE_RATE,
         seconds_per_letter: float = 0.06,
         tts_ttfb: float = 0.2,
+        tts_synthesis_rate: float = 2.0,
         ttft_us: dict[int, int] | None = None,
         duration_us: dict[int, int] | None = None,
         ttfb_us: dict[int, int] | None = None,
@@ -84,6 +92,7 @@ class ScriptedRealtimeServer:
         vad_min_silence_us: int = 500_000,
     ) -> None:
         plan = faults or FaultPlan()
+        self._faults = plan
         self._ledger = ledger
         self._policy = policy
         self._errors = errors
@@ -94,6 +103,7 @@ class ScriptedRealtimeServer:
         if (sample_rate * self._letter_us + 500_000) // 1_000_000 < SHORTEST:
             raise ValueError(f"seconds_per_letter is shorter than {SHORTEST} audio samples")
         self._ttfb_us = to_us(tts_ttfb)
+        self.tts_synthesis_rate = tts_synthesis_rate
         self._ttft_override = dict(ttft_us if ttft_us is not None else plan.ttft_us)
         self._duration_override = dict(duration_us if duration_us is not None else plan.duration_us)
         self._ttfb_override = dict(ttfb_us if ttfb_us is not None else plan.ttfb_us)
@@ -268,24 +278,35 @@ class ScriptedRealtimeServer:
             for wrong in validate_calls(tool_calls):
                 self._errors.append(f"call {call}: {wrong}")
 
-        ttft_us = self._ttft_override.get(call, to_us(reply.ttft))
-        duration_us = self._duration_override.get(call, to_us(reply.duration))
+        eff = prepare_reply(
+            call,
+            reply,
+            tool_calls,
+            claims,
+            items,
+            ttft=self._ttft_override,
+            durations=self._duration_override,
+            faults=self._faults,
+        )
+        if eff.fault_injected is not None:
+            self.record_fault(*eff.fault_injected)
         self._ledger.append(
             "llm",
             "llm.response",
             call=call,
-            text=reply.text,
+            text=eff.text,
             tool_calls=[
                 {"name": t.name, "arguments": t.arguments, "call_id": t.call_id or ""}
-                for t in tool_calls
+                for t in eff.tool_calls
             ],
-            claims=claims,
-            ttft_us=ttft_us,
-            duration_us=duration_us,
+            claims=eff.claims,
+            ttft_us=eff.ttft_us,
+            duration_us=eff.duration_us,
+            usage=eff.usage,
         )
-        self.replies.texts[call] = reply.text
+        self.replies.texts[call] = eff.text
         self.replies.tool_calls.update(
-            (t.call_id, call) for t in tool_calls if t.call_id is not None
+            (t.call_id, call) for t in eff.tool_calls if t.call_id is not None
         )
 
         item_id = f"rt_msg_{call}"
@@ -294,7 +315,7 @@ class ScriptedRealtimeServer:
         word_chunks: list[tuple[str, bytes, int]] = []
         ttfb_us = self._ttfb_us
 
-        words = reply.text.split()
+        words = eff.text.split()
         if words:
             self._utterances += 1
             utterance = self._utterances
@@ -324,7 +345,7 @@ class ScriptedRealtimeServer:
                     item_id=item_id,
                     call=call,
                     utterance=utterance,
-                    full_text=reply.text,
+                    full_text=eff.text,
                     words=words,
                     word_end_ms=word_end_ms,
                 )
@@ -334,12 +355,12 @@ class ScriptedRealtimeServer:
                     "type": "message",
                     "id": item_id,
                     "role": "assistant",
-                    "text": reply.text,
+                    "text": eff.text,
                     "interrupted": False,
-                    "parts": [{"call": call, "utterance": None, "from": 0, "to": len(reply.text)}],
+                    "parts": [{"call": call, "utterance": None, "from": 0, "to": len(eff.text)}],
                 }
             )
-        for tc in tool_calls:
+        for tc in eff.tool_calls:
             self.upsert_item(
                 {
                     "type": "function_call",
@@ -354,12 +375,21 @@ class ScriptedRealtimeServer:
             response_id=response_id,
             item_id=item_id,
             utterance=utterance,
-            text=reply.text,
+            text=eff.text,
             word_chunks=word_chunks,
-            tool_calls=tool_calls,
-            ttft_us=ttft_us,
-            duration_us=duration_us,
+            tool_calls=eff.tool_calls,
+            ttft_us=eff.ttft_us,
+            duration_us=eff.duration_us,
             ttfb_us=ttfb_us,
+            usage=eff.usage,
+            stall_us=eff.stall_us,
+            incomplete=eff.incomplete,
+            tts_burst=utterance is not None and utterance in self._faults.tts_burst,
+            tts_stall_us=self._faults.tts_stall.get(utterance) if utterance is not None else None,
+            drop_words=utterance is not None and utterance in self._faults.drop_word_events,
+            drop_word_cutoff_us=self._faults.drop_word_events.get(utterance)
+            if utterance is not None
+            else None,
         )
 
     def stream_openai_events(

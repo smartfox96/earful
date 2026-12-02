@@ -31,18 +31,47 @@ async def within(work: Awaitable[T], seconds: float) -> tuple[bool, T | None]:
     return True, task.result()
 
 
-async def _first(one: asyncio.Future[Any], other: asyncio.Future[Any], seconds: float) -> None:
-    await asyncio.wait([one, other], timeout=max(seconds, 0.0), return_when=asyncio.FIRST_COMPLETED)
+async def _first(*waiters: asyncio.Future[Any], seconds: float) -> None:
+    await asyncio.wait(
+        list(waiters), timeout=max(seconds, 0.0), return_when=asyncio.FIRST_COMPLETED
+    )
 
 
 class _Ending:
     def __init__(self, case: Case, drain: DrainOptions, run: RunContext, ports: RunPorts) -> None:
         self.case, self.drain, self.run, self.ports = case, drain, run, ports
         self.timeout = drain.drain_timeout
-        self.closed: asyncio.Future[Ended] = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        self.closed: asyncio.Future[Ended] = loop.create_future()
+        self._close_requested: asyncio.Future[None] = loop.create_future()
         self.asked = False  # whether Earful asked the framework to end
+        self.left_early = False  # whether a lifecycle fault closed the session early
         self.own: Ended | None = None  # the end the framework chose before it was asked
         self.stuck = False  # work was still running when the run stopped waiting for it
+        self._mid_hangup = self._resolve_mid_hangup()
+
+        def _request_close() -> None:
+            if not self._close_requested.done():
+                self._close_requested.set_result(None)
+
+        run.backend.configure_lifecycle(
+            duplicate_writes=run.declared_faults("client.duplicate_write"),
+            close_with_pending=run.declared_faults("session.close_with_write_pending"),
+            on_close_request=_request_close,
+        )
+
+    def _resolve_mid_hangup(self) -> tuple[int, int | None, int] | None:
+        declared = self.run.declared_faults("user.mid_speech_hangup")
+        if not declared:
+            return None
+        nth, offset_us = next(iter(declared.items()))
+        ordered = sorted(self.case.speeches, key=lambda s: s.start_us)
+        if not 1 <= nth <= len(ordered):
+            return None
+        speech = ordered[nth - 1]
+        span = speech.end_us - speech.start_us
+        delta = span // 2 if offset_us is None else max(0, min(offset_us, span))
+        return nth, offset_us, speech.start_us + delta
 
     def ended(self) -> bool:
         if not self.closed.done():
@@ -90,13 +119,23 @@ class _Ending:
     async def scenario(self) -> None:
         """Deliver the scripted input, or the hangup, unless the framework ends first."""
         case, run = self.case, self.run
-        if case.hangup is None:
-            until: asyncio.Future[Any] = self.ports.input.done
+        if self._mid_hangup is not None:
+            _nth, _offset_us, hangup_us = self._mid_hangup
+            until: asyncio.Future[Any] = asyncio.ensure_future(self._hangup_time(hangup_us))
+            allowed = to_seconds(hangup_us) + self.timeout
+        elif case.hangup is None:
+            until = self.ports.input.done
             allowed = to_seconds(self.ports.input.last_us) + self.timeout
         else:
             until = asyncio.ensure_future(self._hangup_time(to_us(case.hangup)))
             allowed = case.hangup + self.timeout
-        await _first(until, self.closed, allowed)
+        await _first(until, self.closed, self._close_requested, seconds=allowed)
+        if self._close_requested.done() and not self.ended():
+            if until is not self.ports.input.done:
+                cancel(until)
+            self.left_early = True
+            await self.leave()
+            return
         if self.ended() or not until.done():
             if until is not self.ports.input.done:
                 cancel(until)
@@ -104,7 +143,19 @@ class _Ending:
                 self.error(f"the scripted input did not complete within {allowed:g} s")
                 await self.leave()
             return
-        if case.hangup is not None:
+        if self._mid_hangup is not None:
+            nth, offset_us, _ = self._mid_hangup
+            run.ledger.append(
+                "world",
+                "provider.fault_injected",
+                of="user.mid_speech_hangup",
+                nth=nth,
+                us=offset_us,
+            )
+            run.ledger.append("world", "user.hangup")
+            self.left_early = True
+            await self.leave()
+        elif case.hangup is not None:
             run.ledger.append("world", "user.hangup")
             await self.leave()
 
@@ -125,13 +176,23 @@ class _Ending:
     async def settle(self) -> None:
         """Wait until the agent is quiet, every write has its outcome and every deadline a
         contract reads has passed, within the drain timeout."""
-        await asyncio.wait({self.closed}, timeout=self.drain.drain_delay)
+        await _first(self.closed, self._close_requested, seconds=self.drain.drain_delay)
+        if self._close_requested.done() and not self.ended():
+            self.left_early = True
+            await self.leave()
+            return
         loop = asyncio.get_running_loop()
         settle_by = loop.time() + self.timeout
         while not self.ended():
             quieted = asyncio.ensure_future(quiet(self.busy))
-            await _first(quieted, self.closed, settle_by - loop.time())
+            await _first(
+                quieted, self.closed, self._close_requested, seconds=settle_by - loop.time()
+            )
             cancel(quieted)
+            if self._close_requested.done() and not self.ended():
+                self.left_early = True
+                await self.leave()
+                return
             if self.ended():
                 return
             if not quieted.done() and self.busy():
@@ -150,7 +211,11 @@ class _Ending:
             wait = to_seconds(due + 1 - self.run.ledger.now_us())
             if loop.time() + wait > settle_by:
                 return  # a deadline past the drain timeout stays unjudged
-            await asyncio.wait({self.closed}, timeout=wait)
+            await _first(self.closed, self._close_requested, seconds=wait)
+            if self._close_requested.done() and not self.ended():
+                self.left_early = True
+                await self.leave()
+                return
 
     async def writes(self, seconds: float) -> bool:
         """Whether every backend write under way had its outcome within ``seconds``."""
@@ -185,15 +250,21 @@ async def drive(case: Case, drain: DrainOptions, run: RunContext, ports: RunPort
     """Run the scenario to its end. Returns the end the framework chose before Earful asked
     for one, if it did."""
     ending = _Ending(case, drain, run, ports)
-    if not await ending.start():
-        return None
-    await ending.scenario()
-    if case.hangup is None:
-        await ending.settle()
-        await ending.wind_down()
-    else:
-        await asyncio.sleep(drain.drain_delay)  # what the application does after the user left
-    if not ending.stuck:
-        await ending.writes(ending.timeout)
-    ending.ended()
-    return ending.own
+    try:
+        if not await ending.start():
+            return None
+        await ending.scenario()
+        if case.hangup is None and not ending.left_early:
+            await ending.settle()
+            if not ending.left_early:
+                await ending.wind_down()
+            else:
+                await asyncio.sleep(drain.drain_delay)
+        else:
+            await asyncio.sleep(drain.drain_delay)  # what the application does after the user left
+        if not ending.stuck:
+            await ending.writes(ending.timeout)
+        ending.ended()
+        return ending.own
+    finally:
+        run.backend.cancel_lifecycle()

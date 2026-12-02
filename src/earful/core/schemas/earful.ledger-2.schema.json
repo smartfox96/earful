@@ -1078,10 +1078,18 @@
                   "backend.drop",
                   "stt.trailing_interim",
                   "stt.revise",
+                  "llm.stall",
+                  "llm.cancelled_stream",
+                  "llm.tool_only",
                   "tts.drop_word_events",
+                  "tts.burst",
+                  "tts.stall",
                   "tts.reconnect_delay",
                   "turn.early_eou",
-                  "turn.late_eou"
+                  "turn.late_eou",
+                  "user.mid_speech_hangup",
+                  "client.duplicate_write",
+                  "session.close_with_write_pending"
                 ],
                 "description": "backend.*: backend write rejection, timeout, or drop. stt.*: trailing interim or revised final transcript. tts.*: dropped word alignment events or reconnection stall. turn.*: early or late end-of-turn perturbation."
               },
@@ -1199,6 +1207,10 @@
                 "word_timestamps": {
                   "type": "boolean",
                   "description": "Whether the voice tells the framework when each word starts. Since schema_minor 1. Absent: the adapter has no such setting."
+                },
+                "chunk_interval_us": {
+                  "$ref": "#/$defs/microseconds",
+                  "description": "Paced interval between 20 ms synthesis chunks when tts_synthesis_rate differs from 2.0. Since schema_minor 1."
                 }
               }
             },
@@ -1774,6 +1786,10 @@
         "agent": {
           "type": "string",
           "description": "The active agent instance label for a direct spoken utterance (call is null), when known. Absent otherwise."
+        },
+        "supplied_audio": {
+          "type": "boolean",
+          "description": "True when the application supplied audio frames directly rather than synthesizing them through TTS. Since schema_minor 1."
         }
       }
     },
@@ -2030,6 +2046,23 @@
         "duration_us": {
           "$ref": "#/$defs/microseconds",
           "description": "Total generation time, as scripted."
+        },
+        "usage": {
+          "description": "Deterministic token counts for this model call. Since schema_minor 1.",
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "input_tokens",
+            "output_tokens"
+          ],
+          "properties": {
+            "input_tokens": {
+              "$ref": "#/$defs/count"
+            },
+            "output_tokens": {
+              "$ref": "#/$defs/count"
+            }
+          }
         }
       }
     },
@@ -2624,10 +2657,18 @@
           "enum": [
             "stt.trailing_interim",
             "stt.revise",
+            "llm.stall",
+            "llm.cancelled_stream",
+            "llm.tool_only",
             "tts.drop_word_events",
+            "tts.burst",
+            "tts.stall",
             "tts.reconnect_delay",
             "turn.early_eou",
-            "turn.late_eou"
+            "turn.late_eou",
+            "user.mid_speech_hangup",
+            "client.duplicate_write",
+            "session.close_with_write_pending"
           ]
         },
         "nth": {

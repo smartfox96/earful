@@ -121,8 +121,8 @@ ledger that names a witness it does not know.
 | `substituted` | Optional list of provider roles substituted in place when running an unmodified `entrypoint` (for example `stt`, `llm`, `tts`, `vad`, `turn_detection`, `realtime`). Absent in direct `agent`/`bot` mode |
 | `session` | The framework options the contracts depend on: `min_interruption_duration_us`, `false_interruption_timeout_us`, `min_endpointing_delay_us`, `max_endpointing_delay_us`, `turn_end_delay_us` (how long after a speech ends the framework ends the user's turn, when no speech follows), `turn_detection`, and `extra_options` (any further options, by name, with their values) |
 | `delays` | Provider delays the scenario declares, each in place of what its code would ask for. Per delay: `of` (`llm.ttft`, `llm.duration`, `tts.ttfb` or `backend.latency`), `nth` (which model call, utterance or backend request, from 1) and `us`. Empty when the scenario declares none |
-| `faults` | Faults the scenario declares, each for one occurrence. Per fault: `of` (backend faults `"backend.error"`, `"backend.timeout"`, `"backend.drop"`, and provider faults `"stt.trailing_interim"`, `"stt.revise"`, `"tts.drop_word_events"`, `"tts.reconnect_delay"`, `"turn.early_eou"`, `"turn.late_eou"`), `nth` (which occurrence, from 1) and `us` (fault timing parameter in microseconds; null for `"backend.error"` and optional for `"tts.drop_word_events"`). Empty when the scenario declares none |
-| `providers` | `vad` (`min_speech_us`, `min_silence_us`), `tts` (`seconds_per_letter_us`, `ttfb_us`, and on Pipecat `word_timestamps`: whether the voice tells the framework when each word starts), `sink` (`can_pause`), `backend` (`mode`: `plain` or `keyed`) |
+| `faults` | Faults the scenario declares, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error`, `llm.tool_only` and `tts.burst`; optional for `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`). Empty when the scenario declares none |
+| `providers` | `vad` (`min_speech_us`, `min_silence_us`), `tts` (`seconds_per_letter_us`, `ttfb_us`, optional `chunk_interval_us`, and on Pipecat `word_timestamps`: whether the voice tells the framework when each word starts), `sink` (`can_pause`), `backend` (`mode`: `plain` or `keyed`) |
 
 The four `session` times are declared by the scenario and cannot be set any other way.
 After constructing the session, the harness reads the same options back from it; a
@@ -192,7 +192,7 @@ and a ledger must hash the same on every machine. They belong to a run's manifes
 
 | Kind | Fields | When |
 | --- | --- | --- |
-| `tts.synthesized` | `utterance`, `call`, `part`, `handle`, `text`, `stamps` (one per word), `word_samples` (one per word), `sample_rate`, `ttfb_us`, `started_us`. Optional: `agent` | One utterance is finalized at input flush/end or cancellation |
+| `tts.synthesized` | `utterance`, `call`, `part`, `handle`, `text`, `stamps` (one per word), `word_samples` (one per word), `sample_rate`, `ttfb_us`, `started_us`. Optional: `agent`, `supplied_audio` | One utterance is finalized at input flush/end or cancellation |
 | `tool.called` | `tool`, `name`, `call_id`, `arguments` (by parameter name) | A witnessed tool starts |
 | `tool.returned` | `tool`, `name`, `output`, `text`, `expects_reply`, `handoff` | It returns |
 | `tool.raised` | `tool`, `name`, `error` (exception type), `message`, `expects_reply` | It raises |
@@ -264,9 +264,11 @@ call. It is false when the tool asked for silence: in livekit-agents, by returni
 returning only an agent, or raising `StopResponse`. The progress contract does not wait
 for a reply that was not asked for.
 
-`provider.fault_injected` records each declared provider fault as it fires: `of` names the
-fault (`"stt.trailing_interim"`, `"stt.revise"`, `"tts.drop_word_events"`,
-`"tts.reconnect_delay"`, `"turn.early_eou"`, `"turn.late_eou"`), `nth` is the occurrence
+`provider.fault_injected` records each declared provider or lifecycle fault as it fires:
+`of` names the fault (`stt.trailing_interim`, `stt.revise`, `llm.stall`,
+`llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`,
+`tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`, `user.mid_speech_hangup`,
+`client.duplicate_write`, `session.close_with_write_pending`), `nth` is the occurrence
 number, `us` is its timing parameter in microseconds (or null), and `detail` holds an
 optional diagnostic note.
 
@@ -275,7 +277,7 @@ optional diagnostic note.
 | Kind | Fields | When |
 | --- | --- | --- |
 | `llm.request` | `call`, `handle`, `step`, `agent`, `items`. Optional: `side`, `requested_seq` | The framework asks for a completion. `items` is the context exactly as presented, in order |
-| `llm.response` | `call`, `text`, `tool_calls`, `claims`, `ttft_us`, `duration_us` | The model decides its answer, before streaming it |
+| `llm.response` | `call`, `text`, `tool_calls`, `claims`, `ttft_us`, `duration_us`. Optional: `usage` (`input_tokens`, `output_tokens`) | The model decides its answer, before streaming it |
 | `memory.committed` | `item` | An assistant message committed to conversation memory through the framework's public commit hook |
 | `realtime.truncated` | `item_id`, `audio_end_ms`, `call`, `utterance` | A realtime speech-to-speech session truncated an interrupted assistant item |
 
@@ -516,7 +518,7 @@ differ only in when the session closes.
 
 ## Versioning
 
-`earful.ledger/2` is the ledger format (`schema_minor` 0). An optional field can be added
+`earful.ledger/2` is the ledger format (`schema_minor` 1). An optional field can be added
 to it without a new major version: readers ignore fields they do not know, and a field
 that is absent means what it meant before the field existed. Such an addition raises
 `schema_minor` once a release has shipped without it. A new kind, a new required field, a

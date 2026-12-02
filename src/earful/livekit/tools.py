@@ -100,6 +100,10 @@ class ToolWitness:
         """The names of the tools still running, in the order they were called."""
         return [self._names[tool] for tool in sorted(self._running)]
 
+    def name_of(self, tool: int) -> str | None:
+        """The name recorded for invocation ``tool``, if known."""
+        return self._names.get(tool)
+
     async def cancel_running(self, seconds: float) -> list[str]:
         """Cancel every tool still running, in the order they were called. Returns the
         names of those still running ``seconds`` later."""

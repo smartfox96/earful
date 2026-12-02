@@ -1,10 +1,10 @@
 {
   "clock": "virtual",
   "environment": {
-    "earful": "0.3.1",
+    "earful": "0.3.3",
     "livekit": "1.1.5",
     "livekit-agents": "1.5.6",
-    "packages": "2b20b417f5ace6b900e8e07ec649a017d537be83c834b7a19e1a14c86e48c450",
+    "packages": "57ab401e7488a6b75cec7408249ecbfeba5e28f00a6c5455c91436b7bd11dd89",
     "platform": "Darwin-arm64",
     "python": "3.13.12"
   },
@@ -24,7 +24,7 @@
     "findings": [
       "2 durable effects for 'book-table-1'; the scenario authorized 1"
     ],
-    "hash": "20b1e9198bff335d501b3193fd94893afb7d0aeedcfcc6b470e0507aba93ef1a",
+    "hash": "9940ba6d7f923ada846e091cca23c412397421b0cc1533caa9fcccc909fb3f11",
     "speeches": 2
   },
   "original": {
@@ -34,7 +34,7 @@
     "findings": [
       "2 durable effects for 'book-table-1'; the scenario authorized 1"
     ],
-    "hash": "6e0afc9bf1b0b7d103c0152bdaf231aa68ce3f2e444d283e09c2d92e115cb8ee",
+    "hash": "e8fdcabacd98a28e822b3bb7099a51099154a593523b1614dfe6876f13479579",
     "speeches": 2
   },
   "predicate": {
@@ -53,7 +53,7 @@
     "distinct_hashes": 1,
     "repeats": 3
   },
-  "scenario_digest": "07d47d9d9aab4c2916303a52e07687b205d3d049914410787b70a60583578429",
+  "scenario_digest": "6ea05b2de14e7a506120d942c94a55d05beac1d707b8c74176a72933857bcb11",
   "schema": "earful.bundle/1",
   "schema_minor": 1,
   "windows": [

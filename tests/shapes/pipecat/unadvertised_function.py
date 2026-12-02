@@ -9,7 +9,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.services.llm_service import FunctionCallParams, LLMService
 
 from earful.pipecat import Case, Intent, ScriptedModel, UserSpeech, effect, tool_succeeded
-from shapes.corpus import invalid, judged
+from shapes.corpus import invalid
 
 BOOKING = "book-table"
 
@@ -42,5 +42,3 @@ def case() -> Case:
 
 # The scripted model did what no real model could: the run is no evidence.
 SHOULD = invalid("book_table")
-# The call is carried out, and the run passes.
-DEFECT = judged()

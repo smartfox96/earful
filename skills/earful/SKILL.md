@@ -94,8 +94,12 @@ know the application makes. The generated retry test then requires A2, A3 and L1
    - Build trace rules with `expect` (for example
      `expect("refund-done", expect.eventually(expect.effect_committed("refund")))`) and
      pass `expect=[...]` to `check` or `explore`.
-   - Inject STT, TTS and end-of-turn faults with `explore(refund, fault_profile="all")`
-     (or `--fault-profile providers` / `--fault-profile all`).
+   - Inject STT, LLM, TTS, end-of-turn and lifecycle faults (`llm.stall`,
+     `llm.cancelled_stream`, `llm.tool_only`, `tts.burst`, `tts.stall`,
+     `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`)
+     with `explore(refund, fault_profile="all")` (or `--fault-profile providers` /
+     `--fault-profile lifecycle` / `--fault-profile all`). Adjust voice chunk pacing with
+     `tts_synthesis_rate=` on `Case` (default `2.0`).
    - Run zero-config `noise-invariance` and `retry-idempotency` checks with
      `metamorphic(refund)` or `explore(refund, metamorphic=True)`.
    - Compare two scenarios, two ledgers or two Python environments with

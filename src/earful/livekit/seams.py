@@ -16,6 +16,8 @@ from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN, APIConn
 from livekit.agents.voice import agent_activity, io
 from livekit.agents.voice.transcription.synchronizer import TranscriptSynchronizer
 
+from ..scripted.parties.model import ToolSpec
+
 __all__ = [
     "DEFAULT_API_CONNECT_OPTIONS",
     "NOT_GIVEN",
@@ -299,3 +301,42 @@ def set_agent_turn_detector(agent: lk.Agent, detector: Any) -> None:
     handling = getattr(agent, "_turn_handling", None)
     if isinstance(handling, dict) and "turn_detection" in handling:
         handling["turn_detection"] = detector
+
+
+def normalize_option(value: Any) -> Any:
+    """Convert LiveKit ``NOT_GIVEN`` sentinels to ``None``."""
+    return None if value is NOT_GIVEN else value
+
+
+def offered_tool_specs(tools: Any) -> dict[str, ToolSpec]:
+    """Build normalized ``ToolSpec`` entries for the tools offered in a LiveKit LLM request."""
+    specs: dict[str, ToolSpec] = {}
+    for tool in tools or ():
+        if isinstance(tool, lk_llm.FunctionTool):
+            schema = lk_llm.utils.build_legacy_openai_schema(tool, internally_tagged=True)
+            taken = schema["parameters"]
+            specs[tool.info.name] = ToolSpec(
+                name=tool.info.name,
+                properties=frozenset(taken.get("properties", {})),
+                required=frozenset(taken.get("required", ())),
+            )
+        elif isinstance(tool, lk_llm.RawFunctionTool):
+            specs[tool.info.name] = ToolSpec(name=tool.info.name, properties=None)
+    return specs
+
+
+def completion_usage(input_tokens: int, output_tokens: int) -> lk_llm.CompletionUsage:
+    """Build ``CompletionUsage`` for a scripted LiveKit LLM response."""
+    return lk_llm.CompletionUsage(
+        completion_tokens=output_tokens,
+        prompt_tokens=input_tokens,
+        total_tokens=input_tokens + output_tokens,
+    )
+
+
+def current_agent(session: Any) -> Any:
+    """Return ``session.current_agent`` when active, or ``None``."""
+    try:
+        return getattr(session, "current_agent", None)
+    except RuntimeError:
+        return None

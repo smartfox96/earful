@@ -46,15 +46,19 @@ class Walk:
     delivered: set[int] = field(default_factory=set)  # speeches whose final transcript came
     contexts: list[tuple[Event, list[dict[str, Any]]]] = field(default_factory=list)
 
-    def segments(self, min_silence: int) -> None:
-        # What a VAD hears as one segment: speech that resumes within its silence window.
+    def segments(self, min_silence: int, min_speech: int = 0) -> None:
+        # What a VAD hears as one segment: a segment opens only on a speech at least
+        # min_speech long, and speech that resumes within its silence window continues it.
         speeches = self.speeches
+        groups: list[list[int]] = []
         for n, speech in enumerate(speeches):
-            if n == 0 or speech["start_us"] - speeches[n - 1]["end_us"] >= min_silence:
-                self.opens.add(n)
-            last = n == len(speeches) - 1
-            if last or speeches[n + 1]["start_us"] - speech["end_us"] >= min_silence:
-                self.closes.add(n)
+            if groups and speech["start_us"] - speeches[groups[-1][-1]]["end_us"] < min_silence:
+                groups[-1].append(n)
+            elif speech["end_us"] - speech["start_us"] >= min_speech:
+                groups.append([n])
+        for group in groups:
+            self.opens.add(group[0])
+            self.closes.add(group[-1])
 
 
 def _user_event(walk: Walk, e: Event, where: str) -> None:

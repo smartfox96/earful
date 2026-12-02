@@ -129,7 +129,8 @@ def _check_ledger(events: list[Event], errors: list[str]) -> None:
         errors.append("user.origin recorded more than once")
     _check_hangup(events, header, origins, errors)
     walk = Walk(scenario["speeches"], declared, origins[0]["seq"] if origins else None, errors)
-    walk.segments(scenario["providers"]["vad"]["min_silence_us"])
+    vad_cfg = scenario["providers"]["vad"]
+    walk.segments(vad_cfg["min_silence_us"], vad_cfg["min_speech_us"])
     for i, e in enumerate(events):
         check = BY_KIND.get(e["kind"])
         if check is not None:
@@ -222,21 +223,32 @@ def _check_hangup(
 ) -> None:
     scenario = header["scenario"]
     speeches = scenario["speeches"]
+    mid_hangup = next(
+        (f for f in scenario.get("faults", ()) if f["of"] == "user.mid_speech_hangup"),
+        None,
+    )
+    if mid_hangup is not None and 1 <= mid_hangup["nth"] <= len(speeches):
+        speech = speeches[mid_hangup["nth"] - 1]
+        span = speech["end_us"] - speech["start_us"]
+        delta = span // 2 if mid_hangup["us"] is None else max(0, min(mid_hangup["us"], span))
+        expected_hangup_us: int | None = speech["start_us"] + delta
+    else:
+        expected_hangup_us = scenario["hangup_us"]
     hangups = [e for e in events if e["kind"] == "user.hangup"]
     if len(hangups) > 1:
         errors.append("user.hangup recorded more than once")
     for e in hangups[:1]:
         where = locate(e["seq"], e)
-        if scenario["hangup_us"] is None:
+        if expected_hangup_us is None:
             errors.append(f"{where}: the scenario declares no hangup")
         elif not origins or origins[0]["seq"] > e["seq"]:
             errors.append(f"{where}: comes before user.origin")
         elif header["clock"] == "virtual" and (
-            e["t_us"] != origins[0]["t_us"] + scenario["hangup_us"]
+            e["t_us"] != origins[0]["t_us"] + expected_hangup_us
         ):
             # To the microsecond, which only a virtual clock can keep.
             errors.append(
-                f"{where}: not at the declared time, {scenario['hangup_us']} us after the origin"
+                f"{where}: not at the declared time, {expected_hangup_us} us after the origin"
             )
     if scenario["hangup_us"] is not None and any(
         s["end_us"] > scenario["hangup_us"] for s in speeches

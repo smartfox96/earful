@@ -7,9 +7,14 @@ from contextlib import contextmanager
 from typing import Any
 from unittest.mock import patch
 
+from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+from pipecat.metrics.metrics import LLMTokenUsage
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.worker import PipelineWorker
+from pipecat.processors.aggregators import async_tool_messages
+from pipecat.processors.aggregators.llm_context import NOT_GIVEN
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.processors.frameworks.rtvi.processor import RTVIProcessor
 from pipecat.services.llm_service import LLMService
@@ -18,6 +23,8 @@ from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
 )
 from pipecat.utils.base_object import BaseObject
 from pipecat.workers.runner import WorkerRunner
+
+from ..scripted.parties.model import ToolSpec
 
 
 @contextmanager
@@ -394,3 +401,70 @@ def declared_functions(reader: Any) -> list[str]:
         for name in getattr(reader, "_functions", {})
         if name is not None and name not in cancel
     ]
+
+
+def tool_expects_reply(result: Any, properties: Any) -> bool:
+    """Whether Pipecat runs the LLM after ``result_callback(result, properties=properties)``."""
+    if result is None:
+        return False
+    if properties is not None:
+        return getattr(properties, "run_llm", None) is not False
+    return True
+
+
+_CANCELLED_ASYNC = async_tool_messages.parse_message(
+    async_tool_messages.build_cancelled_message("")
+)
+
+
+def is_cancelled_async_payload(deferred: Any) -> bool:
+    """Whether a parsed async-tool payload represents a cancelled async function call."""
+    if deferred is None or _CANCELLED_ASYNC is None:
+        return False
+    return bool(
+        getattr(deferred, "kind", None) == _CANCELLED_ASYNC.kind
+        and getattr(deferred, "result", None) == _CANCELLED_ASYNC.result
+        and getattr(deferred, "description", None) == _CANCELLED_ASYNC.description
+    )
+
+
+def offered_tool_specs(context: Any) -> dict[str, ToolSpec] | None:
+    """Build ``ToolSpec`` entries from ``context.tools``, or ``None`` when ``NOT_GIVEN``."""
+    tools = getattr(context, "tools", NOT_GIVEN)
+    if tools is NOT_GIVEN or tools is None or not isinstance(tools, ToolsSchema):
+        return None
+    specs: dict[str, ToolSpec] = {}
+    for entry in tools.standard_tools:
+        if isinstance(entry, DirectFunctionWrapper):
+            schema = entry.to_function_schema()
+            specs[schema.name] = ToolSpec(
+                name=schema.name,
+                properties=frozenset(schema.properties),
+                required=frozenset(schema.required),
+            )
+        else:
+            name = getattr(entry, "name", None)
+            if isinstance(name, str):
+                props = getattr(entry, "properties", None)
+                req = getattr(entry, "required", ())
+                specs[name] = ToolSpec(
+                    name=name,
+                    properties=frozenset(props) if props is not None else None,
+                    required=frozenset(req or ()),
+                )
+    return specs
+
+
+def context_tool_choice(context: Any) -> Any:
+    """Read ``context.tool_choice``, normalizing ``NOT_GIVEN`` to ``None``."""
+    choice = getattr(context, "tool_choice", NOT_GIVEN)
+    return None if choice is NOT_GIVEN else choice
+
+
+def token_usage(input_tokens: int, output_tokens: int) -> LLMTokenUsage:
+    """Build ``LLMTokenUsage`` for Pipecat LLM usage metrics."""
+    return LLMTokenUsage(
+        prompt_tokens=input_tokens,
+        completion_tokens=output_tokens,
+        total_tokens=input_tokens + output_tokens,
+    )

@@ -957,7 +957,7 @@ def test_pipecat_a_user_who_speaks_over_a_reply_cuts_it_and_the_bot_remembers_wh
     origin = next(e["t_us"] for e in result.events if e["kind"] == "user.origin")
     cut, after = events(result, "playout.finished")
     assert cut["interrupted"] and cut["text_played"] == "Tonight we have a"
-    assert (cut["word_cut"], cut["word_cut_samples"]) == (5, 9600) and not after["interrupted"]
+    assert (cut["word_cut"], cut["word_cut_samples"]) == (5, 9120) and not after["interrupted"]
     clears = [e["t_us"] - origin for e in result.events if e["kind"] == "sink.clear"]
     assert clears[-1] == 3_200_000  # the VAD reports the second speech 0.2 s after it starts
     history = events(result, "history.final")[0]["items"]
@@ -967,7 +967,7 @@ def test_pipecat_a_user_who_speaks_over_a_reply_cuts_it_and_the_bot_remembers_wh
     assert outcomes["M1"] == outcomes["M2"] == outcomes["L1"] == outcomes["L2"] == "pass"
 
 
-@pytest.mark.parametrize(("stop_at", "cut"), [(4.2, "roaste"), (5.6, "se")])
+@pytest.mark.parametrize(("stop_at", "cut"), [(4.2, "roaste"), (6.8, "sl")])
 def test_pipecat_a_reply_cut_inside_a_word_while_it_is_generated_keeps_its_attribution(
     stop_at, cut
 ):
@@ -1037,7 +1037,7 @@ def test_pipecat_a_reply_spoken_across_two_audio_contexts_is_one_utterance():
     """Pipecat ends an audio context that waits 3 s for its next sentence."""
     built = greeting()
     built.policy = pc.ScriptedModel().otherwise(say="Good morning to you. How are you today?")
-    built.delays = [pc.Delay("llm.duration", 1, 8.0)]
+    built.delays = [pc.Delay("llm.duration", 1, 9.0)]
     result = pc.run(built)
     result.assert_contracts()
     (utterance,) = events(result, "tts.synthesized")
@@ -1052,13 +1052,13 @@ def test_pipecat_a_reply_waits_for_its_first_audio_once_whatever_audio_contexts_
     """The second sentence is synthesized as the model finishes, in a new audio context."""
     built = greeting()
     built.policy = pc.ScriptedModel().otherwise(say="Good morning to you. How are you today?")
-    built.delays = [pc.Delay("llm.duration", 1, 8.0)]
+    built.delays = [pc.Delay("llm.duration", 1, 9.0)]
     result = pc.run(built)
     (utterance,) = events(result, "tts.synthesized")
     (answered,) = [e["t_us"] for e in result.events if e["kind"] == "llm.response"]
     first, second = [e["t_us"] for e in result.events if e["kind"] == "playout.started"]
     assert first == utterance["started_us"] + utterance["ttfb_us"]
-    assert second == answered + 8_000_000
+    assert second == answered + 9_000_000
 
 
 def test_pipecat_a_voice_slower_than_pipecat_waits_is_judged():
@@ -1158,3 +1158,204 @@ def test_a_pipecat_run_records_the_installed_untested_release(monkeypatch):
     result = pc.run(greeting)
     assert result.events[0]["data"]["framework"]["support"] == "untested"
     assert "Untested framework release: pipecat-ai 1.17.999" in result.report.session_scope
+
+
+def test_pipecat_silent_tool_result_callback_none_passes_l1():
+    def bot(llm):
+        async def record_note(params):
+            await params.result_callback(None)
+
+        llm.register_function("record_note", record_note)
+        return LLMContext()
+
+    model = (
+        pc.ScriptedModel()
+        .when(pc.tool_returned(), say="Should not be called.")
+        .otherwise(say="Noted.", call=("record_note", {}))
+    )
+    result = pc.run(
+        pc.Case(
+            "silent_tool_none",
+            bot,
+            [pc.UserSpeech(0.25, 0.75, "Take a note.")],
+            model,
+        )
+    )
+    result.assert_contracts(require=["L1"])
+    (returned,) = events(result, "tool.returned")
+    assert returned["expects_reply"] is False
+    assert len(events(result, "llm.request")) == 1
+
+
+@pytest.mark.parametrize("cancel_on_interruption", [True, False])
+def test_pipecat_cancelled_tool_timeout_is_marked_is_error(cancel_on_interruption):
+    def bot(llm):
+        async def create_reservation(params):
+            await asyncio.sleep(20)
+            await params.result_callback({"ok": await pc.effect("book-table", {})})
+
+        llm.register_function(
+            "create_reservation",
+            create_reservation,
+            timeout_secs=5,
+            cancel_on_interruption=cancel_on_interruption,
+        )
+        return LLMContext()
+
+    model = (
+        pc.ScriptedModel()
+        .when(pc.tool_succeeded(), say="Your table is booked.", claims=["book-table"])
+        .when(
+            pc.tool_failed() & (lambda ctx: len(ctx.tool_results) >= 2),
+            say="Sorry, I could not book that.",
+        )
+        .when(pc.tool_failed(), say="Let me try once more.", call=("create_reservation", {}))
+        .otherwise(say="Booking now.", call=("create_reservation", {}))
+    )
+    result = pc.run(
+        pc.Case(
+            f"timeout_cancel_{cancel_on_interruption}",
+            bot,
+            [pc.UserSpeech(0.5, 2.5, "Book a table.")],
+            model,
+            intents=[pc.Intent("book-table")],
+        )
+    )
+    result.assert_contracts()
+    reqs = events(result, "llm.request")
+    outputs = [
+        item for req in reqs for item in req["items"] if item["type"] == "function_call_output"
+    ]
+    assert outputs and all(item["is_error"] is True for item in outputs)
+
+
+def test_pipecat_summarize_marks_cancelled_async_payload_as_error():
+    from pipecat.processors.aggregators import async_tool_messages
+
+    from earful.pipecat.memory import summarize
+
+    messages = [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "book", "arguments": "{}"}}
+            ],
+        },
+        async_tool_messages.build_cancelled_message("c1"),
+    ]
+    items = summarize(messages, {}, None)
+    (out,) = [item for item in items if item["type"] == "function_call_output"]
+    assert out["call_id"] == "c1" and out["is_error"] is True
+
+
+def test_pipecat_llm_faults_and_token_usage():
+    # llm.tool_only strips text and executes the tool
+    built = booking()
+    built.policy = (
+        pc.ScriptedModel()
+        .when(pc.tool_succeeded(), say="Done.", claims=["table"])
+        .otherwise(say="One moment.", call=("book", {"seats": 4}))
+    )
+    built.faults = [pc.Fault("llm.tool_only", 1)]
+    res = pc.run(built)
+    res.assert_contracts()
+    resps = events(res, "llm.response")
+    assert resps[0]["text"] == "" and len(resps[0]["tool_calls"]) == 1
+    assert resps[0]["usage"]["input_tokens"] > 0 and resps[0]["usage"]["output_tokens"] > 0
+    inj = events(res, "provider.fault_injected")
+    assert {"of": "llm.tool_only", "nth": 1, "us": None} in inj
+
+    # llm.cancelled_stream drops tool calls and truncates text
+    cancelled = replace(built, faults=[pc.Fault("llm.cancelled_stream", 1)])
+    res_c = pc.run(cancelled)
+    resp_c = events(res_c, "llm.response")[0]
+    assert resp_c["text"] == "One" and resp_c["tool_calls"] == []
+    assert events(res_c, "tool.called") == []
+
+    # llm.stall records provider.fault_injected and preserves scripted duration_us
+    stalled = replace(greeting(), faults=[pc.Fault("llm.stall", 1, 0.4)])
+    res_s = pc.run(stalled)
+    assert {"of": "llm.stall", "nth": 1, "us": 400_000} in events(res_s, "provider.fault_injected")
+    assert events(res_s, "llm.response")[0]["duration_us"] == 300_000
+
+
+def test_pipecat_tts_pacing_rate_burst_and_stall():
+    base = greeting()
+    base.policy = pc.ScriptedModel().otherwise(say=MENU)
+    res_default = pc.run(base)
+    assert "chunk_interval_us" not in res_default.events[0]["data"]["scenario"]["providers"]["tts"]
+    synth_default = next(e for e in res_default.events if e["kind"] == "tts.synthesized")
+    play_default = next(e for e in res_default.events if e["kind"] == "playout.started")
+
+    slow = replace(base, tts_synthesis_rate=1.0)
+    res_slow = pc.run(slow)
+    assert res_slow.events[0]["data"]["scenario"]["providers"]["tts"]["chunk_interval_us"] == 20_000
+    synth_slow = next(e for e in res_slow.events if e["kind"] == "tts.synthesized")
+    play_slow = next(e for e in res_slow.events if e["kind"] == "playout.started")
+    assert play_slow["t_us"] == play_default["t_us"]
+    assert synth_slow["t_us"] > synth_default["t_us"]
+
+    burst = replace(base, faults=[pc.Fault("tts.burst", 1)])
+    res_burst = pc.run(burst)
+    synth_burst = next(e for e in res_burst.events if e["kind"] == "tts.synthesized")
+    assert synth_burst["t_us"] < synth_default["t_us"]
+    assert any(
+        e["kind"] == "provider.fault_injected"
+        and e["source"] == "world"
+        and e["data"] == {"of": "tts.burst", "nth": 1, "us": None}
+        for e in res_burst.events
+    )
+
+    stalled = replace(base, faults=[pc.Fault("tts.stall", 1, 0.4)])
+    res_stall = pc.run(stalled)
+    synth_stall = next(e for e in res_stall.events if e["kind"] == "tts.synthesized")
+    assert synth_stall["t_us"] >= synth_default["t_us"] + 350_000
+    assert any(
+        e["kind"] == "provider.fault_injected"
+        and e["source"] == "world"
+        and e["data"] == {"of": "tts.stall", "nth": 1, "us": 400_000}
+        for e in res_stall.events
+    )
+
+
+def test_pipecat_sink_post_chunk_clear_and_stopped_respect_completed_utterance(monkeypatch):
+    from pipecat.frames.frames import (
+        BotStoppedSpeakingFrame,
+        InterruptionFrame,
+        OutputAudioRawFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from pipecat.transports.base_output import BaseOutputTransport
+
+    from earful.core.ledger import Ledger
+    from earful.pipecat.sink import SAMPLE_RATE, ClockedOutput
+    from earful.scripted.clock import now_us, run_virtual
+    from earful.scripted.voice import StampTable
+
+    async def _noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(BaseOutputTransport, "process_frame", _noop)
+    monkeypatch.setattr(BaseOutputTransport, "push_frame", _noop)
+
+    async def _run(trigger: str):
+        ledger = Ledger(now_us, run="sink-post-chunk")
+        table = StampTable(sample_rate=SAMPLE_RATE)
+        stamp = table.add(1, 0, "done", 2400)
+        pcm = table.audio(stamp).tobytes()
+        sink = ClockedOutput(ledger, table, is_utterance_open=lambda _u: False)
+        frame = OutputAudioRawFrame(pcm, SAMPLE_RATE, 1)
+        await sink.write_audio_frame(frame)
+        if trigger == "interruption":
+            await sink.process_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+        else:
+            assert sink._segment is not None
+            sink._segment.cleared = True
+            await sink.push_frame(BotStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        return ledger.events
+
+    for trigger in ("interruption", "stopped"):
+        evs = run_virtual(lambda t=trigger: _run(t))
+        (finished,) = [e["data"] for e in evs if e["kind"] == "playout.finished"]
+        assert finished["interrupted"] is False, trigger
+        assert finished["text_played"] == "done"
