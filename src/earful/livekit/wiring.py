@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +36,22 @@ class NullTextOutput(io.TextOutput):
         pass
 
 
+def register_sync(
+    stack: AsyncExitStack, sync: TranscriptSynchronizer
+) -> Callable[[], Awaitable[None]]:
+    """Register an idempotent ``aclose`` callback on ``stack`` so ``sync`` never leaks tasks."""
+    closed = False
+
+    async def aclose() -> None:
+        nonlocal closed
+        if not closed:
+            closed = True
+            await sync.aclose()
+
+    stack.push_async_callback(aclose)
+    return aclose
+
+
 @dataclass
 class SessionKit:
     """The scripted parties and audio endpoints constructed once for a LiveKit run."""
@@ -48,9 +65,10 @@ class SessionKit:
     microphone: Microphone
     sink: Any
     sync: TranscriptSynchronizer
+    close_sync: Callable[[], Awaitable[None]]
 
 
-def build_kit(case: Case, context: RunContext) -> SessionKit:
+def build_kit(case: Case, context: RunContext, stack: AsyncExitStack) -> SessionKit:
     """Construct the run's scripted VAD, STT, LLM, TTS, microphone, and output sink."""
     faults = FaultPlan.from_run(context)
     ledger, harness_errors, world_origin = context.ledger, context.errors, context.origin
@@ -98,7 +116,8 @@ def build_kit(case: Case, context: RunContext) -> SessionKit:
     sink = case.sink(ledger, tts.table, can_pause=case.sink_can_pause)
     seams.set_supplied_finalizer(sink, tts.finalize_supplied)
     sync = TranscriptSynchronizer(next_in_chain_audio=sink, next_in_chain_text=NullTextOutput())
-    return SessionKit(faults, vad, stt, handles, model, tts, microphone, sink, sync)
+    close_sync = register_sync(stack, sync)
+    return SessionKit(faults, vad, stt, handles, model, tts, microphone, sink, sync, close_sync)
 
 
 async def close_session(
@@ -141,12 +160,12 @@ def session_ports(
     rt_server: ScriptedRealtimeServer | None = None,
     memory: Memory | None = None,
     sink: Any | None = None,
-    sync: TranscriptSynchronizer | None = None,
+    close_sync: Callable[[], Awaitable[None]] | None = None,
 ) -> RunPorts:
     """Assemble ``RunPorts`` for an ``AgentSession`` (cascade or realtime, direct or entrypoint)."""
     active_memory = memory if memory is not None else kit.model.memory
     active_sink = sink if sink is not None else kit.sink
-    active_sync = sync if sync is not None else kit.sync
+    active_close_sync = close_sync if close_sync is not None else kit.close_sync
 
     async def start() -> asyncio.Future[Ended]:
         await on_start()
@@ -175,9 +194,9 @@ def session_ports(
             await close_session(session, case, witness, context.errors, "")
         if after_close_session is not None:
             await after_close_session()
-        await active_sync.aclose()
-        if active_sync is not kit.sync:
-            await kit.sync.aclose()
+        await active_close_sync()
+        if active_close_sync is not kit.close_sync:
+            await kit.close_sync()
         context.stamp_errors, context.underruns = active_sink.stamp_errors, active_sink.underruns
         if kit.model.refusal is not None and witness.refusal is None:
             witness.refusal = kit.model.refusal
@@ -215,4 +234,11 @@ def session_ports(
     )
 
 
-__all__ = ["NullTextOutput", "SessionKit", "build_kit", "close_session", "session_ports"]
+__all__ = [
+    "NullTextOutput",
+    "SessionKit",
+    "build_kit",
+    "close_session",
+    "register_sync",
+    "session_ports",
+]

@@ -83,7 +83,7 @@ async def _session(
         ledger=ledger,
     )
     stack.enter_context(seams.bind_job_context(vctx))
-    kit = build_kit(case, context)
+    kit = build_kit(case, context, stack)
     session = lk.AgentSession(
         vad=kit.vad,
         stt=kit.stt,

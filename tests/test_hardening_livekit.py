@@ -18,6 +18,7 @@ from earful.core.search import CaseRefused
 from earful.livekit import (
     Case,
     Fault,
+    Intent,
     Reply,
     ScriptedModel,
     UserSpeech,
@@ -57,13 +58,22 @@ class _FakeRealtimeModel(lk.llm.RealtimeModel):
         pass
 
 
-def test_livekit_entrypoint_failure_closes_transcript_synchronizer_tasks():
+def test_livekit_entrypoint_failure_closes_transcript_synchronizer_tasks(monkeypatch):
+    import gc
+    import sys
+    import traceback
+
+    from earful.scripted import ceilings
+
+    unraisables: list[Any] = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: unraisables.append(u))
+
     # Bug #1: CaseRefused or entrypoint exception during startup must not leak sync tasks.
     async def bad_entrypoint(ctx: Any) -> None:
         await ctx.connect()
         raise RuntimeError("startup exploded")
 
-    with pytest.raises(RuntimeError, match="startup exploded"):
+    try:
         run_case(
             Case(
                 name="lk_entry_boom",
@@ -72,13 +82,18 @@ def test_livekit_entrypoint_failure_closes_transcript_synchronizer_tasks():
                 policy=ScriptedModel().otherwise(say="Hi."),
             )
         )
+    except RuntimeError as exc:
+        assert "startup exploded" in str(exc)
+        traceback.clear_frames(exc.__traceback__)
+    else:
+        raise AssertionError("expected RuntimeError")
 
     async def never_starts(ctx: Any) -> None:
         await ctx.connect()
         # Creates a realtime session (which instantiates rt_sync) and returns without start().
         lk.AgentSession(llm=_FakeRealtimeModel())
 
-    with pytest.raises(CaseRefused, match="without calling AgentSession.start"):
+    try:
         run_case(
             Case(
                 name="lk_rt_no_start",
@@ -87,6 +102,69 @@ def test_livekit_entrypoint_failure_closes_transcript_synchronizer_tasks():
                 policy=ScriptedModel().otherwise(say="Hi."),
             )
         )
+    except CaseRefused as exc:
+        assert "without calling AgentSession.start" in str(exc)
+        traceback.clear_frames(exc.__traceback__)
+    else:
+        raise AssertionError("expected CaseRefused")
+
+    # Direct agent= refusal after await witness_agent_tools (e.g. unknown intent tool in _header)
+    # also closes kit.sync via AsyncExitStack so cyclic GC never fires unraisable channel errors.
+    def _run_refused() -> None:
+        try:
+            run_case(
+                Case(
+                    name="lk_bad_intent_tool",
+                    agent=lambda: lk.Agent(instructions="Hi."),
+                    speeches=[UserSpeech(0.5, 1.0, "Hello.")],
+                    policy=ScriptedModel().otherwise(say="Hi."),
+                    intents=[Intent("book", tools=("missing_tool",))],
+                )
+            )
+        except ValueError as exc:
+            assert "missing_tool" in str(exc)
+            traceback.clear_frames(exc.__traceback__)
+        else:
+            raise AssertionError("expected ValueError")
+
+    _run_refused()
+
+    # Mid-run exception during disconnect/aclose (after audio frames started a SegmentSynchronizer)
+    # skips ports.close(), so AsyncExitStack must still close kit.sync cleanly.
+    orig_aclose = lk.AgentSession.aclose
+    calls = 0
+
+    async def _fail_first_close(session: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("close boom")
+        await orig_aclose(session)
+
+    def _run_crash() -> None:
+        with monkeypatch.context() as mp:
+            mp.setattr(lk.AgentSession, "aclose", _fail_first_close)
+            try:
+                run_case(
+                    Case(
+                        name="lk_mid_crash",
+                        agent=lambda: lk.Agent(instructions="Hi."),
+                        scripted_turns=True,
+                        speeches=[UserSpeech(0.5, 1.0, "Hello.")],
+                        policy=ScriptedModel().otherwise(say="Welcome to our restaurant tonight."),
+                        hangup=2.2,
+                    )
+                )
+            except RuntimeError as exc:
+                assert "close boom" in str(exc)
+                traceback.clear_frames(exc.__traceback__)
+            else:
+                raise AssertionError("expected RuntimeError")
+
+    _run_crash()
+    ceilings._KEPT.clear()
+    gc.collect()
+    assert not unraisables
 
 
 def test_livekit_realtime_trailing_noise_interims_reconnect_and_timing_faults():

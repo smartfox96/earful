@@ -32,7 +32,7 @@ from .substitution import (
     substitute_session_kwargs,
 )
 from .voice import StampedTTS, watch_session_say
-from .wiring import NullTextOutput, build_kit, session_ports
+from .wiring import NullTextOutput, build_kit, register_sync, session_ports
 from .witness import _tap
 
 _ROOM_START_KWARGS = ("room", "room_options", "room_input_options", "room_output_options")
@@ -48,32 +48,26 @@ async def start_entrypoint(
     ``AgentSession.start()``, then return ``RunPorts`` ready for ``run.start`` and driving."""
     assert case.entrypoint is not None
     entry_fn = resolve_entrypoint(case.entrypoint)
-    kit = build_kit(case, context)
+    kit = build_kit(case, context, stack)
     turn_detector = ScriptedTurnDetector(ledger=context.ledger, late_eou=kit.faults.late_eou)
 
     substituted: dict[str, str] = {}
     found_tools: dict[str, Effect | None] = {}
     checked: list[lk.Agent] = []
     captured: dict[str, Any] = {}
-    try:
-        return await _start_entrypoint_body(
-            case=case,
-            context=context,
-            witness=witness,
-            stack=stack,
-            entry_fn=entry_fn,
-            kit=kit,
-            turn_detector=turn_detector,
-            substituted=substituted,
-            found_tools=found_tools,
-            checked=checked,
-            captured=captured,
-        )
-    except BaseException:
-        if "rt_sync" in captured:
-            await captured["rt_sync"].aclose()
-        await kit.sync.aclose()
-        raise
+    return await _start_entrypoint_body(
+        case=case,
+        context=context,
+        witness=witness,
+        stack=stack,
+        entry_fn=entry_fn,
+        kit=kit,
+        turn_detector=turn_detector,
+        substituted=substituted,
+        found_tools=found_tools,
+        checked=checked,
+        captured=captured,
+    )
 
 
 async def _start_entrypoint_body(
@@ -159,7 +153,7 @@ async def _start_entrypoint_body(
             captured["rt_memory"] = rt_memory
             captured["rt_tts"] = rt_tts
             captured["rt_sink"] = rt_sink
-            captured["rt_sync"] = rt_sync
+            captured["close_rt_sync"] = register_sync(stack, rt_sync)
             kwargs.pop("turn_detection", None)
             kwargs["turn_handling"] = {
                 "turn_detection": "realtime_llm",
@@ -322,7 +316,7 @@ async def _start_entrypoint_body(
         rt_server=captured.get("rt_server"),
         memory=captured.get("rt_memory"),
         sink=captured.get("rt_sink"),
-        sync=captured.get("rt_sync"),
+        close_sync=captured.get("close_rt_sync"),
     )
 
 

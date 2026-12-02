@@ -7579,4 +7579,11 @@ MUTANTS = [
         'main = lambda argv=None: OK  # noqa: E731\n__all__ = ["BROKEN", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
         first="test_check_exits_1_when_a_rule_broke_and_says_which",
     ),
+    Mutant(
+        "livekit wiring: register_sync omits pushing aclose onto AsyncExitStack",
+        "src/earful/livekit/wiring.py",
+        "    stack.push_async_callback(aclose)\n",
+        "    pass\n",
+        first="livekit_entrypoint_failure_closes_transcript_synchronizer_tasks",
+    ),
 ]
