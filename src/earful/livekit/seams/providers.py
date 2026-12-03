@@ -1,0 +1,225 @@
+"""LiveKit provider streams, chat, tool, realtime, and room API seams."""
+
+from __future__ import annotations
+
+import dataclasses
+import typing
+from collections.abc import Callable
+from typing import Any
+
+import livekit.agents as lk
+from livekit.agents import llm as lk_llm
+from livekit.agents import stt as lk_stt
+from livekit.agents.voice import agent_activity
+
+from ...scripted.parties.model import ToolSpec
+
+
+def speech_data(text: str) -> lk_stt.SpeechData:
+    language: Any = ""
+    code = getattr(lk_stt, "LanguageCode", None) or getattr(
+        __import__("livekit.agents", fromlist=["LanguageCode"]), "LanguageCode", None
+    )
+    if code is not None:
+        language = code("")
+    return lk_stt.SpeechData(text=text, language=language)
+
+
+def summarize_item(item: Any) -> dict[str, Any]:
+    """A chat-context item reduced to the fields contracts care about."""
+    out: dict[str, Any] = {"type": item.type, "id": getattr(item, "id", None)}
+    if item.type == "message":
+        out["role"] = item.role
+        out["text"] = item.text_content
+        out["interrupted"] = bool(getattr(item, "interrupted", False))
+    elif item.type == "function_call":
+        out["name"] = item.name
+        out["arguments"] = item.arguments
+        out["call_id"] = item.call_id
+    elif item.type == "function_call_output":
+        out["name"] = getattr(item, "name", None)
+        out["output"] = item.output
+        out["call_id"] = item.call_id
+        out["is_error"] = bool(getattr(item, "is_error", False))
+    return out
+
+
+def speech_handle() -> Any:
+    """The speech handle the framework is generating or speaking for in this task, if any."""
+    return agent_activity._SpeechHandleContextVar.get(None)
+
+
+def steps(handle: Any) -> int:
+    return int(handle.num_steps)
+
+
+def watch_speech_items(handle: Any, added: Any) -> None:
+    handle._add_item_added_callback(added)
+
+
+def chat_items(handle: Any) -> list[Any]:
+    return list(handle.chat_items)
+
+
+def item_id(item: Any) -> Any:
+    return getattr(item, "id", None)
+
+
+def item_extra(item: Any) -> Any:
+    return getattr(item, "extra", None)
+
+
+def stream_input(stream: Any) -> Any:
+    return stream._input_ch
+
+
+def input_text(stream: Any) -> Any:
+    return stream._input_text
+
+
+def send_event(stream: Any, event: Any) -> None:
+    stream._event_ch.send_nowait(event)
+
+
+def mark_started(stream: Any) -> None:
+    if "_mark_started" in dir(stream):
+        stream._mark_started()
+
+
+def hints(fn: Callable[..., Any]) -> dict[str, Any]:
+    try:
+        return typing.get_type_hints(fn, include_extras=True)
+    except Exception:  # noqa: BLE001 - unresolvable forward references
+        return dict(getattr(fn, "__annotations__", {}))
+
+
+def reply_required(shown: Any) -> Any:
+    return getattr(shown, "reply_required", None)
+
+
+def is_witnessed(fn: Any) -> Any:
+    return getattr(fn, _MARK, False)
+
+
+def declared_effect(tool: Any) -> Any:
+    return getattr(tool, _EFFECT, None)
+
+
+def tool_name(fn: Any) -> Any:
+    return getattr(fn, "__name__", type(fn).__name__)
+
+
+def display_name(fn: Any) -> Any:
+    return getattr(fn, "__name__", fn)
+
+
+def function_call(context: Any) -> Any:
+    return getattr(context, "function_call", None)
+
+
+def called_name(call: Any) -> Any:
+    return getattr(call, "name", None)
+
+
+def call_id(call: Any) -> Any:
+    return getattr(call, "call_id", None)
+
+
+_MARK = "__earful_witnessed__"
+
+
+_EFFECT = "__earful_effect__"
+
+
+def mark_witnessed(wrapper: Callable[..., Any], effect: Any) -> None:
+    setattr(wrapper, _MARK, True)
+    setattr(wrapper, _EFFECT, effect)
+
+
+def is_realtime_model(provider: object) -> bool:
+    if isinstance(provider, lk_llm.RealtimeModel):
+        return True
+    duplex = getattr(lk_llm, "DuplexModel", None)
+    if duplex is not None and isinstance(provider, duplex):
+        return True
+    if isinstance(provider, str):
+        inf = getattr(lk, "inference", None)
+        for checker in ("is_realtime_model", "is_duplex_model"):
+            fn = getattr(inf, checker, None)
+            if callable(fn) and fn(provider):
+                return True
+        low = provider.lower()
+        return any(tok in low for tok in ("realtime", "-live", "gpt-live", "grok-voice"))
+    return False
+
+
+def realtime_capabilities(**kwargs: Any) -> lk_llm.RealtimeCapabilities:
+    """Build ``RealtimeCapabilities`` keeping only fields supported by this release."""
+    allowed = {f.name for f in dataclasses.fields(lk_llm.RealtimeCapabilities)}
+    return lk_llm.RealtimeCapabilities(**{k: v for k, v in kwargs.items() if k in allowed})
+
+
+def input_transcription_completed(
+    *, item_id: str, transcript: str, is_final: bool
+) -> lk_llm.InputTranscriptionCompleted:
+    """Build ``InputTranscriptionCompleted`` safely across livekit-agents releases."""
+    return lk_llm.InputTranscriptionCompleted(
+        item_id=item_id, transcript=transcript, is_final=is_final
+    )
+
+
+def provider_model(provider: object) -> str | None:
+    model = getattr(provider, "model", None)
+    return model if isinstance(model, str) and model else None
+
+
+def request_room(request: Any, default: str) -> str:
+    """Read ``request.room`` from a LiveKit room-API request, falling back to ``default``."""
+    return str(getattr(request, "room", None) or default)
+
+
+def request_identity(request: Any) -> Any:
+    """Read ``request.identity`` from a LiveKit participant-removal request."""
+    return getattr(request, "identity", None)
+
+
+def sip_transfer_fields(request: Any) -> dict[str, Any]:
+    """Read the room, participant, and destination fields from a LiveKit SIP transfer request."""
+    return {
+        "room": getattr(request, "room_name", ""),
+        "participant": getattr(request, "participant_identity", ""),
+        "transfer_to": getattr(request, "transfer_to", ""),
+    }
+
+
+def set_supplied_finalizer(sink: Any, finalizer: Callable[[int], Any]) -> None:
+    """Attach a supplied-audio finalizer callback to ``sink`` if it supports one."""
+    setter = getattr(sink, "set_supplied_finalizer", None)
+    if callable(setter):
+        setter(finalizer)
+
+
+def offered_tool_specs(tools: Any) -> dict[str, ToolSpec]:
+    """Build normalized ``ToolSpec`` entries for the tools offered in a LiveKit LLM request."""
+    specs: dict[str, ToolSpec] = {}
+    for tool in tools or ():
+        if isinstance(tool, lk_llm.FunctionTool):
+            schema = lk_llm.utils.build_legacy_openai_schema(tool, internally_tagged=True)
+            taken = schema["parameters"]
+            specs[tool.info.name] = ToolSpec(
+                name=tool.info.name,
+                properties=frozenset(taken.get("properties", {})),
+                required=frozenset(taken.get("required", ())),
+            )
+        elif isinstance(tool, lk_llm.RawFunctionTool):
+            specs[tool.info.name] = ToolSpec(name=tool.info.name, properties=None)
+    return specs
+
+
+def completion_usage(input_tokens: int, output_tokens: int) -> lk_llm.CompletionUsage:
+    """Build ``CompletionUsage`` for a scripted LiveKit LLM response."""
+    return lk_llm.CompletionUsage(
+        completion_tokens=output_tokens,
+        prompt_tokens=input_tokens,
+        total_tokens=input_tokens + output_tokens,
+    )

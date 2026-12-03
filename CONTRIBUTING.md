@@ -47,8 +47,7 @@ Every environment above names a release and a date. The `canary` workflow is the
 place with neither: each night `scripts/canary.sh livekit` and `scripts/canary.sh pipecat`
 install the newest release each extra admits, with that night's dependencies, and run the
 tests under a second on it. `scripts/newer_release.sh` fails there when PyPI has a
-release an extra does not admit. No pull request waits for the canary. A failed run is
-the report: GitHub mails it to whoever last changed the workflow's schedule.
+release an extra does not admit. No pull request waits for the canary. A failed scheduled run opens an issue.
 
 `main` takes a change only as a pull request, and only once that pull request's
 `ci / result` check has passed. A pull request also needs the maintainer's approval, given

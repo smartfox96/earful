@@ -977,11 +977,16 @@ def test_the_canary_runs_each_night_and_on_request_and_no_pull_request_waits_for
     starts = '\non:\n  schedule:\n    - cron: "17 5 * * *" # an hour after the nightly run of ci\n'
     assert starts + "  workflow_dispatch:\n\npermissions:\n  contents: read\n" in canary
     assert not re.search(r"pull_request|push|workflow_call", canary)
-    assert canary.count("permissions:") == 1  # no job is given more than the reading above
+    assert canary.count("permissions:") == 2
     for name, text in WORKFLOWS.items():
         assert name == "canary.yml" or "canary" not in text, name  # no workflow calls it
     jobs = _jobs(canary)
-    assert list(jobs) == ["newest", "beyond"]
+    assert list(jobs) == ["newest", "beyond", "report"]
+    report = jobs["report"]
+    assert "needs: [newest, beyond]" in report and "issues: write" in report
+    assert "always() && github.event_name == 'schedule'" in report
+    assert 'title="The nightly canary failed"' in report
+    assert "gh issue comment" in report and "gh issue create" in report
     assert (
         "      fail-fast: false\n      matrix:\n        framework: [livekit, pipecat]\n"
         in (jobs["newest"])
@@ -1047,6 +1052,10 @@ def test_the_canary_installs_what_an_extra_admits_today_and_runs_the_fast_tests(
         "uv venv -q --python 3.13 .venvs/canary-livekit",
         "uv pip install -q -e .[livekit] --group test",  # no release and no date
         "uv pip freeze -q --exclude-editable",
+        (
+            "python -m pytest -q tests/test_livekit_seams.py tests/test_livekit_options.py "
+            "tests/test_livekit_conformance.py"
+        ),
         "python -m pytest -q -m not slow -rs",
     ]
     assert "=== what an install holds today: livekit-agents==1.8.13\nattrs==26.1.0\n" in done.stdout
@@ -1058,7 +1067,14 @@ def test_the_canary_installs_what_an_extra_admits_today_and_runs_the_fast_tests(
     # compares a run with a reference ledger, which a newer release does not have.
     ran = "ran_every_test.sh --without livekit .venvs/canary-pipecat/bin/python -m not slow"
     left_out = "tests/test_pipecat_golden.py::test_pipecat_run_reproduces_the_committed_ledger"
-    assert len(calls) == 4 and calls[3] == f"{ran} --deselect {left_out}"
+    assert len(calls) == 5 and calls[4] == f"{ran} --deselect {left_out}"
+    assert calls[3] == (
+        "ran_every_test.sh --without livekit .venvs/canary-pipecat/bin/python "
+        "tests/test_pipecat_seams.py tests/test_pipecat_conformance.py"
+    )
+    assert done.stdout.index("=== seam and option contracts") < done.stdout.index(
+        "=== the tests under a second"
+    )
     path, _, name = left_out.partition("::")
     assert f"\ndef {name}(" in (ROOT / path).read_text()
     assert "=== what an install holds today: pipecat-ai==1.16.2\n" in done.stdout
@@ -1070,6 +1086,7 @@ def test_the_canary_fails_when_a_test_fails_and_refuses_a_framework_it_does_not_
 ):
     done, calls = canary(framework, tests=1)
     assert done.returncode == 1 and len(calls) == 4
+    assert "=== the tests under a second" not in done.stdout
     for unknown in ([], ["both"]):
         done, calls = canary(*unknown)
         assert done.returncode == 2 and "usage: " in done.stderr and calls == []

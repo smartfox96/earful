@@ -3192,7 +3192,7 @@ MUTANTS = [
     ),
     Mutant(
         "witness: a tool does not say which effect it declares",
-        "src/earful/livekit/seams.py",
+        "src/earful/livekit/seams/providers.py",
         "    setattr(wrapper, _EFFECT, effect)\n",
         "    setattr(wrapper, _EFFECT, None)\n",
         first="declares_its_own_effect",

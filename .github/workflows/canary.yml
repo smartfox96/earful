@@ -4,7 +4,7 @@ name: canary
 # dependencies as of a date. This one installs the newest livekit-agents and the newest
 # pipecat-ai the extras admit, with no date, and runs the tests under a second on each.
 # It also fails when PyPI has a release an extra does not admit.
-# No pull request runs it and main does not require it: a failed run is the report.
+# A failed scheduled run opens or updates an issue.
 on:
   schedule:
     - cron: "17 5 * * *" # an hour after the nightly run of ci
@@ -55,3 +55,28 @@ jobs:
           enable-cache: false # the index is asked on every run
       - name: The newest release of each framework is one its extra admits (scripts/newer_release.sh)
         run: scripts/newer_release.sh
+
+
+  report:
+    name: a failed canary opens an issue
+    needs: [newest, beyond]
+    if: always() && github.event_name == 'schedule' && (needs.newest.result != 'success' || needs.beyond.result != 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue that names the run, or add the run to the one open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="The nightly canary failed"
+          open="$(gh issue list --state open --search "\"$title\" in:title" \
+            --json number --jq '.[0].number // empty')"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "Failed again: $RUN"
+          else
+            gh issue create --title "$title" --body "$RUN has the findings for the adapter or release check that failed."
+          fi

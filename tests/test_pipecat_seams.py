@@ -220,3 +220,151 @@ def test_offered_tool_specs_tool_choice_and_token_usage_seams():
     assert usage.prompt_tokens == 10
     assert usage.completion_tokens == 5
     assert usage.total_tokens == 15
+
+
+def test_every_exported_seam_function_is_exercised_here():
+    from seam_contracts import assert_seams_exercised
+
+    assert_seams_exercised(seams, __file__)
+
+
+def test_service_schema_and_frame_members():
+    from pipecat.frames.frames import TextFrame, TTSTextFrame
+
+    async def reserve(params):
+        pass
+
+    tool = FunctionSchema("reserve", "Reserve a table", {}, [], handler=reserve)
+    schema = ToolsSchema(standard_tools=[tool])
+    context = LLMContext(tools=schema)
+    assert seams.advertised_tools(context) is schema
+    assert seams.schema_handlers(schema) == [tool]
+    assert seams.schema_handlers(ToolsSchema(standard_tools=[])) == []
+
+    speech = TTSTextFrame(text="Ready.", text_type="sentence", context_id="reply-4")
+    assert seams.context_id(speech) == "reply-4"
+    assert seams.context_id(TextFrame("Ready.")) is None
+    assert seams.client_id({"id": "guest"}, "fallback") == "guest"
+    assert seams.client_id({}, "fallback") == "fallback"
+
+    service = OpenAIRealtimeLLMService(api_key="sk-test", model="gpt-realtime")
+    assert seams.service_model(service) == "gpt-realtime"
+    assert seams.service_member(service, "settings") is service.settings
+    with pytest.raises(ValueError, match="missing_member"):
+        seams.service_member(service, "missing_member")
+
+
+def test_service_forwarding_and_tool_registration():
+    from pipecat.services.tts_service import TTSService
+
+    source, target = LLMService(), LLMService()
+    seen = []
+    seams.wrap_tool_registration(target, lambda: seen.append(seams.declared_functions(target)))
+    seams.forward_llm_methods(source, target)
+
+    async def reserve(params):
+        pass
+
+    source.register_function("reserve", reserve)
+    assert source.has_function("reserve")
+    assert source.push_frame == target.push_frame
+    assert source.queue_frame == target.queue_frame
+    assert source.add_event_handler == target.add_event_handler
+    source.register_direct_function(reserve)
+    source.unregister_function("reserve")
+    assert not source.has_function("reserve")
+    assert seen == [["reserve"], ["reserve"], []]
+
+    class Voice(TTSService):
+        async def run_tts(self, text, context_id):
+            yield None
+
+    app_voice, scripted_voice = Voice(), Voice()
+    seams.forward_tts_methods(app_voice, scripted_voice)
+
+    async def transform(text, text_type):
+        return text.upper()
+
+    app_voice.add_text_transformer(transform, "sentence")
+    assert seams.tts_text_transforms(scripted_voice) == [("sentence", transform)]
+    assert seams.tts_text_transforms(app_voice) == []
+    assert app_voice.push_frame == scripted_voice.push_frame
+    assert app_voice.queue_frame == scripted_voice.queue_frame
+    assert app_voice.add_event_handler == scripted_voice.add_event_handler
+
+
+@pytest.mark.asyncio
+async def test_runner_patch_and_processing_wrappers():
+    from pipecat.frames.frames import TextFrame
+    from pipecat.pipeline.runner import PipelineRunner
+    from pipecat.processors.frame_processor import FrameDirection
+
+    seen = []
+
+    async def on_run(runner, original, worker, *, auto_end):
+        seen.append((runner, original, worker, auto_end))
+
+    runner = WorkerRunner(handle_sigint=False)
+    pipeline_runner = PipelineRunner(handle_sigint=False)
+    original = type(runner).run
+    pipeline_original = type(pipeline_runner).run
+    with seams.patch_runner_run(on_run):
+        await runner.run("worker", auto_end=False)
+        await pipeline_runner.run("pipeline")
+    assert seen == [
+        (runner, original, "worker", False),
+        (pipeline_runner, pipeline_original, "pipeline", True),
+    ]
+    assert type(runner).run is original and type(pipeline_runner).run is pipeline_original
+
+    processor = _DummyProcessor()
+    current = processor.process_frame
+    push = processor.push_frame
+    frame = TextFrame("Menu")
+    direction = FrameDirection.DOWNSTREAM
+    called = []
+
+    def wrap(method):
+        async def record(*args):
+            called.append((method, args))
+
+        return record
+
+    seams.wrap_process_frame(processor, wrap)
+    await processor.process_frame(frame, direction)
+    wrapped = processor.process_frame
+    seams.wrap_processor_frames(processor, wrap, wrap)
+    await processor.process_frame(frame, direction)
+    await processor.push_frame(frame, direction)
+    assert called == [
+        (current, (frame, direction)),
+        (wrapped, (frame, direction)),
+        (push, (frame, direction)),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_realtime_websocket_install_and_teardown(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    rt = OpenAIRealtimeLLMService(api_key="sk-test")
+    ws = AsyncMock()
+    receive = object()
+    start = Mock(return_value=receive)
+    cancel = AsyncMock()
+    handler = Mock(return_value="receive coroutine")
+    monkeypatch.setattr(rt, "create_task", start)
+    monkeypatch.setattr(rt, "_receive_task_handler", handler)
+    monkeypatch.setattr(rt, "cancel_task", cancel)
+
+    seams.install_realtime_websocket(rt, ws)
+    assert rt._websocket is ws
+    assert rt._receive_task is receive
+    start.assert_called_once_with("receive coroutine")
+
+    rt._api_session_ready = True
+    await seams.teardown_realtime_websocket(rt)
+    ws.close.assert_awaited_once()
+    cancel.assert_awaited_once_with(receive, timeout=1.0)
+    assert rt._websocket is rt._receive_task is None
+    assert not rt._disconnecting and not rt._api_session_ready
