@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from contextlib import ExitStack
 from http import HTTPStatus
 from importlib import import_module
@@ -14,10 +15,53 @@ from ..core.backend import BackendTimeout
 from .http import _Http, _request, _Reset, _Unmatched
 
 
+class _AioStream:
+    """Read the virtual response body with an independent stream cursor."""
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+        self._offset = 0
+
+    async def read(self, n: int = -1) -> bytes:
+        end = len(self._body) if n < 0 else min(self._offset + n, len(self._body))
+        data = self._body[self._offset : end]
+        self._offset = end
+        return data
+
+    async def readany(self) -> bytes:
+        return await self.read()
+
+    async def readline(self) -> bytes:
+        newline = self._body.find(b"\n", self._offset)
+        return await self.read(-1 if newline < 0 else newline + 1 - self._offset)
+
+    async def iter_chunked(self, n: int) -> AsyncIterator[bytes]:
+        if n <= 0:
+            raise ValueError("HTTP response chunk size must be positive")
+        while chunk := await self.read(n):
+            yield chunk
+
+    async def iter_any(self) -> AsyncIterator[bytes]:
+        if chunk := await self.readany():
+            yield chunk
+
+    def at_eof(self) -> bool:
+        return self._offset == len(self._body)
+
+    def __aiter__(self) -> _AioStream:
+        return self
+
+    async def __anext__(self) -> bytes:
+        if line := await self.readline():
+            return line
+        raise StopAsyncIteration
+
+
 class AioResponse:
     def __init__(self, library: Any, request_info: Any, status: int, headers: Any, body: bytes):
         self._library = library
         self._body = body
+        self.content = _AioStream(body)
         self.request_info = request_info
         self.method = request_info.method
         self.url = request_info.url

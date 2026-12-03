@@ -7,6 +7,7 @@ import os
 from collections.abc import Iterable
 from time import perf_counter
 from typing import Any
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from .model import Policy, Reply, ToolCall
@@ -77,6 +78,17 @@ def _stream(lines: Iterable[bytes], start: float) -> tuple[str, tuple[ToolCall, 
     )
 
 
+def _http_detail(exc: HTTPError) -> str:
+    try:
+        with exc:
+            detail = json.loads(exc.read())["error"]["message"]
+        if isinstance(detail, str) and detail.strip():
+            return detail
+    except (ValueError, KeyError, TypeError, OSError):
+        pass
+    return exc.reason or str(exc)
+
+
 def openai_chat_completer(
     model: str = "gpt-4o-mini",
     *,
@@ -102,7 +114,12 @@ def openai_chat_completer(
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
         )
         start = perf_counter()
-        with urlopen(request, timeout=timeout) as response:
+        try:
+            response = urlopen(request, timeout=timeout)
+        except HTTPError as exc:
+            detail = _http_detail(exc)
+            raise ValueError(f"chat completion HTTP {exc.code}: {detail}") from exc
+        with response:
             if response.headers.get_content_type() == "text/event-stream":
                 text, calls, first = _stream(response, start)
             else:

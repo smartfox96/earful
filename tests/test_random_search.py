@@ -86,3 +86,28 @@ def test_shrink_can_settle_a_moved_stt_delay():
     variant = cases.with_value(case, Variable("speech.stt_delay", 0), 750_000)
     assert variant is not None
     assert moved_times(case, variant) == [Variable("speech.stt_delay", 0)]
+
+
+def test_shrinking_does_not_add_a_trial_to_the_search_counts():
+    from test_search import BOOK, WINDOW, a_case, answers
+
+    from earful.core.predicate import Predicate
+
+    def fails(case):
+        return {f["of"] for f in case["faults"]} == {"stt.revise", "backend.timeout"}
+
+    plans = []
+    found = explore(
+        a_case(BOOK, WINDOW),
+        answers(fails),
+        variables=("speech.position",),
+        faults=("stt.revise", "backend.timeout"),
+        random=12,
+        planned=plans.append,
+    )
+    predicate = Predicate.parse("A2/rule")
+    assert predicate in found.shrunk
+    assert len(found.tried) == plans[0].cases
+    (broken,) = [one for one in found.breaks(windows=False) if one.predicate == predicate]
+    assert broken.candidates == sum(fails(trial.candidate.case) for trial in found.tried)
+    assert broken.example == found.shrunk[predicate].case

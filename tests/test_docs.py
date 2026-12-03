@@ -1065,8 +1065,17 @@ def test_troubleshooting_covers_runtime_diagnostics():
             ("backend write {pending} had no outcome", "backend write 1 had no outcome"),
         ),
         "scripted/http.py": ("unmatched HTTP request", "synchronous httpx.Client cannot run"),
-        "scripted/cassette.py": ("has no recorded reply for context",),
-        "scripted/openai_chat.py": ("recording needs an API key",),
+        "scripted/cassette.py": (
+            "has no recorded reply for context",
+            "does not exist; run earful record first",
+        ),
+        "scripted/openai_chat.py": (
+            "recording needs an API key",
+            (
+                "chat completion HTTP {exc.code}: {detail}",
+                "chat completion HTTP 401: invalid API key",
+            ),
+        ),
     }
     for path, categories in diagnostics.items():
         source = (SOURCE / path).read_text()

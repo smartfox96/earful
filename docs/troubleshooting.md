@@ -697,11 +697,20 @@ Searches can reach contexts containing provider or tool errors that a successful
 recording never saw. Set the provider API key before using `earful record`.
 
 ```text
+cassette 'booking.cassette.json' does not exist; run earful record first
+```
+
+Check the path and record the cassette before replay. A fallback serves new contexts
+after the cassette has loaded.
+
+```text
 recording needs an API key; set OPENAI_API_KEY or pass api_key
+chat completion HTTP 401: invalid API key
 ```
 
 The CLI reads `OPENAI_API_KEY`. A programmatic recording may supply `api_key=`
-or use a `completer=` callable.
+or use a `completer=` callable. An HTTP error includes the provider's message when
+it supplies one. Check that the key is valid for the configured endpoint.
 
 ```text
 pass either agent or entrypoint, not both

@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from .. import case as cases
 from ..case import Variable
 from ..shrink_diff import nearest
-from .results import Tried
 from .runner import Event
 from .space import Candidate, delay_handles, provider_fault_specs
 
@@ -151,7 +150,3 @@ def minimize_random_breaks(case: cases.Case, found: Exploration, *, max_runs: in
         with found.runner.counting("reduce"):
             shrunk = shrink(start, found.runner, predicate, author=case, max_runs=budget)
         found.shrunk[predicate] = shrunk
-        candidate = Candidate(
-            shrunk.case, None, None, base="random, minimized: " + "; ".join(shrunk.differences)
-        )
-        found.tried.append(Tried(candidate, found.runner.outcome(shrunk.case)))

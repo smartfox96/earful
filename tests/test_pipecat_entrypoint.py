@@ -665,3 +665,26 @@ def test_recording_replays_offered_tools_and_judges_an_optimistic_reply(tmp_path
     assert any(str(predicate) == "A3/rule" for predicate in first.predicates())
     assert [t.outcome.hash for t in first.tried] == [t.outcome.hash for t in second.tried]
     assert not first.errored
+
+
+def test_setup_connection_reset_is_buffered_after_run_start():
+    case = _http_retry_case("party-4")
+    case.faults = [pc.Fault("http.connection_reset", 1, 0.05)]
+    result = pc.run(case)
+    start, request, injection = result.events[:3]
+    assert [e["seq"] for e in (start, request, injection)] == [0, 1, 2]
+    assert [e["kind"] for e in (start, request, injection)] == [
+        "run.start",
+        "http.requested",
+        "provider.fault_injected",
+    ]
+    assert request["data"]["method"] == "GET" and request["data"]["request"] == 1
+    assert injection["data"] == {"of": "http.connection_reset", "nth": 1, "us": 50_000}
+    assert not result.events[-1]["data"].get("unapplied")
+
+
+def test_entrypoint_intent_names_unknown_tool():
+    from shapes.pipecat.entrypoint_intent_names_unknown_tool import case
+
+    with pytest.raises(ValueError, match="intents name unknown tools.*cretae_booking"):
+        pc.run_case(case())

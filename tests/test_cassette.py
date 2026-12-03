@@ -179,3 +179,36 @@ def test_recording_needs_a_key_before_the_run(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(ValueError, match="recording needs an API key"):
         openai_chat_completer()
+
+
+def test_missing_cassette_needs_a_recording_even_with_fallback(tmp_path):
+    path = tmp_path / "booking.cassette.json"
+    model = RecordedModel(path, fallback=lambda _: Reply("Fallback."))
+    with pytest.raises(FileNotFoundError, match="does not exist; run earful record first"):
+        model(_items())
+    recorder = CassetteRecorder(lambda _: Reply("Recorded."))
+    recorder(_items())
+    recorder.save(path)
+    assert model(_items()).text == "Recorded."
+    assert model(_items(failed=True)).text == "Fallback."
+
+
+@pytest.mark.parametrize(
+    ("body", "detail"),
+    [(b'{"error":{"message":"invalid API key"}}', "invalid API key"), (b"<html>", "Unauthorized")],
+)
+def test_live_completer_explains_the_http_error(monkeypatch, body, detail):
+    from urllib.error import HTTPError
+
+    from earful.scripted import openai_chat
+
+    payload = io.BytesIO(body)
+
+    def fail(request, *, timeout):
+        raise HTTPError(request.full_url, 401, "Unauthorized", None, payload)
+
+    monkeypatch.setattr(openai_chat, "urlopen", fail)
+    with pytest.raises(ValueError, match=f"chat completion HTTP 401: {detail}") as caught:
+        openai_chat_completer(api_key="test")(_items())
+    assert isinstance(caught.value.__cause__, HTTPError)
+    assert payload.closed

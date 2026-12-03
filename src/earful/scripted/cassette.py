@@ -109,6 +109,7 @@ class RecordedModel:
         self.fallback = fallback
         self.claims = claims
         self.normalize_receipts = normalize_receipts
+        self._loaded = False
         self._exact: dict[str, Reply] = {}
         self._structural: dict[str, Reply] = {}
         if self.path.exists():
@@ -148,8 +149,15 @@ class RecordedModel:
                 self._structural.setdefault(structural, answer)
         except (ValueError, TypeError, KeyError) as exc:
             raise ValueError(f"invalid cassette {self.path}: {exc}") from exc
+        self._loaded = True
 
     def __call__(self, items: list[dict[str, Any]]) -> Reply:
+        if not self._loaded:
+            if not self.path.exists():
+                raise FileNotFoundError(
+                    f"cassette {str(self.path)!r} does not exist; run earful record first"
+                )
+            self._load()
         answer = self._exact.get(_canonical(canonicalize_context(items)))
         if answer is None and self.normalize_receipts:
             answer = self._structural.get(
