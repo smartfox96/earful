@@ -46,6 +46,7 @@ WITNESSES: dict[str, tuple[str, ...]] = {
         "playout.finished",
     ),
     "backend": (
+        "http.requested",
         "effect.requested",
         "effect.committed",
         "effect.deduplicated",
@@ -157,10 +158,23 @@ class Ledger:
     """Ordered list of events. ``seq`` is assigned on append and is the total order.
     ``append`` snapshots its data as JSON and raises ``TypeError`` for data JSON cannot hold."""
 
-    def __init__(self, clock_us: Callable[[], int], *, run: str | None = None) -> None:
+    def __init__(
+        self,
+        clock_us: Callable[[], int],
+        *,
+        run: str | None = None,
+        buffer_before_start: bool = False,
+    ) -> None:
         self._clock_us = clock_us
         self.run = run  # set by run.start unless given
         self.events: list[dict[str, Any]] = []
+        self._before_start: list[dict[str, Any]] | None = [] if buffer_before_start else None
+
+    def flush_pre_start(self) -> None:
+        """Publish setup events after the scenario header, in their original order."""
+        for event in self._before_start or ():
+            self.append(event["source"], event["kind"], **event["data"])
+        self._before_start = None
 
     def now_us(self) -> int:
         """The time an event recorded now would carry."""
@@ -177,7 +191,7 @@ class Ledger:
             raise ValueError(f"{kind}: the ledger has ended; nothing follows run.end")
         if kind == "run.start" and self.run is None:
             self.run = run_id(snapshot)
-        if self.run is None:
+        if self.run is None and self._before_start is None:
             raise ValueError("the first event of a ledger must be run.start")
         event = {
             "schema": SCHEMA,
@@ -188,7 +202,10 @@ class Ledger:
             "kind": kind,
             "data": snapshot,
         }
-        self.events.append(event)
+        if self.run is None and self._before_start is not None:
+            self._before_start.append(event)
+        else:
+            self.events.append(event)
         return event
 
     def of(self, source: str | None = None, kind: str | None = None) -> list[dict[str, Any]]:

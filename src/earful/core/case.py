@@ -129,6 +129,7 @@ PROVIDER_FAULT_KINDS = (
     "tts.burst",
     "tts.stall",
     "tts.reconnect_delay",
+    "http.connection_reset",
     "turn.early_eou",
     "turn.late_eou",
 )

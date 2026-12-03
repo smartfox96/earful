@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, get_args
 
@@ -14,6 +15,7 @@ from ..core.case import ALL_FAULT_KINDS
 from ..core.checker.policy import parse_all
 from ..core.context_policy import ContextPolicy
 from ..core.timebase import seconds, to_us
+from .http import HttpRoute, check_http_routes
 from .model import Policy
 from .world import UserSpeech
 
@@ -85,6 +87,7 @@ class Case(Application):
     tts_ttfb: float = 0.2
     tts_synthesis_rate: float = 2.0
     context_policy: ContextPolicy = field(default_factory=ContextPolicy)
+    http: list[HttpRoute] = field(default_factory=list)
 
 
 @dataclass
@@ -101,6 +104,7 @@ def check_case(case: Case) -> None:
         raise ValueError(  # noqa: TRY004 - a refused case raises ValueError
             "policy must be callable (such as a ScriptedModel or function)"
         )
+    check_http_routes(case.http)
     parse_all(case.contracts)  # raises PolicyError, a ValueError, on anything undefined
     if (
         isinstance(case.tts_synthesis_rate, bool)
@@ -202,8 +206,10 @@ def check_case(case: Case) -> None:
         raise ValueError("an intent is declared more than once")
 
 
-def check_intent_tools(intents: list[Intent], tools: set[str]) -> None:
-    unknown = sorted({name for intent in intents for name in intent.tools} - tools)
+def check_intent_tools(case: Case, tools: set[str]) -> None:
+    named = {name for intent in case.intents for name in intent.tools}
+    named.update(name for route in case.http for name in route.tools)
+    unknown = sorted(named - tools)
     if unknown:
         raise ValueError(f"intents name unknown tools {unknown}")
 
@@ -213,6 +219,7 @@ def declared_intents(
     effects: dict[str, Effect],
     speeches: list[UserSpeech],
     contracts: dict[str, dict[str, Any]],
+    http: Sequence[HttpRoute] = (),
 ) -> list[Intent]:
     """Include each effect's tool and check which intents the scripted user may retire."""
     intents = {it.intent: it for it in explicit}
@@ -221,6 +228,11 @@ def declared_intents(
         if tool not in known.tools:
             known = dataclasses.replace(known, tools=(*known.tools, tool))
         intents[declared.intent] = known
+    for route in http:
+        if route.intent is not None:
+            known = intents.get(route.intent, Intent(route.intent))
+            tools = tuple(dict.fromkeys((*known.tools, *route.tools)))
+            intents[route.intent] = dataclasses.replace(known, tools=tools)
     unknown = sorted(set(contracts.get("A1", {}).get("reissue_allowed", ())) - intents.keys())
     if unknown:
         raise ValueError(f"reissue_allowed names undeclared intents {unknown}")

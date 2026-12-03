@@ -21,7 +21,7 @@ def _header(
     allow_dynamic_tools: bool = False,
 ) -> dict[str, Any]:
     if not allow_dynamic_tools and "*" not in tools:
-        check_intent_tools(case.intents, tools | case.effects.keys())
+        check_intent_tools(case, tools | case.effects.keys())
     vad_start, vad_stop = (
         vad_override
         if vad_override is not None

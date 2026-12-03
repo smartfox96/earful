@@ -74,6 +74,7 @@
             "playout.paused",
             "playout.resumed",
             "playout.finished",
+            "http.requested",
             "effect.requested",
             "effect.committed",
             "effect.deduplicated",
@@ -634,6 +635,28 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "http.requested"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "backend"
+          },
+          "data": {
+            "$ref": "#/$defs/http.requested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "effect.requested"
           }
         },
@@ -1108,6 +1131,7 @@
                   "tts.burst",
                   "tts.stall",
                   "tts.reconnect_delay",
+                  "http.connection_reset",
                   "turn.early_eou",
                   "turn.late_eou",
                   "user.mid_speech_hangup",
@@ -2388,6 +2412,51 @@
         }
       }
     },
+    "http.requested": {
+      "description": "A matched application HTTP request.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "request",
+        "method",
+        "url",
+        "intent",
+        "tool"
+      ],
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/ordinal"
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "intent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/intent_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ordinal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "effect.requested": {
       "description": "A tool asks the backend for a write.",
       "type": "object",
@@ -2762,6 +2831,7 @@
             "tts.burst",
             "tts.stall",
             "tts.reconnect_delay",
+            "http.connection_reset",
             "turn.early_eou",
             "turn.late_eou",
             "user.mid_speech_hangup",

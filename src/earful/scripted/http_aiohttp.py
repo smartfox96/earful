@@ -1,0 +1,132 @@
+"""The in-memory response returned by the aiohttp interception seam."""
+
+from __future__ import annotations
+
+import json
+from contextlib import ExitStack
+from http import HTTPStatus
+from importlib import import_module
+from typing import Any
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+from ..core.backend import BackendTimeout
+from .http import _Http, _request, _Reset, _Unmatched
+
+
+class AioResponse:
+    def __init__(self, library: Any, request_info: Any, status: int, headers: Any, body: bytes):
+        self._library = library
+        self._body = body
+        self.request_info = request_info
+        self.method = request_info.method
+        self.url = request_info.url
+        self.real_url = request_info.real_url
+        self.status = status
+        self.reason = ""
+        try:
+            self.reason = HTTPStatus(status).phrase
+        except ValueError:
+            pass
+        self.headers = headers
+        self.history: tuple[Any, ...] = ()
+        self.closed = False
+
+    @property
+    def ok(self) -> bool:
+        return self.status < 400
+
+    def raise_for_status(self) -> None:
+        if not self.ok:
+            raise self._library.ClientResponseError(
+                self.request_info,
+                self.history,
+                status=self.status,
+                message=self.reason,
+                headers=self.headers,
+            )
+
+    async def read(self) -> bytes:
+        return self._body
+
+    async def text(self, encoding: str | None = None, errors: str = "strict") -> str:
+        return self._body.decode(encoding or "utf-8", errors=errors)
+
+    async def json(
+        self,
+        *,
+        encoding: str | None = None,
+        loads: Any = json.loads,
+        content_type: str | None = "application/json",
+    ) -> Any:
+        actual = self.headers.get("Content-Type", "").partition(";")[0].lower().strip()
+        if content_type and not (
+            actual == content_type
+            or (content_type == "application/json" and actual.endswith("+json"))
+        ):
+            raise self._library.ContentTypeError(
+                self.request_info,
+                self.history,
+                status=self.status,
+                message=f"Attempt to decode JSON with unexpected mimetype: {actual}",
+                headers=self.headers,
+            )
+        text = await self.text(encoding)
+        return loads(text) if text.strip() else None
+
+    def release(self) -> None:
+        self.closed = True
+
+    close = release
+
+    async def wait_for_close(self) -> None:
+        self.release()
+
+    async def __aenter__(self) -> AioResponse:  # noqa: PYI034 - Self requires Python 3.11
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        self.release()
+
+
+def patch_aiohttp(stack: ExitStack, http: _Http, mod: Any) -> None:
+    multidict = import_module("multidict")
+
+    async def handle(session: Any, method: str, url: Any, **kw: Any) -> Any:
+        if session.closed:
+            raise RuntimeError("Session is closed")
+        address = session._build_url(url)
+        if kw.get("params"):
+            address = address.extend_query(kw["params"])
+        headers = session._prepare_headers(kw.get("headers"))
+        data = kw.get("data")
+        if kw.get("json") is not None:
+            if data is not None:
+                raise ValueError("data and json parameters cannot be used at the same time")
+            data = json.dumps(kw["json"])
+            headers.setdefault("Content-Type", "application/json")
+        if isinstance(data, (list, tuple, dict)):
+            data = urlencode(data, doseq=True)
+            headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        body = data.encode() if isinstance(data, str) else bytes(data or b"")
+        req = _request(method, str(address), headers, body)
+        try:
+            status, response_headers, content = await http.dispatch(req)
+        except BackendTimeout as exc:
+            raise mod.ServerTimeoutError(str(exc)) from exc
+        except _Unmatched as exc:
+            raise mod.ClientConnectionError(str(exc)) from exc
+        except _Reset as exc:
+            raise mod.ServerDisconnectedError(str(exc)) from exc
+        info = mod.RequestInfo(address, req.method, multidict.CIMultiDictProxy(headers), address)
+        response = AioResponse(mod, info, status, multidict.CIMultiDict(response_headers), content)
+        raise_status = kw.get("raise_for_status")
+        if raise_status is None:
+            raise_status = session.raise_for_status
+        if callable(raise_status):
+            await raise_status(response)
+        elif raise_status:
+            response.raise_for_status()
+        return response
+
+    stack.enter_context(patch.object(mod.ClientSession, "_request", handle))

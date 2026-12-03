@@ -808,7 +808,7 @@ def test_lifecycle_fault_profiles_validation_schema_and_declarative_placement():
     without_inj = [e for e in ledger.events if e["kind"] != "provider.fault_injected"]
     assert any("user.mid_speech_hangup 1" in msg for msg in cases.unapplied(without_inj))
 
-    # Declarative fault placement covers all 14 non-backend faults with exact defaults,
+    # Declarative fault placement covers all non-backend faults with exact defaults,
     # filters llm.tool_only to text+tool calls, and skips supplied_audio utterances
     baseline = [
         {"kind": "llm.response", "data": {"call": 1, "text": "One moment.", "tool_calls": [{}]}},
@@ -830,6 +830,7 @@ def test_lifecycle_fault_profiles_validation_schema_and_declarative_placement():
         "tts.burst": None,
         "tts.stall": 500_000,
         "tts.reconnect_delay": 500_000,
+        "http.connection_reset": 50_000,
         "user.mid_speech_hangup": None,
         "client.duplicate_write": 10_000,
         "session.close_with_write_pending": 50_000,

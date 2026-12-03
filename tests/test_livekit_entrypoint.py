@@ -296,3 +296,67 @@ def test_realtime_model_in_entrypoint_is_substituted_and_run():
     assert result.report.valid
     assert result.report.outcome("L1") == PASS
     assert "_FakeRealtime" in result.events[0]["data"]["scenario"]["substituted"]["realtime_model"]
+
+
+@pytest.mark.parametrize("key", [None, "party-4"])
+def test_http_routes_judge_unmodified_booking_retries(key):
+    import aiohttp
+
+    from earful.livekit import explore
+    from earful.scripted.http import HttpRoute
+
+    class Host(lk.Agent):
+        @llm.function_tool
+        async def book(self) -> str:
+            """Book a table for four."""
+            async with aiohttp.ClientSession(
+                base_url="https://bistro.example",
+                headers={} if key is None else {"Idempotency-Key": key},
+            ) as client:
+                for _ in range(2):
+                    try:
+                        async with client.post("/book", json={"party": 4}) as response:
+                            return (
+                                "Try again later"
+                                if response.status >= 500
+                                else (await response.json())["receipt"]
+                            )
+                    except (aiohttp.ServerTimeoutError, aiohttp.ServerDisconnectedError):
+                        continue
+            return "Try again later"
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        async with aiohttp.ClientSession() as client:
+            try:
+                response = await client.get("https://bistro.example/config")
+            except aiohttp.ServerDisconnectedError:
+                pass  # the fixture has a usable local configuration
+            else:
+                assert await response.json() == {"open": True}
+        session: lk.AgentSession[Any] = lk.AgentSession(llm="openai/gpt-4o-mini")
+        await session.start(Host(instructions="Book tables."), room=ctx.room)
+
+    case = Case(
+        name="http-booking",
+        entrypoint=entrypoint,
+        speeches=[UserSpeech(0.5, 1.5, "Book a table for four.")],
+        policy=(
+            ScriptedModel()
+            .when(tool_returned("book"), say="Thank you.")
+            .otherwise(call=("book", {}))
+        ),
+        http=[
+            HttpRoute("GET", "/config", latency=0.1, response={"open": True}),
+            HttpRoute("POST", "/book", intent="booking", tools=("book",)),
+        ],
+        backend_mode="keyed",
+    )
+    baseline = run_case(case)
+    assert [e["kind"] for e in baseline.events[:2]] == ["run.start", "http.requested"]
+    assert baseline.events[0]["data"]["scenario"]["intents"] == [
+        {"intent": "booking", "tools": ["book"], "authorized": 1}
+    ]
+    found = explore(case, variables=(), fault_profile="all", workers=0)
+    assert any("http.connection_reset 2" in t.candidate.base for t in found.tried)
+    assert ("A2/rule" in {str(p) for p in found.predicates()}) == (key is None)
+    assert not found.errored
