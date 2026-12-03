@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import case as cases
 from ..case import Variable
@@ -18,6 +18,9 @@ from .results import Break, NotJudged, Plan, Tried, Unread
 from .runner import Outcome, Runner
 from .space import Candidate, Placement
 from .windows import Spent, Window, _joined, window
+
+if TYPE_CHECKING:
+    from ..shrink import Shrunk
 
 # A contract's outcomes in a case, in the order a search counts them.
 _OUTCOMES = ("pass", "fail", "not_exercised", "unobservable")
@@ -36,6 +39,7 @@ class Exploration:
     cut: dict[Predicate, int] = field(default_factory=dict)  # values it left unmeasured
     unread: list[Unread] = field(default_factory=list)  # runs that read where to put things
     metamorphic: Any = None  # MetamorphicReport when explore(..., metamorphic=True) ran
+    shrunk: dict[Predicate, Shrunk] = field(default_factory=dict)
 
     @property
     def unmeasured(self) -> int:
@@ -53,7 +57,7 @@ class Exploration:
         return self.runner.runs - self.runner.by_purpose.get("reduce", 0)
 
     def _spent(self) -> bool:
-        return self.max_runs is not None and self.runs >= self.max_runs
+        return self.max_runs is not None and self.runner.runs >= self.max_runs
 
     def predicates(self) -> list[Predicate]:
         """Every rule the case as given or some candidate broke."""
@@ -238,7 +242,18 @@ class Exploration:
                 example = self.case
                 what = "the original case only" if not breaking else "nothing: it breaks as written"
             else:
-                nearest = min(breaking, key=distance)
+                shrunk = self.shrunk.get(predicate)
+                nearest = min(
+                    breaking,
+                    key=lambda t: (
+                        shrunk is None
+                        or t.candidate.case is not shrunk.case
+                        or not t.candidate.base.startswith("random, minimized:"),
+                        distance(t),
+                    ),
+                )
+                if measure and not measured and shrunk is not None:
+                    measured = list(shrunk.windows)
                 example, what = nearest.candidate.case, self._what(nearest.candidate)
             with self.runner.counting("examples"):
                 ledger = self.runner.ledger(example)

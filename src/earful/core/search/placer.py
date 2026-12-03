@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import os
-import random
 from collections.abc import Callable, Iterable, Sequence
+from random import Random
 from typing import TYPE_CHECKING
 
 from .. import case as cases
 from ..case import Variable
 from .coverage import Exploration, Plan, Tried, Unread
 from .faults import Faulted, faulted_versions
+from .random_search import check_samples, minimize_random_breaks, sample_random_candidates
 from .runner import Each, Event, Outcome, Run, Runner
 
 if TYPE_CHECKING:
@@ -95,6 +96,7 @@ def explore(
     fault_profile: str | None = None,
     pairs: bool = False,
     profiles: int = 0,
+    random: int = 0,
     speeches: Iterable[int] | None = None,
     moments: Iterable[str] | None = None,
     offsets_us: Iterable[int] = OFFSETS_US,
@@ -118,6 +120,7 @@ def explore(
     what is about to run. Once ``max_runs`` runs are made no further case is run and no further
     window measured, and the result is not ``complete``."""
     kinds, fault_kinds = check_arguments(case, variables, faults, fault_profile=fault_profile)
+    check_samples(random)
     wanted_speeches, wanted_moments = _wanted(case, speeches, moments, profiles, max_runs)
     for name, value, least in (
         ("delay_limit_us", delay_limit_us, 1),
@@ -151,7 +154,21 @@ def explore(
     if pairs:
         placer.in_pairs(events, faulted, under, fault_kinds, wait_us, stretch_us)
     placer.under_profiles(events, profiles)
+    for candidate in sample_random_candidates(
+        case,
+        events,
+        kinds,
+        fault_kinds,
+        samples=random,
+        wait_us=wait_us,
+        delay_limit_us=delay_limit_us,
+        speeches=wanted_speeches,
+        moments=wanted_moments,
+    ):
+        placer.keep(candidate)
     found = _run_found(placer, original, max_runs, planned)
+    if random:
+        minimize_random_breaks(case, found, max_runs=max_runs)
     if metamorphic:
         from ..metamorphic import RELATIONS
         from ..metamorphic import metamorphic as run_metamorphic
@@ -394,7 +411,7 @@ class _Placer:
         applied = delay_handles(events, cases.DELAY_KINDS)
         redrawn: list[cases.Case] = []
         for number in range(1, profiles + 1):
-            rng = random.Random(f"{case['seed']}:{number}")
+            rng = Random(f"{case['seed']}:{number}")
             profile = case
             for handle in applied:
                 most = min(self.delay_limit_us, max(2 * handle.value_us, 1_000_000))

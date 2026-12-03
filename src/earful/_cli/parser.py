@@ -132,6 +132,13 @@ def _parser() -> argparse.ArgumentParser:
         "--profiles", type=int, default=0, metavar="N", help="seeded provider-timing profiles"
     )
     sub.add_argument(
+        "--random",
+        type=int,
+        default=0,
+        metavar="N",
+        help="seeded random multi-fault and timing combinations (default 0)",
+    )
+    sub.add_argument(
         "--no-words", action="store_true", help="the end of a played word is not a boundary"
     )
     sub.add_argument(

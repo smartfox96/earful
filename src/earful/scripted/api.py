@@ -130,6 +130,7 @@ class AdapterAPI(Generic[Case, RunResult]):
         fault_profile: str | None = None,
         pairs: bool = False,
         profiles: int = 0,
+        random: int = 0,
         speeches: Iterable[int] | None = None,
         moments: Iterable[str] | None = None,
         words: bool = True,
@@ -158,6 +159,7 @@ class AdapterAPI(Generic[Case, RunResult]):
                 "fault_profile": fault_profile,
                 "pairs": pairs,
                 "profiles": profiles,
+                "random": random,
                 "speeches": speeches,
                 "moments": moments,
                 "words": words,
@@ -190,6 +192,7 @@ class AdapterAPI(Generic[Case, RunResult]):
             "faults": resolved_faults,
             "pairs": pairs,
             "profiles": profiles,
+            "random": random,
             "speeches": speeches,
             "moments": moments,
             "words": words,
@@ -325,10 +328,11 @@ class AdapterAPI(Generic[Case, RunResult]):
             raise ValueError(f"the search found no case that breaks {predicate}")
         author = self.scenario.default(reference, found.case["seed"])
         directory = Path(directory)
+        reduced = found.shrunk.get(predicate)
         with self.quiet():
             bundle.capture(
                 directory,
-                nearest(author, breaking),
+                reduced.case if reduced is not None else nearest(author, breaking),
                 found.runner,
                 predicate,
                 author=author,
