@@ -79,15 +79,18 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: Build one pinned environment for each framework
         run: |
-          scripts/make_env.sh 1.9.0 2026-11-26
+          scripts/make_env.sh
           scripts/make_pipecat_env.sh
       - name: Tests that read docs/ and the top-level Markdown
         run: |
-          .venvs/lk-1.9.0/bin/python -m pytest -q tests/test_docs.py
-          .venvs/lk-1.9.0/bin/python -m pytest -q tests/test_livekit_docs.py
-          .venvs/lk-1.9.0/bin/python -m pytest -q tests/test_ci_scope.py
-          scripts/ran_every_test.sh .venvs/pc-1.17.0/bin/python tests/test_pipecat.py
-          scripts/ran_every_test.sh .venvs/pc-1.17.0/bin/python tests/test_pipecat_examples.py
+          manifest=src/earful/scripted/releases.py
+          read -r lk _ < <(python3 "$manifest" --newest livekit-agents)
+          read -r pc _ < <(python3 "$manifest" --newest pipecat-ai)
+          ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_docs.py
+          ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_livekit_docs.py
+          ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_ci_scope.py
+          scripts/ran_every_test.sh ".venvs/pc-$pc/bin/python" tests/test_pipecat.py
+          scripts/ran_every_test.sh ".venvs/pc-$pc/bin/python" tests/test_pipecat_examples.py
 
   lint:
     name: format, lint, types

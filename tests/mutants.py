@@ -488,10 +488,10 @@ MUTANTS = [
     ),
     Mutant(
         "releases: the Pipecat range includes an untested series",
-        "releases.toml",
+        "src/earful/releases.toml",
         'below = "1.18"',
         'below = "1.19"',
-        first="release_metadata_and_ci_match",
+        first="each_extra_accepts_the_releases",
     ),
     Mutant(
         "shrink: an edited repetition takes an unchanged speech",

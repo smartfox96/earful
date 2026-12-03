@@ -5,7 +5,7 @@ is not claimed to.
 
 ## livekit-agents
 
-Seven releases are supported. Each is installed with its dependencies resolved as of a
+Eight releases are supported. Each is installed with its dependencies resolved as of a
 date a few days after it came out, which gives the set the release was tested with at the
 time (`scripts/make_env.sh`). The date runs to the end of that day in UTC. The set each
 release resolves to on Python 3.13 is recorded in `compat/`, and CI fails if an
@@ -20,6 +20,7 @@ environment it builds on Python 3.13 holds anything else.
 | 1.8.12 | 2026-11-14 | `compat/lk-1.8.12.lock.txt` | repaired | repaired |
 | 1.8.13 | 2026-11-20 | `compat/lk-1.8.13.lock.txt` | repaired | repaired |
 | 1.9.0 | 2026-11-26 | `compat/lk-1.9.0.lock.txt` | repaired | repaired |
+| 1.9.1 | 2026-12-03 | `compat/lk-1.9.1.lock.txt` | repaired | repaired |
 
 The last two columns say whether the release has the two known defects Earful reproduces
 (`docs/cases/`). A search of your own agent on an affected release can meet them.
@@ -40,6 +41,11 @@ that are virtual are listed under The virtual clock.
 A tool that returns an agent hands the session over on every release above. The scripted
 user and the tool witness follow the session to that agent, and the contracts are judged
 across the handoff ([`contracts.md`](contracts.md#m2-turn-integrity), rule d).
+
+LiveKit Agents 2.0 replaces `AgentSession` with `VoiceSession`, backed by the compiled
+Rust `_core`. Its Tokio workers issue cross-thread wakeups, and their clock has no
+paused scheduler or next-timer API. The virtual loop requires deterministic,
+single-threaded scheduling, so the release canary excludes 2.0 and later.
 
 ## pipecat-ai
 
@@ -136,7 +142,8 @@ Linux with Python 3.13.
 | 1.6.6 | Linux, macOS | 3.10 |
 | 1.8.12 | Linux, macOS | |
 | 1.8.13 | Linux, macOS | |
-| 1.9.0 | Linux, macOS | 3.12, 3.14 |
+| 1.9.0 | Linux, macOS | |
+| 1.9.1 | Linux, macOS | 3.12, 3.14 |
 
 Python 3.10 to 3.14 are each tested with one release. Windows is not tested.
 

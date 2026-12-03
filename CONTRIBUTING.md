@@ -6,8 +6,8 @@ Earful needs [uv](https://docs.astral.sh/uv/) and nothing else installed by hand
 
 ```bash
 git clone https://github.com/smartfox96/earful && cd earful
-scripts/make_env.sh 1.9.0 2026-11-26      # one pinned environment: .venvs/lk-1.9.0
-.venvs/lk-1.9.0/bin/python -m pytest -m "not slow"
+scripts/make_env.sh                     # newest tested LiveKit release
+.venvs/lk-1.9.1/bin/python -m pytest -m "not slow"
 ```
 
 `make_env.sh` takes a livekit-agents release and the date its dependencies are resolved
@@ -35,7 +35,7 @@ on the files it changes (`.pre-commit-config.yaml`).
 
 | Command | What it runs | Time |
 | --- | --- | --- |
-| `.venvs/lk-1.9.0/bin/python -m pytest -m "not slow"` | Every test under a second, on one release | 20 s |
+| `.venvs/lk-1.9.1/bin/python -m pytest -m "not slow"` | Every test under a second, on one release | 20 s |
 | `scripts/lint.sh` | ruff format, ruff, mypy, and that every deliberate break still applies. `--fix` reformats first | 20 s |
 | `scripts/wheel_smoke.sh` | Builds the wheel and the source distribution, installs the wheel alone outside the repository and uses it | 5 s |
 | `scripts/quickstart_check.sh` | Follows the README's quickstart from the wheel, with livekit-agents, outside the repository | 90 s |
@@ -116,13 +116,26 @@ macOS and the other Pythons run in the full tier.
 | `tests/conftest.py` | core |
 | `tests/*.py` | declared |
 | `tests/shapes/*.py` | declared |
+| `src/earful/releases.toml` | broad |
 | `src/**` | core |
-| `releases.toml` | broad |
 | `pyproject.toml` | build |
 | `LICENSE` | build |
 | `NOTICE` | build |
 | `.gitignore` | build |
 | anything else | broad |
+
+| Group | Runs before a pull request merges |
+| --- | --- |
+| declared | the group of the framework the file needs: livekit, pipecat or core |
+| prose | the tests that read the pages |
+| pipecat | format, lint, types; Pipecat 1.16.0 and 1.17.0 |
+| livekit | format, lint, types; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1 |
+| its release | LiveKit, that release alone |
+| core | format, lint, types; the quickstart from the wheel; the wheel installs clean; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
+| report | format, lint, types; the example reports; LiveKit 1.9.1 |
+| build | format, lint, types; the wheel installs clean; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 from the wheel |
+| breaks | format, lint, types |
+| broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
 
 | Group | Runs before a pull request merges |
 | --- | --- |
@@ -187,7 +200,7 @@ every platform must reproduce byte for byte, 21 of LiveKit and 10 of Pipecat, an
 run `scripts/check_all.sh --update`, read the diff, and say in the pull request why each
 change is expected. An unexplained diff in a reference ledger is a bug.
 
-**The formats are versioned.** `earful.ledger/1`, `earful.case/1` and `earful.bundle/1`
+**The formats are versioned.** `earful.ledger/2`, `earful.case/1` and `earful.bundle/1`
 each have a JSON Schema under `src/earful/core/schemas/`. An optional field can be added
 within `/1`. A new kind, a new required field or a changed meaning is a new major version
 (`docs/ledger.md`, Versioning). A test keeps `docs/ledger.md` and `docs/search.md` in step
@@ -278,45 +291,15 @@ Each declared defect has a row under "Known defects of Earful" in `docs/limits.m
 test fails while the page and the declarations differ: add the row with the defect, and
 remove it with the fix.
 
-## Adding a livekit-agents release
+## Adding a release
 
-1. `EARFUL_LOCK=write scripts/make_env.sh <version> <date>`, with a date a few days after
-   the release. This builds `.venvs/lk-<version>` and writes
-   `compat/lk-<version>.lock.txt`.
-2. Add the release and resolution date to `releases.toml`, to `SUPPORT` in `src/earful/scripted/releases.py`, to
-   `scripts/check_all.sh`, to `LIVEKIT` in `scripts/ci_scope.py` and to
-   `docs/compatibility.md`. A test fails while they disagree. The newest release is also
-   the one in `scripts/make_lint_env.sh`, and the README lists them all.
-3. `scripts/check_all.sh --update` records its three reference ledgers.
-4. Read the new ledgers against those of the release before it
-   (`python scripts/ledger_diff.py`). Differences in behaviour belong in the pull request.
+Supported pipecat-ai series: 1.16, 1.17.
 
-A release in a new minor series also moves the upper bound of the `livekit` extra: in
-`SUPPORT`, in `pyproject.toml` and in the sentence of `docs/compatibility.md` that states
-it. Until then `earful.livekit` refuses to import on that series. The canary's `beyond`
-job fails from the day such a release is on PyPI.
-
-## Adding a pipecat-ai release
-
-Supported pipecat-ai series: 1.16, 1.17. The release and resolution date are in `releases.toml`.
-
-1. `EARFUL_LOCK=write scripts/make_pipecat_env.sh <version> <date>`, with a date a few
-   days after the release. This builds `.venvs/pc-<version>` and writes
-   `compat/pc-<version>.lock.txt`. Delete the lock file of the release it replaces.
-2. Put the release and the date beside the others, or where the replaced ones are: the defaults of
-   `scripts/make_pipecat_env.sh`, `scripts/make_lint_env.sh`, `scripts/check_all.sh`,
-   `PIPECAT` in `scripts/ci_scope.py`, the `prose` job of `.github/workflows/checks.yml`,
-   `docs/compatibility.md`, the README, this page, `tests/test_ci.py` and `SUPPORT` in
-   `src/earful/scripted/releases.py`. A release in a new minor series also moves the
-   `pipecat` extra, in `SUPPORT` and in `pyproject.toml`: its lowest release is that of the
-   oldest supported series. Tests fail while these disagree.
-3. `scripts/ran_every_test.sh --without livekit .venvs/pc-<version>/bin/python` runs
-   every test that does not need livekit-agents and fails if one is skipped.
-   `scripts/lint.sh` checks the adapter's types against the new release.
-4. `scripts/check_all.sh --update` records the five Pipecat reference ledgers under the
-   new release's name. Delete those of the release it replaces, and read the new ones against them
-   (`python scripts/ledger_diff.py`). A difference in behaviour, in a ledger or in a test
-   that had to change, belongs in the pull request.
+1. Add the release and its UTC resolution date to `src/earful/releases.toml`.
+2. Run `EARFUL_LOCK=write scripts/make_env.sh <version>` for LiveKit or `EARFUL_LOCK=write scripts/make_pipecat_env.sh <version>` for Pipecat.
+3. Adjust the manifest and the corresponding extra in `pyproject.toml` if the supported range changes.
+4. Run `scripts/check_all.sh --update` and review the reference ledgers with `scripts/ledger_diff.py`.
+5. Refresh the compatibility and CI tables and README. Drop lock files and ledgers for any release removed from the manifest.
 
 ## Adding a contract
 
@@ -343,7 +326,7 @@ down before the code.
    reference ledgers of the seven releases.
 
 A kept bundle records the version of the contracts it was judged with,
-`earful.contracts/2`. A new contract, or a rule that changes what it fails, changes what
+`earful.contracts/3`. A new contract, or a rule that changes what it fails, changes what
 that version names. Raise in the pull request, before the code, whether it is a new
 version.
 

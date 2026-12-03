@@ -31,7 +31,7 @@ echo "ok: $version"
 
 echo "=== what the wheel holds"
 listing="$(python3 -m zipfile -l "$wheel")"
-for wanted in earful/py.typed earful/core/schemas/earful.ledger-2.schema.json \
+for wanted in earful/py.typed earful/releases.toml earful/core/schemas/earful.ledger-2.schema.json \
   earful/core/schemas/earful.case-1.schema.json earful/core/schemas/earful.bundle-1.schema.json \
   earful/cli.py earful/pytest_plugin.py earful/pipecat/harness.py earful/scripted/scenario.py; do
   grep -q "$wanted" <<<"$listing" || {
@@ -62,11 +62,14 @@ if grep -E '/(\.venvs|\.earful|__pycache__|\.git)/' <<<"$sources"; then
 fi
 echo "ok"
 
+manifest="$root/src/earful/scripted/releases.py"
+newest="$(python3 "$manifest" --newest livekit-agents)"
+oldest="$(python3 "$manifest" --oldest livekit-agents)"
 uv venv -q --python "${EARFUL_PYTHON:-3.13}" "$work/venv"
-VIRTUAL_ENV="$work/venv" uv pip install -q --exclude-newer "${EARFUL_AS_OF:-2026-11-20}" "$wheel" pytest
+VIRTUAL_ENV="$work/venv" uv pip install -q --exclude-newer "${EARFUL_AS_OF:-${newest#* }}" "$wheel" pytest
 
-cp "$root/tests/golden/lk-1.8.12.barge_in_mid_word.ledger.normalized.jsonl" "$work/run.jsonl"
-cp "$root/tests/golden/lk-1.5.6.book_then_interrupt.ledger.normalized.jsonl" "$work/broken.jsonl"
+cp "$root/tests/golden/lk-${newest%% *}.barge_in_mid_word.ledger.normalized.jsonl" "$work/run.jsonl"
+cp "$root/tests/golden/lk-${oldest%% *}.book_then_interrupt.ledger.normalized.jsonl" "$work/broken.jsonl"
 cd "$work"
 
 echo "=== the package, without the framework"

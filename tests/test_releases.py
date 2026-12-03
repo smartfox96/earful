@@ -1,6 +1,9 @@
 """The framework release an adapter accepts, warns about or refuses at import."""
 
+import subprocess
+import sys
 import warnings
+from pathlib import Path
 
 import pytest
 
@@ -25,7 +28,7 @@ def test_a_tested_release_is_admitted_without_a_word(package):
 def test_a_release_inside_the_range_and_not_tested_is_warned_about():
     said = (
         "Earful is not tested on livekit-agents 1.8.999. "
-        "The tested releases are: 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0"
+        f"The tested releases are: {', '.join(SUPPORT['livekit-agents'].tested)}"
     )
     assert _warned("livekit-agents", "1.8.999") == [said]
     assert len(_warned("livekit-agents", "1.5.6rc1")) == 1
@@ -63,3 +66,21 @@ def _filters():
 def test_a_worker_process_does_not_repeat_the_warning():
     with scenario.pool(1) as workers:
         assert ("ignore", "UntestedRelease") in workers.submit(_filters).result()
+
+
+def test_manifest_queries_work_without_importing_the_package():
+    script = Path(__file__).resolve().parents[1] / "src/earful/scripted/releases.py"
+
+    def query(*args):
+        return subprocess.check_output(
+            [sys.executable, "-S", str(script), *args], text=True
+        ).strip()
+
+    for name, support in SUPPORT.items():
+        rows = [f"{release} {date}" for release, date in support.tested_dates.items()]
+        assert query("--list", name).splitlines() == rows
+        assert query("--newest", name) == rows[-1]
+        assert query("--oldest", name) == rows[0]
+        assert query("--date", name, support.tested[0]) == support.tested_dates[support.tested[0]]
+        assert query("--excluded-from", name) == (support.excluded_from or "")
+    assert query("--lint-date") == max(s.tested_dates[s.tested[-1]] for s in SUPPORT.values())

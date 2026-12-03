@@ -691,23 +691,21 @@ def test_a_file_that_skips_itself_for_the_framework_named_absent_is_left_out(tmp
     assert done.stdout.endswith("2 files need no_such_framework or no_other_framework\n")
 
 
-@pytest.mark.parametrize("release", ["1.16.0", "1.17.0"])
-def test_the_reference_ledgers_of_both_frameworks_are_repeated_and_compared(release):
+def test_the_reference_ledgers_of_both_frameworks_are_repeated_and_compared():
     repeated = "bin/python scripts/repeat.py\n          --check tests/golden --out evidence\n"
     jobs = _jobs(CHECKS)
     assert ".venvs/lk-${{ matrix.cell.version }}/" + repeated in jobs["livekit"]
     assert ".venvs/pc-${{ matrix.cell.version }}/" + repeated in jobs["pipecat"]
     everything = (SCRIPTS / "check_all.sh").read_text()
-    pipecat = f".venvs/pc-{release}/bin/python scripts/repeat.py"
+    pipecat = '".venvs/pc-$version/bin/python" scripts/repeat.py'
     for command in (
         '".venvs/lk-$1/bin/python" scripts/repeat.py --update "$GOLDEN" | grep ',
         '"$py" scripts/repeat.py --check "$GOLDEN" | grep ',
         f'{pipecat} --update "$GOLDEN" | grep ',
-        f'{pipecat} --check "$GOLDEN" | grep ',
     ):
         assert command in everything, command
     # Recorded before the Pipecat tests compare a run with them.
-    tests = f"scripts/ran_every_test.sh --without livekit .venvs/pc-{release}/bin/python\n"
+    tests = 'scripts/ran_every_test.sh --without livekit "$py"\n'
     assert everything.index(f"{pipecat} --update") < everything.index(tests)
 
 
@@ -718,12 +716,12 @@ def test_where_livekit_is_absent_every_other_test_runs_and_a_skip_fails_the_job(
         ran + "          .venvs/pc-${{ matrix.cell.version }}/bin/python -n auto\n"
         in jobs["pipecat"]
     )
-    every = "scripts/ran_every_test.sh --without livekit .venvs/pc-1.16.0/bin/python\n"
+    every = 'scripts/ran_every_test.sh --without livekit "$py"\n'
     assert every in (SCRIPTS / "check_all.sh").read_text()
-    # A change to prose alone runs the one Pipecat file that reads docs/.
+    # A change to prose alone runs the Pipecat files that read docs/.
     assert (
-        "scripts/ran_every_test.sh .venvs/pc-1.17.0/bin/python tests/test_pipecat.py\n"
-        in (jobs["prose"])
+        'scripts/ran_every_test.sh ".venvs/pc-$pc/bin/python" tests/test_pipecat.py\n'
+        in jobs["prose"]
     )
     # And with no framework, none of the files that need one.
     bare = "scripts/ran_every_test.sh --without livekit --without pipecat --without pydantic\n"
@@ -1079,15 +1077,19 @@ def test_the_canary_fails_when_a_test_fails_and_refuses_a_framework_it_does_not_
 
 _RESOLVES = """#!/usr/bin/env bash
 # Stands in for uv pip compile: within an extra it resolves to one set, and without to another.
+input=""
+if [ "${!#}" = "-" ]; then read -r input; fi
 echo "$*" >>"$STUB_LOG"
 case "$*" in
   *" --extra "*) printf '%b' "$STUB_ADMITTED" ;;
-  *) printf '%b' "$STUB_NEWEST" ;;
+  *)
+    if [[ "$input" == *"<"* ]]; then printf '%b' "$STUB_ELIGIBLE";
+    else printf '%b' "$STUB_NEWEST"; fi ;;
 esac
 """
 
 
-def _newer(tmp_path, admitted, newest):
+def _newer(tmp_path, admitted, newest, eligible=None):
     _executable(tmp_path / "bin/uv", _RESOLVES)
     (tmp_path / "log").write_text("")
     env = {
@@ -1095,6 +1097,7 @@ def _newer(tmp_path, admitted, newest):
         "STUB_LOG": str(tmp_path / "log"),
         "STUB_ADMITTED": admitted,
         "STUB_NEWEST": newest,
+        "STUB_ELIGIBLE": newest if eligible is None else eligible,
     }
     done = _script("newer_release.sh", cwd=tmp_path, **env)
     return done, (tmp_path / "log").read_text().splitlines()
@@ -1110,6 +1113,7 @@ def test_a_release_newer_than_an_extra_admits_is_named_and_fails_the_check(tmp_p
     asked = "pip compile -q --no-deps --no-header --no-annotate --python-version 3.13 "
     assert calls == [
         asked + "--extra livekit pyproject.toml",
+        asked + "-",
         asked + "-",
         asked + "--extra pipecat pyproject.toml",
         asked + "-",
@@ -1134,3 +1138,14 @@ def test_a_release_newer_than_an_extra_admits_is_named_and_fails_the_check(tmp_p
 def test_the_check_for_a_newer_release_fails_when_uv_names_no_release(tmp_path, admitted, newest):
     done, _ = _newer(tmp_path, admitted, newest)
     assert done.returncode == 2 and "uv did not say which livekit-agents" in done.stderr
+
+
+def test_an_excluded_major_release_does_not_hide_an_unadmitted_minor(tmp_path):
+    admitted = "livekit-agents==1.9.1\npipecat-ai==1.17.0\n"
+    newest = admitted.replace("1.9.1", "2.0.0")
+    done, _ = _newer(tmp_path, admitted, newest, eligible=admitted)
+    assert done.returncode == 0
+    assert "livekit-agents 2.0.0 is on PyPI and is intentionally excluded" in done.stdout
+    done, _ = _newer(tmp_path, admitted, newest, eligible=admitted.replace("1.9.1", "1.10.0"))
+    assert done.returncode == 1
+    assert "livekit-agents 1.10.0 is on PyPI" in done.stderr

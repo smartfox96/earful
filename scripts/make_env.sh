@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the pinned environment for one livekit-agents release.
-#   scripts/make_env.sh <version> <resolve-as-of date, YYYY-MM-DD>
+#   scripts/make_env.sh [<version> [<resolve-as-of date, YYYY-MM-DD>]]
+# With no arguments, build the newest tested release.
 # The date reproduces what the release shipped with: old releases import packages
 # they never declared. It runs to the end of that day in UTC.
 # EARFUL_PYTHON picks the interpreter (default 3.13).
@@ -9,9 +10,15 @@
 set -euo pipefail
 export TZ=UTC # uv reads a date in the machine's time zone
 
-version="$1"
-as_of="$2"
 root="$(cd "$(dirname "$0")/.." && pwd)"
+manifest="$root/src/earful/scripted/releases.py"
+if [ $# -eq 0 ]; then
+  newest="$(python3 "$manifest" --newest livekit-agents)"
+  read -r version as_of <<<"$newest"
+else
+  version="$1"
+  as_of="${2:-$(python3 "$manifest" --date livekit-agents "$version")}"
+fi
 env_dir="$root/.venvs/lk-$version"
 
 rm -rf "$env_dir"

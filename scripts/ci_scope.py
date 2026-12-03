@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 from collections.abc import Callable
@@ -27,18 +28,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mutate
 
 # Each supported release, oldest first, with the date its environment is resolved as of.
-LIVEKIT = {
-    "1.5.6": "2026-04-30",
-    "1.5.7": "2026-05-06",
-    "1.6.5": "2026-07-20",
-    "1.6.6": "2026-07-20",
-    "1.8.12": "2026-11-14",
-    "1.8.13": "2026-11-20",
-    "1.9.0": "2026-11-26",
-}
-PIPECAT = {"1.16.0": "2026-11-18", "1.17.0": "2026-11-24"}
+SUPPORT = runpy.run_path(str(ROOT / "src/earful/scripted/releases.py"))["SUPPORT"]
+LIVEKIT: dict[str, str] = SUPPORT["livekit-agents"].tested_dates
+PIPECAT: dict[str, str] = SUPPORT["pipecat-ai"].tested_dates
 # Every other Python the package supports runs once, with one LiveKit release.
-OTHER_PYTHONS = {"3.10": "1.6.6", "3.11": "1.5.6", "3.12": "1.9.0", "3.14": "1.9.0"}
+NEWEST_LIVEKIT = next(reversed(LIVEKIT))
+OTHER_PYTHONS = {
+    "3.10": "1.6.6",
+    "3.11": next(iter(LIVEKIT)),
+    "3.12": NEWEST_LIVEKIT,
+    "3.14": NEWEST_LIVEKIT,
+}
 
 # What a group of paths runs before a pull request merges. An item is a job, a cell
 # ("lk <releases> <system>", "pc <releases> <system> <python> [wheel]"), or another group.
@@ -104,8 +104,8 @@ RULES = (
     ("tests/conftest.py", "core"),
     ("tests/*.py", "declared"),
     ("tests/shapes/*.py", "declared"),
+    ("src/earful/releases.toml", "broad"),
     ("src/**", "core"),
-    ("releases.toml", "broad"),
     ("pyproject.toml", "build"),
     ("LICENSE", "build"),
     ("NOTICE", "build"),

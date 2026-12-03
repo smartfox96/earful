@@ -99,7 +99,7 @@ def _runs(*paths, files=None):
         ("LICENSE", BUILD),
         ("tests/mutants.py", ({"lint"}, set())),
         ("tests/mutants_seconds.json", ({"lint"}, set())),
-        ("releases.toml", BROAD),
+        ("src/earful/releases.toml", BROAD),
         (".github/workflows/ci.yml", BROAD),  # a workflow, a script and anything unnamed
         (".github/workflows/checks.yml", BROAD),
         ("scripts/ci_scope.py", BROAD),
@@ -206,8 +206,8 @@ _EXAMPLES = {
     "tests/conftest.py": "tests/conftest.py",
     "tests/*.py": "tests/test_cli.py",
     "tests/shapes/*.py": "tests/shapes/corpus.py",
+    "src/earful/releases.toml": "src/earful/releases.toml",
     "src/**": "src/earful/core/schemas/ledger.json",
-    "releases.toml": "releases.toml",
     "pyproject.toml": "pyproject.toml",
     "LICENSE": "LICENSE",
     "NOTICE": "NOTICE",

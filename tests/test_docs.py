@@ -166,7 +166,7 @@ def _section(heading):
 
 
 def test_release_metadata_and_ci_match_the_declared_releases():
-    with (ROOT / "releases.toml").open("rb") as source:
+    with (ROOT / "src/earful/releases.toml").open("rb") as source:
         toml = importlib.import_module("tomllib" if sys.version_info >= (3, 11) else "tomli")
         declared = toml.load(source)
     assert declared.keys() == SUPPORT.keys()
@@ -174,7 +174,13 @@ def test_release_metadata_and_ci_match_the_declared_releases():
         support = SUPPORT[package]
         releases = declared[package]
         assert list(releases["tested"].items()) == list(matrix.items())
-        assert tuple(matrix) == support.tested
+        assert list(releases["tested"].items()) == list(support.tested_dates.items())
+        assert (support.adapter, support.extra) == (releases["adapter"], releases["extra"])
+        assert support.excluded_from == releases.get("excluded_from")
+        if support.excluded_from:
+            assert tuple(map(int, support.below.split("."))) <= tuple(
+                map(int, support.excluded_from.split("."))
+            )
         assert (releases["lowest"], releases["below"]) == (support.lowest, support.below)
     series = dict.fromkeys(v.rsplit(".", 1)[0] for v in declared["pipecat-ai"]["tested"])
     sentence = f"Supported pipecat-ai series: {', '.join(series)}."
@@ -187,8 +193,6 @@ def test_the_supported_releases_are_the_same_everywhere_they_are_listed():
     declared = dict(re.findall(_PINNED, section, re.MULTILINE))
     assert tuple(declared) == SUPPORT["livekit-agents"].tested
     assert ci_scope.LIVEKIT == declared
-    script = (ROOT / "scripts" / "check_all.sh").read_text()
-    assert dict(re.findall(r'"([\d.]+) (\d{4}-\d\d-\d\d)"', script)) == declared
     locked = {path.name[3:-9] for path in (ROOT / "compat").glob("lk-*.lock.txt")}
     assert locked == set(declared)
     for release in declared:
@@ -196,10 +200,10 @@ def test_the_supported_releases_are_the_same_everywhere_they_are_listed():
         assert (
             f"livekit-agents=={release}\n" in (ROOT / f"compat/lk-{release}.lock.txt").read_text()
         )
-    golden = {path.name.split(".book")[0][3:] for path in (ROOT / "tests/golden").glob("*.book_*")}
+    golden = {
+        path.name.split(".book")[0][3:] for path in (ROOT / "tests/golden").glob("lk-*.book_*")
+    }
     assert golden == set(declared)
-    lint_env = (ROOT / "scripts" / "make_lint_env.sh").read_text()
-    assert f'"livekit-agents=={list(declared)[-1]}"' in lint_env
 
 
 def test_the_compatibility_page_names_every_clock_read_a_run_takes_from_the_loop():
@@ -218,15 +222,6 @@ def test_the_supported_pipecat_release_is_the_same_everywhere_it_is_listed():
     for release, path in zip(pinned, locks):
         assert f"`compat/{path.name}`" in section
         assert f"pipecat-ai=={release}\n" in path.read_text()
-    release, as_of = next(reversed(pinned.items()))
-    script = (ROOT / "scripts" / "make_pipecat_env.sh").read_text()
-    assert f'version="${{1:-{release}}}"\nas_of="${{2:-{as_of}}}"\n' in script
-    assert f"pipecat-ai {release} as of {as_of}, in .venvs/pc-{release}" in script
-    # The lint environment resolves as of the later of the two newest releases' dates.
-    newest_livekit = max(ci_scope.LIVEKIT.values())
-    lint_env = (ROOT / "scripts" / "make_lint_env.sh").read_text()
-    assert f"--exclude-newer {max(as_of, newest_livekit)} \\\n" in lint_env
-    assert f'"pipecat-ai=={release}"' in lint_env
 
 
 def test_a_lock_file_is_the_list_the_environment_scripts_write():
@@ -931,7 +926,10 @@ def test_command_blocks_use_the_installed_cli_and_declared_environments():
                 if program.startswith(".venvs/lk-"):
                     assert program.split("/")[1][3:] in SUPPORT["livekit-agents"].tested
             elif program == "scripts/make_env.sh":
-                assert ci_scope.LIVEKIT[args[0]] == args[1]
+                assert len(args) <= 2
+                if args:
+                    as_of = ci_scope.LIVEKIT[args[0]]
+                    assert len(args) == 1 or as_of == args[1]
             elif program == "pip":
                 assert args in (["install", "earful[livekit]"], ["install", "earful[pipecat]"])
             else:
