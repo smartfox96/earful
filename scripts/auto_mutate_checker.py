@@ -309,7 +309,7 @@ def _with_tests(run: Callable[[], None]) -> None:
         redirect_stderr(output),
     ):
         status = pytest.main(
-            ["-q", "-p", "no:cacheprovider", "-m", "not slow", *TESTS],
+            ["-q", "-p", "no:cacheprovider", "-m", "not slow", *(str(ROOT / t) for t in TESTS)],
             plugins=[_SELECTION],
         )
     if status != 0:

@@ -10,7 +10,6 @@ formats have versions of their own
 
 ### Adapter compatibility
 
-- Added pinned support for livekit-agents 1.9.1.
 - Reproduced pipecat-ai/pipecat#5823 and kept a replayable bundle for the silent
   reply after a reservation commits.
 - Added five shared LiveKit and Pipecat reference conversations with matching
@@ -162,7 +161,7 @@ formats have versions of their own
 
 ### Frameworks
 
-- livekit-agents 1.9 is supported, and 1.9.0 is tested. `earful[livekit]` accepts
+- livekit-agents 1.9 is supported, with pinned tests for 1.9.0 and 1.9.1. `earful[livekit]` accepts
   releases up to, and not including, 1.10.
 
 ## [0.3.3] - 2026-11-26

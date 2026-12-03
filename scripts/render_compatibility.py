@@ -15,7 +15,7 @@ import ci_scope
 ROOT = ci_scope.ROOT
 PAGE = ROOT / "docs/compatibility.md"
 TEMPLATE = ROOT / "scripts/compatibility.md.in"
-CAPABILITIES = ROOT / "src/earful/capabilities.toml"
+CAPABILITIES = ROOT / "docs/capabilities.toml"
 SYSTEM = {"linux": "Linux", "macos": "macOS"}
 SOURCE = {"checkout": "the checkout", "wheel": "the built wheel"}
 ISSUES = {"lk": ("3702", "5509"), "pc": ("5823",)}
@@ -117,10 +117,8 @@ def clock_table_rows() -> str:
 
 def capability_table(rows: list[dict[str, Any]]) -> str:
     def adapter(row: dict[str, Any], name: str) -> str:
-        proofs = []
-        for index, target in enumerate(row[f"{name}_proof"], 1):
-            path, _, _ = target.partition("::")
-            proofs.append(f"[{index}](../{path})")
+        paths = dict.fromkeys(target.partition("::")[0] for target in row[f"{name}_proof"])
+        proofs = [f"[{index}](../{path})" for index, path in enumerate(paths, 1)]
         detail = row[f"{name}_detail"]
         return f"**{row[f'{name}_status']}**. {detail} {' '.join(proofs)}"
 

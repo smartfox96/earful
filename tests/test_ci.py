@@ -500,9 +500,17 @@ def test_a_push_of_tested_files_runs_nothing_and_any_other_push_is_scoped(repo, 
     assert _due(repo, EVENT="push", **gh) == EVERY_JOB
 
 
-@pytest.mark.parametrize("issue", ["3702", "5509"])
-def test_ci_runs_the_script_of_each_historical_case(issue):
-    assert f"scripts/spike_{issue}.py evidence\n" in _jobs(CHECKS)["livekit"]
+@pytest.mark.parametrize(
+    ("adapter", "prefix", "issues"),
+    [("livekit", "lk", ("3702", "5509")), ("pipecat", "pc", ("5823",))],
+)
+def test_ci_runs_the_scripts_and_replays_the_bundles_of_each_historical_case(
+    adapter, prefix, issues
+):
+    job = _jobs(CHECKS)[adapter]
+    for issue in issues:
+        assert f"scripts/spike_{issue}.py evidence\n" in job
+    assert f"for kept in tests/bundles/{prefix}-*/; do\n" in job
 
 
 def test_a_change_to_prose_alone_runs_every_test_file_that_reads_prose():
@@ -623,6 +631,42 @@ def test_ci_compares_the_environments_it_builds_on_python_3_13_with_their_lock_f
         assert re.search(r'^\S*scripts/env_lock\.sh"? "\$env_dir" ', script, re.MULTILINE), name
 
 
+def test_pipecat_environment_can_be_built_from_the_scripts_directory(tmp_path):
+    for name in (
+        "scripts/make_pipecat_env.sh",
+        "src/earful/scripted/releases.py",
+        "src/earful/releases.toml",
+    ):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, target)
+    _executable(tmp_path / "scripts/env_lock.sh", '#!/usr/bin/env bash\ntest -x "$1/bin/python"\n')
+    _executable(
+        tmp_path / "bin/uv",
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = venv ]; then\n'
+        '  mkdir -p "${!#}/bin"\n'
+        '  printf "#!/usr/bin/env bash\\necho stub-pipecat\\n" >"${!#}/bin/python"\n'
+        '  chmod +x "${!#}/bin/python"\n'
+        'else\n  test "$1 $2" = "pip install"\nfi\n',
+    )
+    done = subprocess.run(
+        ["./make_pipecat_env.sh", "1.16.0"],
+        cwd=tmp_path / "scripts",
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
+            "EARFUL_DIST": "",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "stub-pipecat\n"
+    assert (tmp_path / ".venvs/pc-1.16.0/bin/python").is_file()
+
+
 _PASSES = "def test_one():\n    pass\n"
 _SKIPPED = "import pytest\n\n\n@pytest.mark.skip\ndef test_two():\n    pass\n\n\n"
 _SKIPS_ITSELF = 'import pytest\n\npytest.importorskip("no_such_framework")\n\n\n'
@@ -727,6 +771,12 @@ def test_where_livekit_is_absent_every_other_test_runs_and_a_skip_fails_the_job(
     bare = "scripts/ran_every_test.sh --without livekit --without pipecat --without pydantic\n"
     assert bare + "          .venvs/bare/bin/python -n auto\n" in jobs["bare"]
     assert "        run: scripts/make_bare_env.sh\n" in jobs["bare"]
+
+
+def test_ci_and_the_full_local_check_run_checker_mutations_in_the_bare_environment():
+    command = ".venvs/bare/bin/python scripts/mutate.py --auto-checker\n"
+    assert f"        run: {command}" in _jobs(CHECKS)["bare"]
+    assert f"\nscripts/make_bare_env.sh\n{command}" in (SCRIPTS / "check_all.sh").read_text()
 
 
 def test_the_breaks_run_once_unbroken_and_in_parts_each_of_its_own_breaks():
@@ -1053,8 +1103,8 @@ def test_the_canary_installs_what_an_extra_admits_today_and_runs_the_fast_tests(
         "uv pip install -q -e .[livekit] --group test",  # no release and no date
         "uv pip freeze -q --exclude-editable",
         (
-            "python -m pytest -q tests/test_livekit_seams.py tests/test_livekit_options.py "
-            "tests/test_livekit_conformance.py"
+            "python -m pytest -q -m not slow tests/test_livekit_seams.py "
+            "tests/test_livekit_options.py tests/test_livekit_conformance.py"
         ),
         "python -m pytest -q -m not slow -rs",
     ]
@@ -1068,10 +1118,7 @@ def test_the_canary_installs_what_an_extra_admits_today_and_runs_the_fast_tests(
     ran = "ran_every_test.sh --without livekit .venvs/canary-pipecat/bin/python -m not slow"
     left_out = "tests/test_pipecat_golden.py::test_pipecat_run_reproduces_the_committed_ledger"
     assert len(calls) == 5 and calls[4] == f"{ran} --deselect {left_out}"
-    assert calls[3] == (
-        "ran_every_test.sh --without livekit .venvs/canary-pipecat/bin/python "
-        "tests/test_pipecat_seams.py tests/test_pipecat_conformance.py"
-    )
+    assert calls[3] == f"{ran} tests/test_pipecat_seams.py tests/test_pipecat_conformance.py"
     assert done.stdout.index("=== seam and option contracts") < done.stdout.index(
         "=== the tests under a second"
     )

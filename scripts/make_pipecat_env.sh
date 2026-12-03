@@ -2,17 +2,15 @@
 # Build the pinned environment for one pipecat-ai release, without LiveKit.
 #   scripts/make_pipecat_env.sh [<version> [<resolve-as-of date, YYYY-MM-DD>]]
 # With no arguments, build the newest tested release.
-# The date runs to the end of that day in UTC. An environment that exists is kept and
-# brought up to date.
+# The date runs to the end of that day in UTC. Each invocation builds a fresh environment.
 # EARFUL_PYTHON picks the interpreter of a new environment (default 3.13).
 # EARFUL_DIST installs the wheel in that directory in place of the checkout.
 # EARFUL_LOCK=check compares the result with compat/pc-<version>.lock.txt, and
 # EARFUL_LOCK=write records it there (scripts/env_lock.sh).
 set -euo pipefail
 export TZ=UTC # uv reads a date in the machine's time zone
-cd "$(dirname "$0")/.."
-
 root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
 manifest="$root/src/earful/scripted/releases.py"
 if [ $# -eq 0 ]; then
   newest="$(python3 "$manifest" --newest pipecat-ai)"

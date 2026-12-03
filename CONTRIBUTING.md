@@ -39,7 +39,8 @@ on the files it changes (`.pre-commit-config.yaml`).
 | `scripts/lint.sh` | ruff format, ruff, mypy, and that every deliberate break still applies. `--fix` reformats first | 20 s |
 | `scripts/wheel_smoke.sh` | Builds the wheel and the source distribution, installs the wheel alone outside the repository and uses it | 5 s |
 | `scripts/quickstart_check.sh` | Follows the README's quickstart from the wheel, with livekit-agents, outside the repository | 90 s |
-| `scripts/site.sh DIR` | Draws the two example reports the README links to, into `DIR` | 15 s |
+| `scripts/site.sh DIR` | Draws the three example reports the README links to, into `DIR` | 15 s |
+| `.venvs/bare/bin/python scripts/mutate.py --auto-checker` | Checks that framework-free tests catch at least 85% of checker AST mutations | 30 s |
 | `scripts/check_all.sh` | All of the above, then on each supported release: every test, reference ledger repeatability, historical cases and bundle replays | 8 min |
 | `.venvs/lint/bin/python scripts/mutate.py` | The control, then each deliberate break of `tests/mutants.py`: a test it names has to fail. `--since main` runs those a change can affect | 4.5 min |
 
@@ -113,6 +114,11 @@ macOS and the other Pythons run in the full tier.
 | `src/earful/core/html.py` | report |
 | `src/earful/core/checker/**` | checker |
 | `src/earful/core/outcome.py` | checker |
+| `tests/test_checker.py` | checker |
+| `tests/test_temporal_and_policies.py` | checker |
+| `tests/test_hardening_core.py` | checker |
+| `tests/test_ledger_v2.py` | checker |
+| `tests/test_cli.py` | checker |
 | `tests/mutants.py` | breaks |
 | `tests/mutants_seconds.json` | breaks |
 | `tests/conftest.py` | core |
@@ -185,8 +191,8 @@ a framework threshold is decided by the scenario and never by float rounding.
 decide nothing (`docs/contracts.md`, section 2).
 
 **The reference ledgers change only on purpose.** `tests/golden/` holds 62 ledgers that
-every platform must reproduce byte for byte, 21 of LiveKit and 10 of Pipecat, and
-`tests/bundles/` the two reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
+every platform must reproduce byte for byte, 48 of LiveKit and 14 of Pipecat, and
+`tests/bundles/` holds the three reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
 run `scripts/check_all.sh --update`, read the diff, and say in the pull request why each
 change is expected. An unexplained diff in a reference ledger is a bug.
 

@@ -39,8 +39,8 @@ for wanted in earful/py.typed earful/releases.toml earful/core/schemas/earful.le
     exit 1
   }
 done
-if grep -E '(^| )(tests|scripts)/' <<<"$listing"; then
-  echo "the wheel holds files of tests/ or scripts/" >&2
+if grep -E '(^| )((tests|scripts|docs)/|earful/capabilities\.toml )' <<<"$listing"; then
+  echo "the wheel holds repository tests, scripts, or documentation" >&2
   exit 1
 fi
 echo "ok"
@@ -48,7 +48,7 @@ echo "ok"
 echo "=== what the source distribution holds"
 sources="$(tar tzf "$sdist")"
 for wanted in pyproject.toml README.md CHANGELOG.md LICENSE NOTICE src/earful/py.typed \
-  src/earful/core/schemas/earful.ledger-2.schema.json tests/test_golden.py docs/testing.md \
+  src/earful/core/schemas/earful.ledger-2.schema.json tests/test_golden.py docs/testing.md docs/capabilities.toml \
   examples/booking/agent.py scripts/ci_scope.py .github/workflows/checks.yml \
   .github/dependabot.yml .pre-commit-config.yaml SECURITY.md; do
   grep -q "/$wanted\$" <<<"$sources" || {

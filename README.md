@@ -19,8 +19,9 @@ reduces what it finds to a small case that replays the same way every time.
 
 A failing test leaves a report: one HTML page with the run as a timeline, the verdict of
 each contract and every event. The picture is the failure the quickstart below finds.
-[Open that report](https://smartfox96.github.io/earful/booking.html) and select a verdict to see what it rests on, or
-look at [a known defect of livekit-agents 1.5.6](https://smartfox96.github.io/earful/livekit-3702.html) drawn the same way.
+[Open that report](https://smartfox96.github.io/earful/booking.html) and select a verdict to see what it rests on.
+The same view shows [a lost LiveKit tool result](https://smartfox96.github.io/earful/livekit-3702.html)
+and [a cough that silences a Pipecat tool reply](https://smartfox96.github.io/earful/pipecat-5823.html).
 
 The user, the model and the voice are scripted, so a test shows a failure only in
 behaviour its script models. The quickstart finds a double booking because its scripted

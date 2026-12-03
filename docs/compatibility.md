@@ -7,7 +7,7 @@ is not claimed to.
 
 ## livekit-agents
 
-8 releases are supported. Each is installed with its dependencies resolved as of a
+Earful supports 8 releases. Each is installed with its dependencies resolved as of a
 date a few days after it came out, which gives the set the release was tested with at the
 time (`scripts/make_env.sh`). The date runs to the end of that day in UTC. The set each
 release resolves to on Python 3.13 is recorded in `compat/`, and CI fails if an
@@ -215,8 +215,8 @@ an extra does not accept, up to any major-version exclusion (`scripts/newer_rele
 | Context | Side model request | **Supported**. Model requests on a scratch context keep their side attribution. [1](../tests/shapes/livekit/side_question_to_the_model.py) | **Supported**. `run_inference` can use a scratch context outside the main turn. [1](../tests/shapes/pipecat/side_question_to_the_model.py) [2](../tests/test_pipecat_policies.py) |
 | Configuration | Runtime option changes | **Constrained**. Supported changes are captured in the ledger. Unknown turn policies are refused. [1](../tests/test_livekit_options.py) | **Constrained**. The header records pipeline strategies. Mid-run strategy swaps invalidate the run. [1](../tests/test_pipecat_pipeline.py) |
 | Configuration | SDK options and strategy rules | **Constrained**. `AgentSession` and `Agent` options follow the tables above. [1](../tests/test_livekit_options.py) | **Constrained**. Supports declared start and stop strategies and rejects pipelines it cannot describe. [1](../tests/test_pipecat_pipeline.py) |
-| Runtime | Virtual clock and deterministic entropy | **Supported**. The run owns the clock and seeds application entropy. [1](../tests/test_clock.py) [2](../tests/test_clock.py) [3](../tests/test_livekit_entrypoint.py) | **Supported**. The run owns the clock and seeds application entropy. [1](../tests/test_clock.py) [2](../tests/test_clock.py) [3](../tests/test_pipecat_realtime.py) |
-| Runtime | LiveKit Agents 2.0 | **Refused**. `VoiceSession` uses a compiled Rust/Tokio runtime with cross-thread wakeups. [1](../tests/test_releases.py) | **Constrained**. The exclusion applies to LiveKit. Pipecat has its own release range. [1](../tests/test_releases.py) |
+| Runtime | Virtual clock and deterministic entropy | **Supported**. The run owns the clock and seeds application entropy. [1](../tests/test_clock.py) [2](../tests/test_livekit_entrypoint.py) | **Supported**. The run owns the clock and seeds application entropy. [1](../tests/test_clock.py) [2](../tests/test_pipecat_realtime.py) |
+| Runtime | LiveKit Agents 2.0 | **Refused**. The exclusion starts with `VoiceSession`. See [LiveKit release support](#livekit-agents). [1](../tests/test_releases.py) | **Not applicable**. See [the Pipecat release range](#pipecat-ai). [1](../tests/test_releases.py) |
 
 ## The virtual clock
 

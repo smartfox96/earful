@@ -220,7 +220,12 @@ def test_every_capability_cites_existing_evidence_without_known_defects():
     assert len({row["id"] for row in rows}) == len(rows)
     for row in rows:
         for adapter in ("livekit", "pipecat"):
-            assert row[f"{adapter}_status"] in {"Supported", "Constrained", "Refused"}
+            assert row[f"{adapter}_status"] in {
+                "Supported",
+                "Constrained",
+                "Refused",
+                "Not applicable",
+            }
             assert row[f"{adapter}_detail"]
             proofs = row[f"{adapter}_proof"]
             assert proofs, (row["id"], adapter)

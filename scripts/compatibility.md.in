@@ -7,7 +7,7 @@ is not claimed to.
 
 ## livekit-agents
 
-{LIVEKIT_COUNT} releases are supported. Each is installed with its dependencies resolved as of a
+Earful supports {LIVEKIT_COUNT} releases. Each is installed with its dependencies resolved as of a
 date a few days after it came out, which gives the set the release was tested with at the
 time (`scripts/make_env.sh`). The date runs to the end of that day in UTC. The set each
 release resolves to on Python 3.13 is recorded in `compat/`, and CI fails if an

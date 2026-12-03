@@ -24,6 +24,10 @@ Requires [uv](https://docs.astral.sh/uv/).
 scripts/make_pipecat_env.sh 1.16.0
 .venvs/pc-1.16.0/bin/earful replay tests/bundles/pc-1.16.0.cough_during_tool_call.L1-milestone-3 --expect reproduced
 .venvs/pc-1.16.0/bin/python scripts/spike_5823.py
+
+scripts/make_pipecat_env.sh 1.17.0
+.venvs/pc-1.17.0/bin/earful replay tests/bundles/pc-1.16.0.cough_during_tool_call.L1-milestone-3 --expect reproduced
+.venvs/pc-1.17.0/bin/python scripts/spike_5823.py
 ```
 
 To print every verdict for the recorded run:

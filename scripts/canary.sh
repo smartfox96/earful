@@ -27,10 +27,10 @@ echo "$holds"
 
 echo "=== seam and option contracts"
 if [ "$1" = pipecat ]; then
-  scripts/ran_every_test.sh --without livekit "$env_dir/bin/python" \
+  scripts/ran_every_test.sh --without livekit "$env_dir/bin/python" -m "not slow" \
     tests/test_pipecat_seams.py tests/test_pipecat_conformance.py
 else
-  "$env_dir/bin/python" -m pytest -q \
+  "$env_dir/bin/python" -m pytest -q -m "not slow" \
     tests/test_livekit_seams.py tests/test_livekit_options.py tests/test_livekit_conformance.py
 fi
 

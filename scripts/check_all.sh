@@ -102,6 +102,9 @@ if [ "${1:-}" = "--update" ]; then
     "L1/milestone 3" | grep -E '"(directory|distinct_hashes)"'
 fi
 
+scripts/make_bare_env.sh
+.venvs/bare/bin/python scripts/mutate.py --auto-checker
+
 for entry in "${PC_RELEASES[@]}"; do
   read -r version _ <<<"$entry"
   py=".venvs/pc-$version/bin/python"

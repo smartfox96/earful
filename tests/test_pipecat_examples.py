@@ -118,3 +118,36 @@ def test_the_skills_pipecat_example_passes_its_own_two_tests(monkeypatch):
     fixture = Earful(Path.cwd(), workers=0)
     names["test_as_written"](fixture)
     names["test_every_timing_and_fault_near_it"](fixture)
+
+
+def test_each_pipecat_case_page_runs_its_commands_on_the_named_release(monkeypatch, capsys):
+    from doc_examples import commands
+
+    from earful.cli import BROKEN, NO_VERDICT, OK, main
+
+    monkeypatch.chdir(ROOT)
+    installed = version("pipecat-ai")
+    executable = f".venvs/pc-{installed}/bin/earful"
+    ran = set()
+    for page in (ROOT / "docs" / "cases").glob("*.md"):
+        for program, command, *arguments in commands(str(page)):
+            if program != executable:
+                continue
+            ran.add(command)
+            status = main([command, *arguments])
+            output = capsys.readouterr().out
+            if command == "crosscheck":
+                assert "of 3 real-clock runs agree" in output, output
+                # A busy host can deliver monotonic timers too late for audio playout.
+                unusable = re.findall(
+                    r"^run \d: cannot be compared\n((?:    .*\n?)+)", output, re.MULTILINE
+                )
+                reasons = [line.strip() for reason in unusable for line in reason.splitlines()]
+                assert status in ((NO_VERDICT,) if unusable else (OK, BROKEN)), output
+                assert all(
+                    reason.startswith("playout ran ahead of its audio") for reason in reasons
+                )
+            else:
+                assert status == (BROKEN if command == "check" else OK), output
+    if installed in {"1.16.0", "1.17.0"}:
+        assert {"replay", "crosscheck"} <= ran

@@ -8319,7 +8319,7 @@ MUTANTS = [
         "src/earful/livekit/entrypoint.py",
         "        found_tools.update(await tools.witness_agent_tools(agent))\n",
         "        pass\n",
-        first="test_shape",
+        first="livekit_realtime_multi_turn_and_tool_effects_are_deterministic",
     ),
     Mutant(
         "livekit/entrypoint: _start_entrypoint_body omit ready.set()",
@@ -8368,7 +8368,7 @@ MUTANTS = [
         "src/earful/livekit/memory.py",
         "            self.seen.append(handle)  # kept, so that its id is never another handle's\n",
         "            pass  # kept, so that its id is never another handle's\n",
-        first="test_shape",
+        first="every_case_validates",
     ),
     Mutant(
         "livekit/memory: enter_reply_node omit _REPLY_NODE.set(chat_ctx)",
@@ -8396,7 +8396,7 @@ MUTANTS = [
         "src/earful/livekit/memory.py",
         "                self._seeded_ids.add(item_id)\n",
         "                pass\n",
-        first="variation",
+        first="on_enter_tool_closes_with_distinct_seeded_and_live_user_items",
     ),
     Mutant(
         "livekit/memory: Handles.agent_label reverse key not in self._agent_labels",
@@ -8410,7 +8410,7 @@ MUTANTS = [
         "src/earful/livekit/memory.py",
         "        if id(handle) not in self._numbers:\n",
         "        if not (id(handle) not in self._numbers):\n",
-        first="test_shape",
+        first="every_case_validates",
     ),
     Mutant(
         "livekit/memory: watch_agent reverse seams.is_agent_watched(agent)",
@@ -8438,7 +8438,7 @@ MUTANTS = [
         "src/earful/livekit/ports.py",
         '        session.on("close", on_close)\n',
         "        pass\n",
-        first="test_shape",
+        first="on_enter_tool_closes_with_distinct_seeded_and_live_user_items",
     ),
     Mutant(
         "livekit/ports: build reverse case.entrypoint is not None",
@@ -8494,7 +8494,7 @@ MUTANTS = [
         "src/earful/livekit/realtime.py",
         "            auto_tool_reply_generation=False,\n",
         "            auto_tool_reply_generation=True,\n",
-        first="test_shape",
+        first="livekit_realtime_multi_turn_and_tool_effects_are_deterministic",
     ),
     Mutant(
         "livekit/realtime: ScriptedRealtimeSession.push_audio reverse self._closed",
@@ -8550,7 +8550,7 @@ MUTANTS = [
         "src/earful/livekit/realtime.py",
         "        if resp.word_chunks:\n",
         "        if not (resp.word_chunks):\n",
-        first="test_shape",
+        first="livekit_realtime_multi_turn_and_tool_effects_are_deterministic",
     ),
     Mutant(
         "livekit/realtime: ScriptedRealtimeSession._create_generation reverse not resp.word_chunks",
@@ -8571,14 +8571,14 @@ MUTANTS = [
         "src/earful/livekit/realtime.py",
         "            prev_end_ms = end_ms\n            if cancel_ev.is_set() or self._closed:\n                return\n",
         "            prev_end_ms = end_ms\n            if not (cancel_ev.is_set() or self._closed):\n                return\n",
-        first="test_shape",
+        first="livekit_realtime_multi_turn_and_tool_effects_are_deterministic",
     ),
     Mutant(
         "livekit/realtime: ScriptedRealtimeSession._text_stream reverse keep",
         "src/earful/livekit/realtime.py",
         "            if keep:\n",
         "            if not (keep):\n",
-        first="test_shape",
+        first="livekit_realtime_multi_turn_and_tool_effects_are_deterministic",
     ),
     Mutant(
         "livekit/realtime: ScriptedRealtimeSession._audio_stream reverse resp.utterance is not None",
