@@ -125,7 +125,7 @@ run invalid, and the error names what was running.
 ## What CI runs for LiveKit
 
 The full tier of CI runs every cell below: each night on `main`, on request, and on the
-commit of each release. A cell runs every test, checks that each of the three reference
+commit of each release. A cell runs every test, checks that each of the six reference
 scenarios gives the committed ledger byte for byte in 100 runs in one process and 20 in
 fresh processes, runs the two historical cases, and replays both kept failures. The four
 tests that run the examples of a page from end to end run in the cells on Linux with
@@ -161,9 +161,9 @@ oldest jsonschema the package accepts, 4.18.0 (`scripts/make_bare_env.sh`).
 The full tier runs every row below. A row builds the pinned environment without
 livekit-agents and runs every test that does not need it: the Pipecat tests and the
 tests of the core. It fails if any of those is skipped
-(`scripts/ran_every_test.sh --without livekit`). Each row also runs the five Pipecat
+(`scripts/ran_every_test.sh --without livekit`). Each row also runs the seven Pipecat
 reference cases 120 times and compares them with the committed ledgers
-(`scripts/repeat.py`). A pull request that changes the Pipecat adapter runs both
+(`scripts/repeat.py`), runs the historical case, and replays the kept failure. A pull request that changes the Pipecat adapter runs both
 releases on Linux with Python 3.13 from the checkout, and one that changes the core runs
 the newest.
 

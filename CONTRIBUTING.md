@@ -40,7 +40,7 @@ on the files it changes (`.pre-commit-config.yaml`).
 | `scripts/wheel_smoke.sh` | Builds the wheel and the source distribution, installs the wheel alone outside the repository and uses it | 5 s |
 | `scripts/quickstart_check.sh` | Follows the README's quickstart from the wheel, with livekit-agents, outside the repository | 90 s |
 | `scripts/site.sh DIR` | Draws the two example reports the README links to, into `DIR` | 15 s |
-| `scripts/check_all.sh` | All of the above, then on each of the seven LiveKit releases: every test, repeatability of the reference ledgers, the two historical cases and the replays | 8 min |
+| `scripts/check_all.sh` | All of the above, then on each supported release: every test, reference ledger repeatability, historical cases and bundle replays | 8 min |
 | `.venvs/lint/bin/python scripts/mutate.py` | The control, then each deliberate break of `tests/mutants.py`: a test it names has to fail. `--since main` runs those a change can affect | 4.5 min |
 
 Every environment above names a release and a date. The `canary` workflow is the one
@@ -207,7 +207,7 @@ a framework threshold is decided by the scenario and never by float rounding.
 `backend` and `harness` events. The framework's own `fw.*` events explain a run and
 decide nothing (`docs/contracts.md`, section 2).
 
-**The reference ledgers change only on purpose.** `tests/golden/` holds 31 ledgers that
+**The reference ledgers change only on purpose.** `tests/golden/` holds 62 ledgers that
 every platform must reproduce byte for byte, 21 of LiveKit and 10 of Pipecat, and
 `tests/bundles/` the two reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
 run `scripts/check_all.sh --update`, read the diff, and say in the pull request why each
@@ -336,7 +336,7 @@ down before the code.
 5. A contract that needs an event or a field the ledger does not record is a change to
    the format first (`docs/ledger.md`, Versioning).
 6. Run `scripts/check_all.sh` and say in the pull request what the contract finds on the
-   reference ledgers of the seven releases.
+   reference ledgers on every LiveKit release.
 
 A kept bundle records the version of the contracts it was judged with,
 `earful.contracts/3`. A new contract, or a rule that changes what it fails, changes what

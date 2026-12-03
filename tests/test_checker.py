@@ -108,7 +108,7 @@ def test_reference_ledgers_get_the_documented_outcomes(path):
         "L2": PASS,
     }
     if case == "book_then_interrupt":
-        has_3702 = release < (1, 6, 6)
+        has_3702 = path.name.startswith("lk-") and release < (1, 6, 6)
         expected.update(A2=FAIL if has_3702 else PASS, A3=PASS, M2=FAIL if has_3702 else PASS)
     if case == "speak_over_new_turn" and release < (1, 5, 7):
         expected["L2"] = FAIL
@@ -118,6 +118,8 @@ def test_reference_ledgers_get_the_documented_outcomes(path):
         expected["L2"] = NOT_EXERCISED  # the user never speaks while a reply is in flight
     if case == "hangs_up":  # the user leaves before the confirmation's last word is heard
         expected.update(A2=PASS)
+    if case == "cough_during_tool_call":
+        expected.update(A2=PASS, M1=NOT_EXERCISED, L1=FAIL, L2=NOT_EXERCISED)
     assert check(read_jsonl(path)).outcomes() == expected
 
 
