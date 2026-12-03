@@ -312,7 +312,7 @@ Supported pipecat-ai series: 1.16, 1.17.
 2. Run `EARFUL_LOCK=write scripts/make_env.sh <version>` for LiveKit or `EARFUL_LOCK=write scripts/make_pipecat_env.sh <version>` for Pipecat.
 3. Adjust the manifest and the corresponding extra in `pyproject.toml` if the supported range changes.
 4. Run `scripts/check_all.sh --update` and review the reference ledgers with `scripts/ledger_diff.py`.
-5. Refresh the compatibility and CI tables and README. Drop lock files and ledgers for any release removed from the manifest.
+5. Run `python3 scripts/render_compatibility.py`, refresh the CI table and README, and drop lock files and ledgers for any removed release.
 
 ## Adding a contract
 

@@ -1,0 +1,325 @@
+# Capability descriptions and the tests that exercise them.
+
+[livekit_options]
+PASSED = ["max_tool_steps", "min_consecutive_speech_delay", "session_close_transcript_timeout", "tools", "transcription_timeout", "tts_text_transforms", "user_away_timeout", "userdata"]
+FROM_CASE = ["allow_interruptions", "false_interruption_timeout", "llm", "max_endpointing_delay", "min_endpointing_delay", "min_interruption_duration", "preemptive_generation", "stt", "tts", "turn_handling", "vad"]
+REFUSED = ["aec_warmup_duration", "agent_false_interruption_timeout", "conn_options", "discard_audio_if_uninterruptible", "expressive", "ivr_detection", "keyterms_options", "loop", "mcp_servers", "min_interruption_words", "resume_false_interruption", "stt_context_options", "tool_handling", "turn_detection", "use_tts_aligned_transcript", "video_sampler"]
+AGENT_RUN = ["chat_ctx", "id", "instructions", "min_consecutive_speech_delay", "tools"]
+AGENT_TURNS = ["allow_interruptions", "max_endpointing_delay", "min_endpointing_delay", "turn_detection", "turn_handling"]
+AGENT_REFUSED = ["expressive", "llm", "mcp_servers", "stt", "tool_handling", "tts", "use_tts_aligned_transcript", "vad"]
+
+[[option_tables.session]]
+options = "`vad`, `stt`, `llm`, `tts`"
+detail = "Earful's scripted providers"
+header = "`providers`"
+
+[[option_tables.session]]
+options = "`turn_handling`"
+detail = "Built from the `Case` fields of the next three rows"
+header = "`session`"
+
+[[option_tables.session]]
+options = "`min_endpointing_delay`, `max_endpointing_delay`"
+detail = "The `Case` fields of those names"
+header = "`session.min_endpointing_delay_us`, `session.max_endpointing_delay_us`"
+
+[[option_tables.session]]
+options = "`min_interruption_duration`, `false_interruption_timeout`"
+detail = "The `Case` fields of those names"
+header = "`session.min_interruption_duration_us`, `session.false_interruption_timeout_us`"
+
+[[option_tables.session]]
+options = "`allow_interruptions`, `preemptive_generation`"
+detail = "The `Case` fields of those names"
+header = "`session.extra_options`, when false"
+
+[[option_tables.session]]
+options = "`turn_detection`"
+detail = "The framework's default on the scripted VAD"
+header = "`session.turn_detection`, null"
+
+[[option_tables.session]]
+options = "`tools`, `max_tool_steps`, `userdata`, `min_consecutive_speech_delay`, `user_away_timeout`, `session_close_transcript_timeout`, `transcription_timeout`, `tts_text_transforms`"
+detail = "Passed as they are"
+header = "`session.extra_options`"
+
+[[option_tables.session]]
+options = "`aec_warmup_duration`"
+detail = "Refused, and off: it has the framework ignore the user while echo cancellation warms up, and a run has no echo"
+header = ""
+
+[[option_tables.session]]
+options = "`use_tts_aligned_transcript`"
+detail = "Refused: the scripted voice gives no word timings"
+header = ""
+
+[[option_tables.session]]
+options = "`mcp_servers`"
+detail = "Refused: it reaches a server over the network"
+header = ""
+
+[[option_tables.session]]
+options = "`video_sampler`"
+detail = "Refused: a run has no video"
+header = ""
+
+[[option_tables.session]]
+options = "`ivr_detection`"
+detail = "Refused: a phone menu is not modelled"
+header = ""
+
+[[option_tables.session]]
+options = "`conn_options`"
+detail = "Refused: retries and timeouts of the providers are not modelled"
+header = ""
+
+[[option_tables.session]]
+options = "`loop`"
+detail = "Refused: the loop is Earful's virtual clock"
+header = ""
+
+[[option_tables.session]]
+options = "`stt_context_options`, `keyterms_options`"
+detail = "Refused: hints for a real speech-to-text"
+header = ""
+
+[[option_tables.session]]
+options = "`tool_handling`"
+detail = "Refused: asynchronous tools are not modelled"
+header = ""
+
+[[option_tables.session]]
+options = "`expressive`"
+detail = "Refused: it needs a real voice"
+header = ""
+
+[[option_tables.session]]
+options = "`discard_audio_if_uninterruptible`, `min_interruption_words`, `resume_false_interruption`, `agent_false_interruption_timeout`"
+detail = "Refused: deprecated, and ignored by livekit-agents once `turn_handling` is given, as Earful gives it"
+header = ""
+
+[[option_tables.agent]]
+options = "`instructions`, `id`, `chat_ctx`, `tools`, `min_consecutive_speech_delay`"
+detail = "Run as written. Each tool is witnessed"
+
+[[option_tables.agent]]
+options = "`allow_interruptions`, and `enabled` of the interruption and of preemptive generation in `turn_handling`"
+detail = "Run as written. L2 holds the agent to its policy `interruptions_allowed`"
+
+[[option_tables.agent]]
+options = "`min_endpointing_delay`, `max_endpointing_delay`, and `min_duration` and `false_interruption_timeout` of the interruption in `turn_handling`"
+detail = "Must equal the `Case` field the header states"
+
+[[option_tables.agent]]
+options = "`turn_detection`"
+detail = "`None` or `\"vad\"`, which run as the session's default does"
+
+[[option_tables.agent]]
+options = "Any other key of `turn_handling`"
+detail = "Must equal what the session holds, such as the endpointing mode `\"fixed\"` and the interruption mode `\"vad\"`"
+
+[[option_tables.agent]]
+options = "`stt`, `vad`, `llm`, `tts`"
+detail = "Refused: the agent's own would replace Earful's scripted providers"
+
+[[option_tables.agent]]
+options = "`mcp_servers`, `tool_handling`, `expressive`, `use_tts_aligned_transcript`"
+detail = "Refused, as on the session"
+
+[[capability]]
+id = "factory"
+category = "Entry and providers"
+feature = "Application factory"
+livekit_status = "Supported"
+livekit_detail = "`agent=` with a scripted session."
+livekit_proof = ["tests/shapes/livekit/booking.py"]
+pipecat_status = "Supported"
+pipecat_detail = "`bot=` and an optional application `pipeline=`."
+pipecat_proof = ["tests/shapes/pipecat/booking.py", "tests/test_pipecat_pipeline.py::test_a_case_runs_its_own_processors_between_earfuls_ends"]
+
+[[capability]]
+id = "entrypoint"
+category = "Entry and providers"
+feature = "Unmodified entrypoint"
+livekit_status = "Supported"
+livekit_detail = "`entrypoint=` runs in a virtual room."
+livekit_proof = ["tests/shapes/livekit/entrypoint_agent.py"]
+pipecat_status = "Supported"
+pipecat_detail = "`entrypoint=` runs with a virtual transport and runner arguments."
+pipecat_proof = ["tests/shapes/pipecat/entrypoint_bot.py"]
+
+[[capability]]
+id = "cascade"
+category = "Entry and providers"
+feature = "Cascade providers and faults"
+livekit_status = "Supported"
+livekit_detail = "Scripted VAD, STT, LLM and TTS support timing overrides and injected faults."
+livekit_proof = ["tests/test_livekit_options.py::test_livekit_llm_faults_and_usage"]
+pipecat_status = "Supported"
+pipecat_detail = "Scripted recognizer, language model and synthesis services support timing overrides and injected faults."
+pipecat_proof = ["tests/test_pipecat_explore_v2.py::test_pipecat_stt_revise_and_turn_analyzer_faults"]
+
+[[capability]]
+id = "realtime"
+category = "Entry and providers"
+feature = "Speech-to-speech realtime"
+livekit_status = "Supported"
+livekit_detail = "`RealtimeModel` in entrypoint mode, with an in-process session."
+livekit_proof = ["tests/shapes/livekit/realtime_booking.py"]
+pipecat_status = "Supported"
+pipecat_detail = "`OpenAIRealtimeLLMService` in entrypoint mode, with an in-process WebSocket."
+pipecat_proof = ["tests/shapes/pipecat/realtime_booking.py"]
+
+[[capability]]
+id = "interrupt"
+category = "Conversation"
+feature = "Turn detection and interruptions"
+livekit_status = "Supported"
+livekit_detail = "Scripted VAD endpointing, interruption duration and playout cutoffs."
+livekit_proof = ["tests/shapes/livekit/patient_endpointing.py", "tests/shapes/livekit/talks_through_the_user.py"]
+pipecat_status = "Supported"
+pipecat_detail = "Scripted VAD and supported start/stop strategies control interruption and playout."
+pipecat_proof = ["tests/shapes/pipecat/talks_through_the_user.py", "tests/test_pipecat_pipeline.py::test_the_default_start_strategies_run_and_a_late_transcript_starts_a_turn"]
+
+[[capability]]
+id = "cjk"
+category = "Conversation"
+feature = "Interrupted unspaced text"
+livekit_status = "Supported"
+livekit_detail = "CJK text retains played-prefix attribution."
+livekit_proof = ["tests/shapes/livekit/menu_in_chinese_interrupted.py"]
+pipecat_status = "Supported"
+pipecat_detail = "CJK text retains played-prefix attribution with word timestamps."
+pipecat_proof = ["tests/shapes/pipecat/menu_in_chinese_interrupted.py"]
+
+[[capability]]
+id = "withdrawal"
+category = "Conversation"
+feature = "Withdrawn user turn"
+livekit_status = "Supported"
+livekit_detail = "A follow-up can withdraw the earlier reply obligation."
+livekit_proof = ["tests/shapes/livekit/takes_it_back.py"]
+pipecat_status = "Supported"
+pipecat_detail = "A follow-up can withdraw the earlier reply obligation."
+pipecat_proof = ["tests/shapes/pipecat/takes_it_back.py"]
+
+[[capability]]
+id = "tools"
+category = "Tools"
+feature = "Tool execution and durable effects"
+livekit_status = "Supported"
+livekit_detail = "Witnesses calls, backend writes and audible confirmation."
+livekit_proof = ["tests/shapes/livekit/booking.py"]
+pipecat_status = "Supported"
+pipecat_detail = "Witnesses calls, backend writes and audible confirmation."
+pipecat_proof = ["tests/shapes/pipecat/booking.py"]
+
+[[capability]]
+id = "tool_offer"
+category = "Tools"
+feature = "Schemas and tool choice"
+livekit_status = "Supported"
+livekit_detail = "Checks offered names, arguments and request-level choice."
+livekit_proof = ["tests/test_livekit_seams.py::test_option_normalization_tool_specs_and_usage_seams", "tests/test_livekit_options.py::test_the_scripted_model_keeps_to_what_a_request_allows"]
+pipecat_status = "Supported"
+pipecat_detail = "Checks advertised handlers, argument schemas and context-level choice."
+pipecat_proof = ["tests/shapes/pipecat/unadvertised_function.py", "tests/test_pipecat_seams.py::test_offered_tool_specs_tool_choice_and_token_usage_seams"]
+
+[[capability]]
+id = "cancellation"
+category = "Tools"
+feature = "Cancellation and backend uncertainty"
+livekit_status = "Supported"
+livekit_detail = "Tool cancellation and a backend commit can occur independently."
+livekit_proof = ["tests/shapes/livekit/tool_ignores_cancellation.py"]
+pipecat_status = "Supported"
+pipecat_detail = "Tool cancellation and a backend commit can occur independently."
+pipecat_proof = ["tests/shapes/pipecat/retries_after_a_timeout.py"]
+
+[[capability]]
+id = "handoffs"
+category = "Tools"
+feature = "Handoffs and dynamic registration"
+livekit_status = "Supported"
+livekit_detail = "Agent handoffs and option-conforming tool updates remain witnessed."
+livekit_proof = ["tests/shapes/livekit/hands_off_to_a_fresh_agent.py", "tests/shapes/livekit/adds_a_tool_on_enter.py"]
+pipecat_status = "Constrained"
+pipecat_detail = "Entrypoints support Flows-style updates. Registration after `bot()` returns is refused."
+pipecat_proof = ["tests/shapes/pipecat/late_function_registration.py", "tests/test_pipecat_entrypoint.py::test_dynamic_multinode_flow_registers_tools_after_startup"]
+
+[[capability]]
+id = "window"
+category = "Context"
+feature = "Sliding context"
+livekit_status = "Supported"
+livekit_detail = "A declared `ContextPolicy` permits a monotonic request window."
+livekit_proof = ["tests/shapes/livekit/windowed_context.py"]
+pipecat_status = "Supported"
+pipecat_detail = "A declared `ContextPolicy` permits a monotonic request window."
+pipecat_proof = ["tests/shapes/pipecat/windowed_context.py"]
+
+[[capability]]
+id = "retrieval"
+category = "Context"
+feature = "Retrieval and injected context"
+livekit_status = "Supported"
+livekit_detail = "A turn-completion hook can supply retrieval context."
+livekit_proof = ["tests/shapes/livekit/retrieval.py"]
+pipecat_status = "Supported"
+pipecat_detail = "A processor can inject retrieved system context."
+pipecat_proof = ["tests/shapes/pipecat/retrieval.py"]
+
+[[capability]]
+id = "scratch"
+category = "Context"
+feature = "Side model request"
+livekit_status = "Supported"
+livekit_detail = "Model requests on a scratch context keep their side attribution."
+livekit_proof = ["tests/shapes/livekit/side_question_to_the_model.py"]
+pipecat_status = "Supported"
+pipecat_detail = "`run_inference` can use a scratch context outside the main turn."
+pipecat_proof = ["tests/shapes/pipecat/side_question_to_the_model.py", "tests/test_pipecat_policies.py::test_pipecat_side_calls_via_run_inference_and_scratch_context"]
+
+[[capability]]
+id = "runtime_options"
+category = "Configuration"
+feature = "Runtime option changes"
+livekit_status = "Constrained"
+livekit_detail = "Supported changes are captured in the ledger. Unknown turn policies are refused."
+livekit_proof = ["tests/test_livekit_options.py::test_mid_run_update_options_with_manual_turn_detection_is_refused_in_entrypoint"]
+pipecat_status = "Constrained"
+pipecat_detail = "The header records pipeline strategies. Mid-run strategy swaps invalidate the run."
+pipecat_proof = ["tests/test_pipecat_pipeline.py::test_strategies_changed_during_the_run_make_it_invalid"]
+
+[[capability]]
+id = "option_surface"
+category = "Configuration"
+feature = "SDK options and strategy rules"
+livekit_status = "Constrained"
+livekit_detail = "`AgentSession` and `Agent` options follow the tables above."
+livekit_proof = ["tests/test_livekit_options.py::test_every_option_of_the_installed_release_is_modelled_or_refused"]
+pipecat_status = "Constrained"
+pipecat_detail = "Supports declared start and stop strategies and rejects pipelines it cannot describe."
+pipecat_proof = ["tests/test_pipecat_pipeline.py::test_a_pipeline_earful_cannot_run_or_describe_is_refused_in_one_line"]
+
+[[capability]]
+id = "virtual_time"
+category = "Runtime"
+feature = "Virtual clock and deterministic entropy"
+livekit_status = "Supported"
+livekit_detail = "The run owns the clock and seeds application entropy."
+livekit_proof = ["tests/test_clock.py::test_a_clock_function_of_the_time_module_reads_the_loop_during_a_run", "tests/test_clock.py::test_virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restores", "tests/test_livekit_entrypoint.py::test_stateful_userdata_and_deterministic_entropy_yield_identical_hashes"]
+pipecat_status = "Supported"
+pipecat_detail = "The run owns the clock and seeds application entropy."
+pipecat_proof = ["tests/test_clock.py::test_a_clock_function_of_the_time_module_reads_the_loop_during_a_run", "tests/test_clock.py::test_virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restores", "tests/test_pipecat_realtime.py::test_pipecat_realtime_booking_tool_call_and_determinism"]
+
+[[capability]]
+id = "native_runtime"
+category = "Runtime"
+feature = "LiveKit Agents 2.0"
+livekit_status = "Refused"
+livekit_detail = "`VoiceSession` uses a compiled Rust/Tokio runtime with cross-thread wakeups."
+livekit_proof = ["tests/test_releases.py::test_a_release_outside_the_range_is_refused_in_one_line"]
+pipecat_status = "Constrained"
+pipecat_detail = "The exclusion applies to LiveKit. Pipecat has its own release range."
+pipecat_proof = ["tests/test_releases.py::test_a_release_outside_the_range_is_refused_in_one_line"]

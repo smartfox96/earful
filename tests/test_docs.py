@@ -12,7 +12,8 @@ from earful.scripted.releases import SUPPORT
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import ci_scope  # the cells CI runs
+import ci_scope
+import render_compatibility  # the cells CI runs
 
 DOC = (Path(__file__).resolve().parents[1] / "docs" / "ledger.md").read_text()
 MENTIONED = set(re.findall(r"`([^`\s]+)`", DOC))
@@ -204,6 +205,65 @@ def test_the_supported_releases_are_the_same_everywhere_they_are_listed():
         path.name.split(".book")[0][3:] for path in (ROOT / "tests/golden").glob("lk-*.book_*")
     }
     assert golden == set(declared)
+
+
+def test_the_compatibility_page_is_generated_from_release_and_capability_data():
+    assert (
+        render_compatibility.render().encode("utf-8")
+        == (ROOT / "docs/compatibility.md").read_bytes()
+    )
+
+
+def test_every_capability_cites_existing_evidence_without_known_defects():
+    matrix = render_compatibility.capabilities()
+    rows = matrix["capability"]
+    assert len({row["id"] for row in rows}) == len(rows)
+    for row in rows:
+        for adapter in ("livekit", "pipecat"):
+            assert row[f"{adapter}_status"] in {"Supported", "Constrained", "Refused"}
+            assert row[f"{adapter}_detail"]
+            proofs = row[f"{adapter}_proof"]
+            assert proofs, (row["id"], adapter)
+            for proof in proofs:
+                relative, _, target = proof.partition("::")
+                path = (ROOT / relative).resolve()
+                assert path.is_relative_to(ROOT / "tests") and path.is_file(), proof
+                tree = ast.parse(path.read_text())
+                if target:
+                    (tree,) = [
+                        node
+                        for node in tree.body
+                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and node.name == target
+                    ]
+                names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+                assert not names & {"DEFECT", "DEFECT_ON", "DEFECT_VARIED", "KnownDefect"}, proof
+                assert not any(
+                    isinstance(node, ast.Attribute) and node.attr in {"xfail", "skip", "skipif"}
+                    for node in ast.walk(tree)
+                ), proof
+
+
+def test_the_capability_matrix_lists_every_livekit_option():
+    matrix = render_compatibility.capabilities()
+    groups = matrix["livekit_options"]
+    assert groups.keys() == {
+        "PASSED",
+        "FROM_CASE",
+        "REFUSED",
+        "AGENT_RUN",
+        "AGENT_TURNS",
+        "AGENT_REFUSED",
+    }
+    source = ROOT / "src/earful/livekit/options.py"
+    for name, listed in groups.items():
+        value = render_compatibility.assigned(source, name)
+        if isinstance(value, ast.Dict):
+            keys = value.keys
+        else:
+            assert isinstance(value, ast.Call) and isinstance(value.args[0], ast.Set)
+            keys = value.args[0].elts
+        assert set(listed) == {ast.literal_eval(key) for key in keys if key is not None}, name
 
 
 def test_the_compatibility_page_names_every_clock_read_a_run_takes_from_the_loop():
