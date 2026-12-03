@@ -12,6 +12,7 @@ from livekit.agents.utils import is_given
 
 from ..core.backend import Effect
 from ..core.timebase import to_us
+from ..scripted.case import check_intent_tools
 from ..scripted.ceilings import cancel
 from ..scripted.entrypoint import await_ready, resolve_entrypoint
 from ..scripted.kernel.ports import Ended, RunPorts
@@ -302,6 +303,11 @@ async def _start_entrypoint_body(
             await asyncio.gather(entry_task, return_exceptions=True)
         else:
             _capture_entry_exception()
+        if not harness_errors:
+            available = set(found_tools)
+            for active in checked:
+                available.update(tools.tool_names(active.tools))
+            check_intent_tools(case, available | case.effects.keys())
 
     return session_ports(
         case=case,

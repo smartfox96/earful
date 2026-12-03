@@ -4,7 +4,7 @@ Every wait on the framework is bounded and never waits on a cancellation."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ...core.checker import open_deadline
@@ -38,7 +38,15 @@ async def _first(*waiters: asyncio.Future[Any], seconds: float) -> None:
 
 
 class _Ending:
-    def __init__(self, case: Case, drain: DrainOptions, run: RunContext, ports: RunPorts) -> None:
+    def __init__(
+        self,
+        case: Case,
+        drain: DrainOptions,
+        run: RunContext,
+        ports: RunPorts,
+        settle_http: Callable[[], Awaitable[None]] | None,
+    ) -> None:
+        self.settle_http = settle_http
         self.case, self.drain, self.run, self.ports = case, drain, run, ports
         self.timeout = drain.drain_timeout
         loop = asyncio.get_running_loop()
@@ -219,7 +227,13 @@ class _Ending:
 
     async def writes(self, seconds: float) -> bool:
         """Whether every backend write under way had its outcome within ``seconds``."""
-        settled, _ = await within(self.run.backend.settle_in_flight(), seconds)
+
+        async def settle() -> None:
+            if self.settle_http is not None:
+                await self.settle_http()
+            await self.run.backend.settle_in_flight()
+
+        settled, _ = await within(settle(), seconds)
         if not settled:
             pending = ", ".join(str(n) for n in self.run.backend.in_flight())
             self.stopped(
@@ -246,10 +260,17 @@ class _Ending:
                 self.stalled(msg)
 
 
-async def drive(case: Case, drain: DrainOptions, run: RunContext, ports: RunPorts) -> Ended | None:
+async def drive(
+    case: Case,
+    drain: DrainOptions,
+    run: RunContext,
+    ports: RunPorts,
+    *,
+    settle_http: Callable[[], Awaitable[None]] | None = None,
+) -> Ended | None:
     """Run the scenario to its end. Returns the end the framework chose before Earful asked
     for one, if it did."""
-    ending = _Ending(case, drain, run, ports)
+    ending = _Ending(case, drain, run, ports, settle_http)
     try:
         if not await ending.start():
             return None

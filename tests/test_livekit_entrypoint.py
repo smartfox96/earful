@@ -296,3 +296,131 @@ def test_realtime_model_in_entrypoint_is_substituted_and_run():
     assert result.report.valid
     assert result.report.outcome("L1") == PASS
     assert "_FakeRealtime" in result.events[0]["data"]["scenario"]["substituted"]["realtime_model"]
+
+
+def _http_retry_case(key):
+    import aiohttp
+
+    from earful.scripted.http import HttpRoute
+
+    class Host(lk.Agent):
+        @llm.function_tool
+        async def book(self) -> str:
+            """Book a table for four."""
+            async with aiohttp.ClientSession(
+                base_url="https://bistro.example",
+                headers={} if key is None else {"Idempotency-Key": key},
+            ) as client:
+                for _ in range(2):
+                    try:
+                        async with client.post("/book", json={"party": 4}) as response:
+                            return (
+                                "Try again later"
+                                if response.status >= 500
+                                else (await response.json())["receipt"]
+                            )
+                    except (aiohttp.ServerTimeoutError, aiohttp.ServerDisconnectedError):
+                        continue
+            return "Try again later"
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        async with aiohttp.ClientSession() as client:
+            try:
+                response = await client.get("https://bistro.example/config")
+            except aiohttp.ServerDisconnectedError:
+                pass  # the fixture has a usable local configuration
+            else:
+                assert await response.json() == {"open": True}
+        session: lk.AgentSession[Any] = lk.AgentSession(llm="openai/gpt-4o-mini")
+        await session.start(Host(instructions="Book tables."), room=ctx.room)
+
+    return Case(
+        name="http-booking",
+        entrypoint=entrypoint,
+        speeches=[UserSpeech(0.5, 1.5, "Book a table for four.")],
+        policy=(
+            ScriptedModel()
+            .when(tool_returned("book"), say="Thank you.")
+            .otherwise(call=("book", {}))
+        ),
+        http=[
+            HttpRoute("GET", "/config", latency=0.1, response={"open": True}),
+            HttpRoute("POST", "/book", intent="booking", tools=("book",)),
+        ],
+        backend_mode="keyed",
+    )
+
+
+@pytest.mark.parametrize("key", [None, "party-4"])
+def test_http_routes_judge_unmodified_booking_retries(key):
+    from earful.livekit import explore
+
+    case = _http_retry_case(key)
+    baseline = run_case(case)
+    assert [e["kind"] for e in baseline.events[:2]] == ["run.start", "http.requested"]
+    assert baseline.events[0]["data"]["scenario"]["intents"] == [
+        {"intent": "booking", "tools": ["book"], "authorized": 1}
+    ]
+    found = explore(case, variables=(), fault_profile="all", workers=0)
+    assert any("http.connection_reset 2" in t.candidate.base for t in found.tried)
+    assert ("A2/rule" in {str(p) for p in found.predicates()}) == (key is None)
+    assert not found.errored
+
+
+def test_recording_replays_offered_tools_and_judges_an_optimistic_reply(tmp_path):
+    from dataclasses import replace
+
+    from earful.livekit import explore, record
+    from earful.scripted.cassette import RecordedModel
+    from earful.scripted.model import Reply, ToolCall
+    from earful.scripted.parties.model import offered_tools
+    from earful.scripted.playbook import Context
+
+    case = _http_retry_case("party-4")
+    case.http[1] = replace(case.http[1], latency=3.0)
+
+    def complete(items):
+        schemas = offered_tools.get()
+        assert [one["function"]["name"] for one in schemas] == ["book"]
+        if Context.of(items).tool_results:
+            return Reply("Thank you.")
+        return Reply("Wonderful, I booked your table.", (ToolCall("book", "{}"),))
+
+    path = record(
+        case,
+        tmp_path / "booking.json",
+        completer=complete,
+        claims={"booking": ("booked your table",)},
+    )
+    fallback = case.policy
+    case.policy = RecordedModel(path, fallback=fallback)
+    first = explore(case, workers=0, variables=(), faults=("backend.timeout",))
+    second = explore(case, workers=0, variables=(), faults=("backend.timeout",))
+    assert any(str(predicate) == "A3/rule" for predicate in first.predicates())
+    assert [t.outcome.hash for t in first.tried] == [t.outcome.hash for t in second.tried]
+    assert not first.errored
+
+
+def test_setup_connection_reset_is_buffered_after_run_start():
+    from earful.livekit import Fault
+
+    case = _http_retry_case("party-4")
+    case.faults = [Fault("http.connection_reset", 1, 0.05)]
+    result = run_case(case)
+    start, request, injection = result.events[:3]
+    assert [e["seq"] for e in (start, request, injection)] == [0, 1, 2]
+    assert [e["kind"] for e in (start, request, injection)] == [
+        "run.start",
+        "http.requested",
+        "provider.fault_injected",
+    ]
+    assert request["data"]["method"] == "GET" and request["data"]["request"] == 1
+    assert injection["data"] == {"of": "http.connection_reset", "nth": 1, "us": 50_000}
+    assert not result.events[-1]["data"].get("unapplied")
+
+
+def test_entrypoint_intent_names_unknown_tool():
+    from shapes.livekit.entrypoint_intent_names_unknown_tool import case
+
+    with pytest.raises(ValueError, match="intents name unknown tools.*cretae_booking"):
+        run_case(case())

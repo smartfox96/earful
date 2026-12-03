@@ -30,6 +30,7 @@ class ToolWitness:
         self.exceptions: list[Exception] = []
         self.refusal: str | None = None
         self.names: set[str] = set()
+        self.seen_names: set[str] = set()
         self.cancelled_call_ids: set[str] = set()
         self.failed_call_ids: set[str] = set()
 
@@ -147,4 +148,5 @@ def witness_service_tools(
             witnessed.append(item.handler)
     names = {name or "*" for name in functions if name not in cancel}
     witness.names = names
+    witness.seen_names.update(names)
     return names

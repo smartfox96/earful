@@ -546,3 +546,145 @@ def test_worker_runner_add_workers_and_custom_vad_params():
     assert scenario["providers"]["vad"] == {"min_speech_us": 300_000, "min_silence_us": 400_000}
     assert scenario["session"]["min_interruption_duration_us"] == 300_000
     assert scenario["session"]["turn_end_delay_us"] == 400_000
+
+
+def _http_retry_case(key):
+    import aiohttp
+
+    from earful.scripted.http import HttpRoute
+
+    async def book(params: FunctionCallParams) -> None:
+        async with aiohttp.ClientSession(
+            base_url="https://bistro.example",
+            headers={} if key is None else {"Idempotency-Key": key},
+        ) as client:
+            for _ in range(2):
+                try:
+                    async with client.post("/book", json={"party": 4}) as response:
+                        result = (
+                            "Try again later"
+                            if response.status >= 500
+                            else (await response.json())["receipt"]
+                        )
+                        await params.result_callback(result)
+                        return
+                except (aiohttp.ServerTimeoutError, aiohttp.ServerDisconnectedError):
+                    continue
+        await params.result_callback("Try again later")
+
+    async def entrypoint(transport: BaseTransport, runner_args: RunnerArguments) -> None:
+        async with aiohttp.ClientSession() as client:
+            try:
+                response = await client.get("https://bistro.example/config")
+            except aiohttp.ServerDisconnectedError:
+                pass  # the fixture has a usable local configuration
+            else:
+                assert await response.json() == {"open": True}
+        stt = _ExampleSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+        llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"])
+        llm.register_function("book", book)
+        tts = CartesiaTTSService(
+            api_key=os.environ["CARTESIA_API_KEY"],
+            settings=CartesiaTTSService.Settings(voice="test-voice"),
+        )
+        context = LLMContext(
+            [{"role": "system", "content": "Book tables."}],
+            ToolsSchema(
+                standard_tools=[
+                    FunctionSchema(
+                        name="book", description="Book a table.", properties={}, required=[]
+                    )
+                ]
+            ),
+        )
+        user, assistant = LLMContextAggregatorPair(context)
+        task = PipelineTask(
+            Pipeline([transport.input(), stt, user, llm, tts, transport.output(), assistant])
+        )
+        await PipelineRunner(handle_sigint=runner_args.handle_sigint).run(task)
+
+    return pc.Case(
+        name="http-booking",
+        entrypoint=entrypoint,
+        speeches=[pc.UserSpeech(0.5, 1.5, "Book a table for four.")],
+        policy=(
+            pc.ScriptedModel()
+            .when(pc.tool_returned("book"), say="Thank you.")
+            .otherwise(call=("book", {}))
+        ),
+        http=[
+            HttpRoute("GET", "/config", latency=0.1, response={"open": True}),
+            HttpRoute("POST", "/book", intent="booking", tools=("book",)),
+        ],
+        backend_mode="keyed",
+    )
+
+
+@pytest.mark.parametrize("key", [None, "party-4"])
+def test_http_routes_judge_unmodified_booking_retries(key):
+    case = _http_retry_case(key)
+    baseline = pc.run(case)
+    assert [e["kind"] for e in baseline.events[:2]] == ["run.start", "http.requested"]
+    assert baseline.events[0]["data"]["scenario"]["intents"] == [
+        {"intent": "booking", "tools": ["book"], "authorized": 1}
+    ]
+    found = pc.explore(case, variables=(), fault_profile="all", workers=0)
+    assert any("http.connection_reset 2" in t.candidate.base for t in found.tried)
+    assert ("A2/rule" in {str(p) for p in found.predicates()}) == (key is None)
+    assert not found.errored
+
+
+def test_recording_replays_offered_tools_and_judges_an_optimistic_reply(tmp_path):
+    from dataclasses import replace
+
+    from earful.scripted.cassette import RecordedModel
+    from earful.scripted.model import Reply, ToolCall
+    from earful.scripted.parties.model import offered_tools
+    from earful.scripted.playbook import Context
+
+    case = _http_retry_case("party-4")
+    case.http[1] = replace(case.http[1], latency=3.0)
+
+    def complete(items):
+        schemas = offered_tools.get()
+        assert [one["function"]["name"] for one in schemas] == ["book"]
+        if Context.of(items).tool_results:
+            return Reply("Thank you.")
+        return Reply("Wonderful, I booked your table.", (ToolCall("book", "{}"),))
+
+    path = pc.record(
+        case,
+        tmp_path / "booking.json",
+        completer=complete,
+        claims={"booking": ("booked your table",)},
+    )
+    fallback = case.policy
+    case.policy = RecordedModel(path, fallback=fallback)
+    first = pc.explore(case, workers=0, variables=(), faults=("backend.timeout",))
+    second = pc.explore(case, workers=0, variables=(), faults=("backend.timeout",))
+    assert any(str(predicate) == "A3/rule" for predicate in first.predicates())
+    assert [t.outcome.hash for t in first.tried] == [t.outcome.hash for t in second.tried]
+    assert not first.errored
+
+
+def test_setup_connection_reset_is_buffered_after_run_start():
+    case = _http_retry_case("party-4")
+    case.faults = [pc.Fault("http.connection_reset", 1, 0.05)]
+    result = pc.run(case)
+    start, request, injection = result.events[:3]
+    assert [e["seq"] for e in (start, request, injection)] == [0, 1, 2]
+    assert [e["kind"] for e in (start, request, injection)] == [
+        "run.start",
+        "http.requested",
+        "provider.fault_injected",
+    ]
+    assert request["data"]["method"] == "GET" and request["data"]["request"] == 1
+    assert injection["data"] == {"of": "http.connection_reset", "nth": 1, "us": 50_000}
+    assert not result.events[-1]["data"].get("unapplied")
+
+
+def test_entrypoint_intent_names_unknown_tool():
+    from shapes.pipecat.entrypoint_intent_names_unknown_tool import case
+
+    with pytest.raises(ValueError, match="intents name unknown tools.*cretae_booking"):
+        pc.run_case(case())

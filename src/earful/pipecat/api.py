@@ -43,6 +43,7 @@ metamorphic = function(_api.metamorphic, __name__)
 diff = function(_api.diff, __name__)
 cross_check = function(_api.cross_check, __name__)
 keep = function(_api.keep, __name__)
+record = function(_api.record, __name__)
 replay = function(_api.replay, __name__)
 
 __all__ = [
@@ -52,6 +53,7 @@ __all__ = [
     "explore",
     "keep",
     "metamorphic",
+    "record",
     "replay",
     "run",
 ]

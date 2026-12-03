@@ -199,6 +199,28 @@ def set_supplied_finalizer(sink: Any, finalizer: Callable[[int], Any]) -> None:
         setter(finalizer)
 
 
+def openai_tool_schemas(tools: Any) -> list[dict[str, Any]]:
+    """Convert the tools the LiveKit request offers to Chat Completions functions."""
+    schemas = []
+    for tool in tools or ():
+        if isinstance(tool, lk_llm.FunctionTool):
+            schemas.append(lk_llm.utils.build_legacy_openai_schema(tool))
+        elif isinstance(tool, lk_llm.RawFunctionTool):
+            raw = tool.info.raw_schema
+            function = raw.get("function", raw)
+            schemas.append(
+                {
+                    "type": "function",
+                    "function": {
+                        key: function[key]
+                        for key in ("name", "description", "parameters", "strict")
+                        if key in function
+                    },
+                }
+            )
+    return schemas
+
+
 def offered_tool_specs(tools: Any) -> dict[str, ToolSpec]:
     """Build normalized ``ToolSpec`` entries for the tools offered in a LiveKit LLM request."""
     specs: dict[str, ToolSpec] = {}

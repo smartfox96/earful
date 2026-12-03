@@ -434,6 +434,7 @@ BUNDLES = Path(__file__).parent / "bundles"
     [
         ("lk-1.5.6.book_then_interrupt.A2-rule", FIX_3702),
         ("lk-1.5.6.speak_over_new_turn.L2-rule-b", FIX_5509),
+        ("lk-1.5.6.realtime_book_then_interrupt.A2-rule", (1, 8, 12)),
     ],
 )
 def test_a_reference_bundle_is_red_where_the_defect_is_and_green_where_it_was_repaired(

@@ -66,16 +66,10 @@ def test_help_shows_each_public_function_as_a_function_of_the_adapter():
     )
 
 
-def _newest_tested_release():
+def test_the_readme_and_the_search_page_quote_the_cases_the_example_search_plans():
     import livekit.agents as lk
 
-    if lk.__version__ != SUPPORT["livekit-agents"].tested[-1]:
-        pytest.skip("the pages quote a search on the newest tested release")
-    return lk.__version__
-
-
-def test_the_readme_and_the_search_page_quote_the_cases_the_example_search_plans():
-    release = _newest_tested_release()
+    release = SUPPORT["livekit-agents"].tested[-1]
     done = subprocess.run(
         [sys.executable, "-m", "earful", "search", "test_booking:booking"]
         + ["--max-runs", "1", "--workers", "0"],
@@ -87,25 +81,35 @@ def test_the_readme_and_the_search_page_quote_the_cases_the_example_search_plans
     (planned,) = re.findall(r"^(earful: (\d+) cases .*)$", done.stderr, re.MULTILINE)
     line, cases = planned
     line = re.sub(r"\. The budget of 1 runs covers 0 of them", "", line)
-    assert f"```\n{line}\n```" in (ROOT / "docs" / "search.md").read_text()
-    assert f"booking on livekit-agents {release}: {cases} cases tried, {cases} judged" in README
-    assert f"Earful ran the conversation {cases} times" in README
+    if lk.__version__ == release:
+        assert f"```\n{line}\n```" in (ROOT / "docs" / "search.md").read_text()
+        assert f"booking on livekit-agents {release}: {cases} cases tried, {cases} judged" in README
+        assert f"Earful ran the conversation {cases} times" in README
+    else:
+        assert int(cases) > 0
+        assert f"booking on livekit-agents {release}:" in README
 
 
 def test_the_testing_page_quotes_the_cases_its_search_plans():
+    import livekit.agents as lk
     from test_inline import CONFIRMS_ANYTHING, booking
 
     from earful.livekit import explore
 
-    release = _newest_tested_release()
+    release = SUPPORT["livekit-agents"].tested[-1]
     plans = []
     explore(booking(CONFIRMS_ANYTHING), planned=plans.append, max_runs=1)
     page, cases = (ROOT / "docs" / "testing.md").read_text(), plans[0].cases
-    assert (
-        f"inline_booking on livekit-agents {release}: {cases} cases tried, {cases} judged" in page
-    )
-    assert f"The default search above is {cases} cases." in page
-    assert f"the {cases} cases of section 5 take" in " ".join(page.split())
+    if lk.__version__ == release:
+        assert (
+            f"inline_booking on livekit-agents {release}: {cases} cases tried, {cases} judged"
+            in page
+        )
+        assert f"The default search above is {cases} cases." in page
+        assert f"the {cases} cases of section 5 take" in " ".join(page.split())
+    else:
+        assert cases > 0
+        assert f"inline_booking on livekit-agents {release}:" in page
 
 
 SKILL = (ROOT / "skills" / "earful" / "SKILL.md").read_text()
@@ -367,11 +371,11 @@ def test_the_search_page_runs_as_printed(tmp_path, monkeypatch):
 @pytest.mark.slow
 @pytest.mark.walkthrough
 def test_the_testing_pages_command_sequence_builds_a_replayable_bundle(tmp_path, monkeypatch):
+    import livekit.agents as lk
     from doc_examples import commands
 
     from earful.cli import main
 
-    _newest_tested_release()
     monkeypatch.chdir(tmp_path)
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setenv("EARFUL_WORKERS", "0")
@@ -386,7 +390,9 @@ def test_the_testing_pages_command_sequence_builds_a_replayable_bundle(tmp_path,
         monkeypatch.delitem(sys.modules, module, raising=False)
     for program, command, *arguments in commands("docs/testing.md"):
         assert program == "earful"
-        assert main([command, *arguments]) == (1 if command == "search" else 0)
+        bundle_label = f"lk-{SUPPORT['livekit-agents'].tested[-1]}."
+        args = [arg.replace(bundle_label, f"lk-{lk.__version__}.") for arg in arguments]
+        assert main([command, *args]) == (1 if command == "search" else 0)
     assert (tmp_path / "report.html").read_text().startswith("<!DOCTYPE html>")
 
 

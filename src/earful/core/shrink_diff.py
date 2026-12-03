@@ -238,6 +238,8 @@ def moved_times(author: cases.Case | None, case: cases.Case) -> list[Variable]:
             or theirs["end_us"] - theirs["start_us"] != ours["end_us"] - ours["start_us"]
         ):
             out.append(Variable("speech.end", j))
+        if ours is None or theirs["stt_delay_us"] != ours["stt_delay_us"]:
+            out.append(Variable("speech.stt_delay", j))
     declared = {(d["of"], d["nth"]): d["us"] for d in (author["delays"] if author else [])}
     out += [
         Variable(d["of"], d["nth"])

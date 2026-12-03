@@ -44,6 +44,7 @@ def _copied(case: Case) -> Case:
         speeches=list(case.speeches),
         intents=list(case.intents),
         effects=dict(case.effects),
+        http=list(case.http),
         contracts=copy.deepcopy(case.contracts),
         delays=list(case.delays),
         faults=list(case.faults),

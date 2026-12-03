@@ -34,6 +34,7 @@ class Walk:
     stamp_owner: dict[int, int] = field(default_factory=dict)  # stamp -> its utterance
     tools: set[int] = field(default_factory=set)
     tool_outcomes: set[int] = field(default_factory=set)
+    http_requests: set[int] = field(default_factory=set)
     effect_requests: dict[int, str] = field(default_factory=dict)
     effect_outcomes: set[int] = field(default_factory=set)
     gave_up: set[int] = field(default_factory=set)  # writes whose caller stopped waiting
@@ -161,6 +162,17 @@ def _tool_outcome(walk: Walk, e: Event, where: str) -> None:
     walk.tool_outcomes.add(d["tool"])
 
 
+def _http_requested(walk: Walk, e: Event, where: str) -> None:
+    d, errors = e["data"], walk.errors
+    if d["request"] != len(walk.http_requests) + 1 or d["request"] in walk.http_requests:
+        errors.append(f"{where}: HTTP request ordinals must count from 1")
+    if d["tool"] is not None and d["tool"] not in walk.tools:
+        errors.append(f"{where}: tool {d['tool']} was never called")
+    if d["intent"] is not None and d["intent"] not in walk.declared:
+        errors.append(f"{where}: HTTP request for undeclared intent {d['intent']!r}")
+    walk.http_requests.add(d["request"])
+
+
 def _effect_requested(walk: Walk, e: Event, where: str) -> None:
     d, errors = e["data"], walk.errors
     if d["request"] in walk.effect_requests:
@@ -252,6 +264,7 @@ BY_KIND: dict[str, Callable[[Walk, Event, str], None]] = {
     "tool.returned": _tool_outcome,
     "tool.raised": _tool_outcome,
     "tool.cancelled": _tool_outcome,
+    "http.requested": _http_requested,
     "effect.requested": _effect_requested,
     "effect.committed": _effect_outcome,
     "effect.deduplicated": _effect_outcome,

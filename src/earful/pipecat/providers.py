@@ -31,6 +31,7 @@ from ..scripted.parties.model import (
     prepare_reply,
     reply_for,
     validate_tool_calls,
+    with_offered_tools,
 )
 from . import seams
 from .memory import CALL, IN_PROGRESS, Memory, summarize
@@ -274,7 +275,11 @@ class ScriptedLLM(LLMService):
             items=items,
             **extra,
         )
-        reply = reply_for(self._policy, items, self._errors, call)
+        with with_offered_tools(
+            seams.openai_tool_schemas(context),
+            tool_choice=seams.context_tool_choice(context),
+        ):
+            reply = reply_for(self._policy, items, self._errors, call)
         tool_calls = list(identified_calls(call, reply.tool_calls, self._call_ids, self._errors))
         for wrong in validate_tool_calls(
             tool_calls,

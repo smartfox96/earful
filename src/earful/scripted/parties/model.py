@@ -13,6 +13,8 @@ from collections.abc import (
     Sequence,
 )
 from collections.abc import Set as AbstractSet
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -83,6 +85,46 @@ class Replies:
 
 # A model policy: a pure function of the context, which it sees as item summaries.
 Policy = Callable[[list[dict[str, Any]]], Reply]
+
+
+offered_tools: ContextVar[tuple[dict[str, Any], ...]] = ContextVar(
+    "earful_offered_tools", default=()
+)
+offered_tool_options: ContextVar[dict[str, Any] | None] = ContextVar(
+    "earful_offered_tool_options", default=None
+)
+
+
+@contextmanager
+def with_offered_tools(
+    schemas: Sequence[dict[str, Any]],
+    *,
+    tool_choice: Any = None,
+    parallel_tool_calls: Any = None,
+) -> Iterator[None]:
+    """Expose the current model call's tool schemas to a live recorder."""
+    if (
+        isinstance(tool_choice, dict)
+        and tool_choice.get("type") == "function"
+        and "function" not in tool_choice
+        and "name" in tool_choice
+    ):
+        tool_choice = {"type": "function", "function": {"name": tool_choice["name"]}}
+    options = {
+        name: value
+        for name, value in (
+            ("tool_choice", tool_choice),
+            ("parallel_tool_calls", parallel_tool_calls),
+        )
+        if value is not None
+    }
+    tools_token = offered_tools.set(tuple(schemas))
+    options_token = offered_tool_options.set(options)
+    try:
+        yield
+    finally:
+        offered_tool_options.reset(options_token)
+        offered_tools.reset(tools_token)
 
 
 def misfit(call: ToolCall, takes: Iterable[str], needs: Iterable[str]) -> str | None:

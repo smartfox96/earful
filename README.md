@@ -303,7 +303,7 @@ provider behaves. Playout is what a simulated sink consumed: it does not measure
 network, a client buffer or what a caller heard. It does not record production calls.
 [`docs/limits.md`](https://github.com/smartfox96/earful/blob/main/docs/limits.md) lists every limit in one place.
 
-## Three known defects, reproduced
+## Four known defects, reproduced
 
 The same search and contracts check these cases on the supported LiveKit and Pipecat
 releases. The case pages record real-clock runs with `earful crosscheck`.
@@ -312,6 +312,7 @@ releases. The case pages record real-clock runs with `earful crosscheck`.
 | --- | --- | --- | --- |
 | [livekit/agents#3702](https://github.com/smartfox96/earful/blob/main/docs/cases/3702-tool-result-lost-on-interruption.md) | A tool result is lost when its reply is interrupted, and the booking is made twice | 1.5.6, 1.5.7, 1.6.5 | 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1 |
 | [livekit/agents#5509](https://github.com/smartfox96/earful/blob/main/docs/cases/5509-reply-starts-over-new-turn.md) | A reply starts playing after the user has begun a new turn | 1.5.6 | 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1 |
+| [livekit/agents#6569](https://github.com/smartfox96/earful/blob/main/docs/cases/6569-realtime-tool-result-lost-on-interruption.md) | An interrupted realtime response retains the call, loses the tool result and books again | 1.5.6, 1.5.7, 1.6.5, 1.6.6 | 1.8.12, 1.8.13, 1.9.0, 1.9.1 |
 | [pipecat-ai/pipecat#5823](https://github.com/smartfox96/earful/blob/main/docs/cases/5823-cough-silences-tool-reply.md) | A cough interrupts a booking and the caller hears no reply after it commits | 1.16.0, 1.17.0 | none |
 
 The kept cases are in the repository, under `tests/bundles/`, and are not part of the

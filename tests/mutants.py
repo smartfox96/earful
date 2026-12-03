@@ -510,7 +510,7 @@ MUTANTS = [
     Mutant(
         "case: intents may name an unknown tool",
         "src/earful/scripted/case.py",
-        "unknown = sorted({name for intent in intents for name in intent.tools} - tools)",
+        "unknown = sorted(named - tools)",
         "unknown = []",
         first="test_shape",
     ),
@@ -2094,15 +2094,15 @@ MUTANTS = [
     Mutant(
         "search: profiles are not seeded",
         "src/earful/core/search/placer.py",
-        "        rng = random.Random(f\"{case['seed']}:{number}\")\n",
-        "        rng = random.Random()\n",
+        "        rng = Random(f\"{case['seed']}:{number}\")\n",
+        "        rng = Random()\n",
         first="test_profiles_redraw_every_delay_from_the_seed_and_move_speeches_under_each",
     ),
     Mutant(
         "search: profiles ignore the case's seed",
         "src/earful/core/search/placer.py",
-        "        rng = random.Random(f\"{case['seed']}:{number}\")\n",
-        '        rng = random.Random(f"{number}")\n',
+        "        rng = Random(f\"{case['seed']}:{number}\")\n",
+        '        rng = Random(f"{number}")\n',
         first="test_profiles_redraw_every_delay_from_the_seed_and_move_speeches_under_each",
     ),
     Mutant(
@@ -7246,8 +7246,9 @@ MUTANTS = [
     Mutant(
         "pipecat: context tool_choice is not passed to validate_tool_calls",
         "src/earful/pipecat/providers.py",
+        '            offer_owner="context",\n'
         "            tool_choice=seams.context_tool_choice(context),\n",
-        "            tool_choice=None,\n",
+        '            offer_owner="context",\n            tool_choice=None,\n',
         first="test_behaviour",
     ),
     Mutant(
@@ -9104,5 +9105,61 @@ MUTANTS = [
         '            return {"name": name, "version": env[name]}',
         '            return {"name": name}',
         first="diff_worker_labels_and_caches",
+    ),
+    Mutant(
+        "HTTP routes: an idempotency header keeps its original casing",
+        "src/earful/scripted/http.py",
+        "key = req.headers.get(route.key_header.lower())",
+        "key = req.headers.get(route.key_header)",
+        first="backend_error_timeout_drop_and_idempotency",
+    ),
+    Mutant(
+        "HTTP routes: a reset never leaves a durable write in flight",
+        "src/earful/scripted/http.py",
+        "            if route.intent is not None and us is not None:",
+        "            if False:",
+        first="connection_reset_and_setup_ledger",
+    ),
+    Mutant(
+        "aiohttp response stream: reading a chunk does not advance the cursor",
+        "src/earful/scripted/http_aiohttp.py",
+        "        self._offset = end",
+        "        self._offset = len(self._body)",
+        first="http_response_stream_reads_and_yields_the_remaining_body",
+    ),
+    Mutant(
+        "cassette: a missing recording delegates to the fallback",
+        "src/earful/scripted/cassette.py",
+        "        if not self._loaded:\n",
+        "        if False:\n",
+        first="missing_cassette_needs_a_recording_even_with_fallback",
+    ),
+    Mutant(
+        "live recording: an HTTP error loses the provider message",
+        "src/earful/scripted/openai_chat.py",
+        "            detail = _http_detail(exc)",
+        "            detail = exc.reason",
+        first="live_completer_explains_the_http_error",
+    ),
+    Mutant(
+        "random search: a reduced case inflates the trial count",
+        "src/earful/core/search/random_search.py",
+        "        found.shrunk[predicate] = shrunk",
+        "        found.shrunk[predicate] = shrunk\n        found.tried.append(found.tried[-1])",
+        first="shrinking_does_not_add_a_trial_to_the_search_counts",
+    ),
+    Mutant(
+        "livekit entrypoint: declared HTTP tools can be misspelled",
+        "src/earful/livekit/entrypoint.py",
+        "        if not harness_errors:\n            available = set(found_tools)",
+        "        if False:\n            available = set(found_tools)",
+        first="entrypoint_intent_names_unknown_tool and livekit",
+    ),
+    Mutant(
+        "pipecat entrypoint: declared HTTP tools can be misspelled",
+        "src/earful/pipecat/entrypoint.py",
+        '        if not errors and "*" not in s.witness.seen_names:',
+        "        if False:",
+        first="entrypoint_intent_names_unknown_tool and pipecat",
     ),
 ]

@@ -231,6 +231,47 @@ def is_cancelled_async_payload(deferred: Any) -> bool:
     )
 
 
+def openai_tool_schemas(context: Any) -> list[dict[str, Any]]:
+    """Convert the advertised Pipecat functions, including Flow schemas."""
+    tools = advertised_tools(context)
+    if isinstance(tools, ToolsSchema):
+        return [
+            {
+                "type": "function",
+                "function": (
+                    entry.to_function_schema()
+                    if isinstance(entry, DirectFunctionWrapper)
+                    else entry
+                ).to_default_dict(),
+            }
+            for entry in tools.standard_tools
+        ]
+    return openai_wire_tool_schemas(tools)
+
+
+def openai_wire_tool_schemas(tools: Any) -> list[dict[str, Any]]:
+    """Convert flat Realtime function declarations to Chat Completions functions."""
+    if not isinstance(tools, list):
+        return []
+    schemas = []
+    for entry in tools:
+        if not isinstance(entry, dict) or entry.get("type") != "function":
+            continue
+        function = entry.get("function", entry)
+        if isinstance(function, dict) and isinstance(function.get("name"), str):
+            schemas.append(
+                {
+                    "type": "function",
+                    "function": {
+                        key: function[key]
+                        for key in ("name", "description", "parameters", "strict")
+                        if key in function
+                    },
+                }
+            )
+    return schemas
+
+
 def offered_tool_specs(context: Any) -> dict[str, ToolSpec] | None:
     """Build ``ToolSpec`` entries from ``context.tools``, or ``None`` when ``NOT_GIVEN``."""
     tools = getattr(context, "tools", NOT_GIVEN)

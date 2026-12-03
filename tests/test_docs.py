@@ -17,7 +17,7 @@ import render_compatibility  # the cells CI runs
 
 DOC = (Path(__file__).resolve().parents[1] / "docs" / "ledger.md").read_text()
 MENTIONED = set(re.findall(r"`([^`\s]+)`", DOC))
-_KIND = re.compile(r"^(run|history|user|tts|tool|llm|sink|playout|effect)\.[a-z_]+$")
+_KIND = re.compile(r"^(run|history|user|tts|tool|llm|sink|playout|effect|http)\.[a-z_]+$")
 
 
 def _field_names(schema, defs):
@@ -603,7 +603,7 @@ def test_the_api_page_lists_the_public_names_of_each_package():
     assert not undescribed, f"docs/api.md lists and does not describe {undescribed}"
     # The names said to be each adapter's own are those both import from their own modules.
     (apart,) = re.findall(
-        r"Eleven names are\nthe exception: (.*?) are each adapter's own", names, re.DOTALL
+        r"Twelve names are\nthe exception: (.*?) are each adapter's own", names, re.DOTALL
     )
     own = []
     for adapter in ("livekit", "pipecat"):
@@ -704,7 +704,7 @@ def test_each_table_of_fields_on_the_api_page_is_the_class_as_the_code_defines_i
             default = "required" if default is None else _FACTORIES.get(default, default)
             assert said[name] == default, f"{heading}: {name}"
         tables += 1
-    assert tables == 10
+    assert tables == 13
 
 
 def test_each_table_of_attributes_on_the_api_page_names_what_the_class_has():
@@ -724,7 +724,7 @@ def test_each_table_of_attributes_on_the_api_page_names_what_the_class_has():
             _, members = _class(name, adapter)
             assert set(named) <= members, f"{heading}: {set(named) - members}"
         tables += 1
-    assert tables == 8
+    assert tables == 10
 
 
 def test_the_api_page_lists_every_command_with_exactly_its_options():
@@ -1032,3 +1032,57 @@ def test_the_unobservable_example_is_a_complete_line_from_the_report():
     section = _sections(TROUBLESHOOTING)["Unobservable"]
     (quoted,) = re.findall(r"```text\n(.*?)\n```", section, flags=re.DOTALL)
     assert quoted in [line.strip() for line in report.lines()]
+
+
+def test_troubleshooting_covers_runtime_diagnostics():
+    from earful.core.case import ALL_FAULT_KINDS
+
+    diagnostics = {
+        "core/ledger_rules.py": ("write for undeclared intent",),
+        "core/schema.py": (
+            "audio samples reached the sink altered",
+            "playout ran ahead of its audio",
+            ("the run was on the {clock} clock", "the run was on the real clock"),
+        ),
+        "scripted/api.py": ("declared but never applied",),
+        "livekit/options.py": ("is not an AgentSession option Earful models on",),
+        "livekit/config.py": ("session.update_options(turn_detection=", "awaited session.aclose()"),
+        "pipecat/providers.py": (
+            "after bot() returned",
+            "ahead of a different handler advertised",
+            "the bot attaches the LLM extension",
+        ),
+        "pipecat/worker.py": ("LLMSummarizeContextFrame uses its own summary model",),
+        "pipecat/harness.py": ("catch-all effect '*'", "pass either bot or entrypoint, not both"),
+        "livekit/case.py": ("pass either agent or entrypoint, not both",),
+        "livekit/entrypoint.py": ("entrypoint returned without calling AgentSession.start()",),
+        "pipecat/entrypoint.py": (
+            "entrypoint returned without calling PipelineRunner.run() or WorkerRunner.run()",
+            "entrypoint did not register a PipelineTask or PipelineWorker with runner",
+        ),
+        "scripted/kernel/lifecycle.py": (
+            "the scripted input did not complete within",
+            ("backend write {pending} had no outcome", "backend write 1 had no outcome"),
+        ),
+        "scripted/http.py": ("unmatched HTTP request", "synchronous httpx.Client cannot run"),
+        "scripted/cassette.py": (
+            "has no recorded reply for context",
+            "does not exist; run earful record first",
+        ),
+        "scripted/openai_chat.py": (
+            "recording needs an API key",
+            (
+                "chat completion HTTP {exc.code}: {detail}",
+                "chat completion HTTP 401: invalid API key",
+            ),
+        ),
+    }
+    for path, categories in diagnostics.items():
+        source = (SOURCE / path).read_text()
+        for category in categories:
+            template, example = (category, category) if isinstance(category, str) else category
+            assert template in source, f"{path}: {template}"
+            assert example in TROUBLESHOOTING, f"undocumented in troubleshooting: {example}"
+    assert (
+        f"unknown faults ['backend.slow']; choose from {list(ALL_FAULT_KINDS)}" in TROUBLESHOOTING
+    )

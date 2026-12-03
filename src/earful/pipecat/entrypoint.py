@@ -14,6 +14,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from ..core.search import CaseRefused
 from ..core.timebase import to_us
+from ..scripted.case import check_intent_tools
 from ..scripted.entrypoint import await_ready, resolve_entrypoint
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
@@ -232,6 +233,8 @@ async def start_entrypoint(
     def history() -> FinalHistory:
         if s.witness.refusal is not None:
             raise ValueError(s.witness.refusal)
+        if not errors and "*" not in s.witness.seen_names:
+            check_intent_tools(case, s.witness.seen_names | case.effects.keys())
         s.voice.close_all()
         return {
             "read_from": "LLMContext.get_messages",

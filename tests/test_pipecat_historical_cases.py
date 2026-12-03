@@ -10,7 +10,7 @@ pytest.importorskip("pipecat")
 
 from earful.core.checker import FAIL, PASS
 from earful.pipecat import run
-from earful.pipecat.cases import cough_during_tool_call
+from earful.pipecat.cases import cough_during_tool_call, realtime_book_then_interrupt
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
@@ -58,4 +58,18 @@ def test_the_5823_script_rejects_a_release_that_should_have_the_fix(tmp_path):
     assert '"distinct_hashes": 1' in control.stdout
     mutated = execute(wrong)
     assert mutated.returncode == 1
-    assert "\n#5823: L1 is fail" in mutated.stderr
+    assert any(line.startswith("#5823: L1 is fail") for line in mutated.stderr.splitlines())
+
+
+def test_6569_conversation_retains_the_realtime_tool_result_on_pipecat():
+    case = realtime_book_then_interrupt()
+    result = run(case)
+    result.assert_contracts(require=("A2", "A3", "M1", "M2", "L1", "L2"))
+    kinds = [event["kind"] for event in result.events]
+    assert kinds.count("effect.committed") == kinds.count("realtime.truncated") == 1
+
+    case.speeches = case.speeches[:1]
+    control = run(case)
+    control.assert_contracts(require=("A2", "A3", "M2", "L1"))
+    assert sum(e["kind"] == "effect.committed" for e in control.events) == 1
+    assert all(e["kind"] != "realtime.truncated" for e in control.events)

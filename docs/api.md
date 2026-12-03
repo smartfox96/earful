@@ -16,6 +16,8 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `BackendError` | yes | yes | yes |
 | `BackendTimeout` | yes | yes | yes |
 | `Case` | | yes | yes |
+| `CaseRefused` | yes | yes | yes |
+| `CassetteRecorder` | yes | yes | yes |
 | `Claim` | | yes | yes |
 | `ClockedSink` | | yes | |
 | `Condition` | | yes | yes |
@@ -29,20 +31,28 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `Ends` | | | yes |
 | `Expectation` | yes | yes | yes |
 | `ExpectationPredicate` | yes | yes | yes |
+| `Exploration` | yes | yes | yes |
 | `Fault` | | yes | yes |
+| `HttpRequest` | yes | yes | yes |
+| `HttpRoute` | yes | yes | yes |
 | `Intent` | | yes | yes |
-| `InvalidRun` | | yes | yes |
+| `InvalidRun` | yes | yes | yes |
 | `MetamorphicFinding` | yes | | |
 | `MetamorphicReport` | yes | | |
+| `NoRule` | yes | yes | yes |
 | `Policy` | | yes | yes |
 | `Predicate` | yes | yes | yes |
+| `RecordedModel` | yes | yes | yes |
+| `Replay` | yes | yes | yes |
 | `Reply` | | yes | yes |
 | `Report` | yes | | |
 | `RunResult` | | yes | yes |
 | `Scenario` | | yes | yes |
 | `ScriptedModel` | | yes | yes |
+| `Tolerance` | yes | yes | yes |
 | `ToolCall` | | yes | yes |
 | `ToolResult` | | yes | yes |
+| `UntestedRelease` | yes | yes | yes |
 | `UserSpeech` | | yes | yes |
 | `Verdict` | yes | | |
 | `WorkersUnavailable` | | yes | yes |
@@ -63,6 +73,7 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `mark_context` | yes | yes | yes |
 | `metamorphic` | yes | yes | yes |
 | `read_ledger` | yes | | |
+| `record` | | yes | yes |
 | `replay` | | yes | yes |
 | `reply` | | yes | yes |
 | `run` | | yes | yes |
@@ -75,10 +86,10 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `witnessed` | | yes | |
 | `write_ledger` | yes | | |
 
-A name in more than one column is one object, imported from any of them. Eleven names are
+A name in more than one column is one object, imported from any of them. Twelve names are
 the exception: `Case`, `RunResult`, `Scenario`, `run`, `run_case`, `explore`,
-`cross_check`, `keep`, `replay`, `diff` and `metamorphic` are each adapter's own. The
-eight functions among them have the same signature in both adapters (with `earful.metamorphic`
+`cross_check`, `keep`, `replay`, `diff`, `metamorphic` and `record` are each adapter's own. The
+nine functions among them have the same signature in both adapters (with `earful.metamorphic`
 dispatching to the scenario's adapter or a custom runner), and the three classes are
 described per adapter below.
 
@@ -98,7 +109,7 @@ and every run calls it first.
 | `agent` | `None` | Builds the agent under test. Called with no arguments, once for each run: an agent class, or a function that returns an agent. Mutually exclusive with `entrypoint` |
 | `speeches` | `[]` | The scripted user, a list of `UserSpeech` |
 | `policy` | `None` | The scripted model: a `ScriptedModel`, or any `Policy` (required to be callable at run time) |
-| `intents` | `[]` | `Intent` declarations. Needed for an intent no declared effect names, or to authorize more than one effect |
+| `intents` | `[]` | `Intent` declarations. Needed for an intent no effect or HTTP route declares, or to authorize more than one effect |
 | `effects` | `{}` | Tool name to the `Effect` a call of that tool makes in place of its body |
 | `contracts` | `{}` | Contract id to its policy values, such as `{"L1": {"slack_us": 3_000_000}}` ([`contracts.md`](contracts.md#6-the-seven-contracts)) |
 | `delays` | `[]` | `Delay` declarations |
@@ -109,6 +120,7 @@ and every run calls it first.
 | `tts_ttfb` | `0.2` | The scripted voice's time to first audio |
 | `tts_synthesis_rate` | `2.0` | Synthesis throughput multiplier for pacing 20 ms voice chunks |
 | `context_policy` | `ContextPolicy()` | Declared intentional context transformations for M1 and M2 |
+| `http` | `[]` | Ordered `HttpRoute` declarations for application HTTP requests |
 | `vad_min_speech` | `0.05` | How much speech the scripted VAD hears before it reports the start |
 | `vad_min_silence` | `0.5` | How much silence it hears before it reports the end |
 | `sink_can_pause` | `True` | Whether the audio output says it can pause |
@@ -133,7 +145,7 @@ and every run calls it first.
 
 Everything that defines a run of a Pipecat pipeline
 ([`pipecat.md`](pipecat.md#a-first-scenario)). Supply either `bot` or `entrypoint`. The
-fields `name` to `context_policy`, and the two `drain` fields, mean what they mean for
+fields `name` through `http`, and the two `drain` fields, mean what they mean for
 LiveKit.
 
 | Field | Default | Meaning |
@@ -153,6 +165,7 @@ LiveKit.
 | `tts_ttfb` | `0.2` | The scripted voice's time to first audio |
 | `tts_synthesis_rate` | `2.0` | Synthesis throughput multiplier for pacing 20 ms voice chunks |
 | `context_policy` | `ContextPolicy()` | Declared intentional context transformations for M1 and M2 |
+| `http` | `[]` | Ordered `HttpRoute` declarations for application HTTP requests |
 | `vad_start_secs` | `0.2` | Pipecat's `VADParams.start_secs`, for the scripted VAD |
 | `vad_stop_secs` | `0.2` | Pipecat's `VADParams.stop_secs`, for the scripted VAD |
 | `tts_word_timestamps` | `False` | Whether the scripted voice sends the time each word starts |
@@ -378,6 +391,33 @@ a `Reply`. A `ScriptedModel` is one. An item summary is a dict with `type` and `
 further keys by type ([`ledger.md`](ledger.md#llm-the-scripted-model)). The same context
 has to give the same reply.
 
+### `RecordedModel`
+
+A callable `Policy` loaded from an `earful.cassette/1` JSON file. It looks up the
+canonical context first, then tries with receipt tokens such as `R4` normalized
+to `R#`. Pass `normalize_receipts=False` to use exact context lookup only. A context
+absent from the cassette goes to `fallback(items)` when provided. The optional
+`claims` maps intent names to phrases or takes `(Context, Reply)` and returns intent
+names or `Claim` spans. It annotates replies that have no recorded claims.
+
+| Attribute | Meaning |
+| --- | --- |
+| `from_file` | Class method with the same options as the constructor |
+
+### `CassetteRecorder`
+
+A callable that wraps `completer(items)` and collects the replies it supplied.
+It accepts optional `claims` and `model_name` keyword arguments.
+
+| Attribute | Meaning |
+| --- | --- |
+| `save` | Writes the cassette to the given path and returns that path |
+
+### `NoRule`
+
+A `LookupError` raised when a policy has no reply for the context. A `ScriptedModel`
+can add an `otherwise()` rule and a `RecordedModel` can take a `fallback` policy.
+
 ## Side effects
 
 ### `effect`
@@ -405,6 +445,41 @@ One durable write, declared for a tool as a whole and made in place of the tool'
 | `latency` | `0.0` | How long the backend takes to commit |
 
 An empty intent or a negative latency raises `ValueError`.
+
+### `HttpRoute`
+
+An application endpoint handled by the scripted HTTP transport. The first matching route
+serves the request. URL matching ignores the query string and fragment.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `method` | required | Case-insensitive HTTP method. `"*"` matches any method |
+| `url` | required | Full URL or a path on any host. Accepts glob wildcards and named `{parameters}` |
+| `intent` | `None` | Nonempty name for a durable write. `None` serves a read-only response |
+| `tools` | `()` | Tool names to associate with the intent for checking effects |
+| `key_header` | `'Idempotency-Key'` | Case-insensitive header to use for the idempotency key, or `None` |
+| `key` | `None` | Optional function from request to key, taking precedence over `key_header` |
+| `payload` | `None` | Optional function from request to a JSON object. By default the write merges path parameters and the JSON object body, or keeps non-object JSON in `body` |
+| `response` | `None` | JSON, text, bytes, or a `(status, headers, body)` tuple. A callable takes the request and, for a write, its receipt. The default write response contains the receipt and JSON object fields |
+| `status` | `200` | Default success status |
+| `error_status` | `503` | Default status after a backend rejection |
+| `error_body` | `None` | Body after a backend rejection. Defaults to `{"error": "service unavailable"}` |
+| `latency` | `0.0` | Virtual response or backend write latency in seconds |
+
+### `HttpRequest`
+
+The request passed to a route's key, payload or response function.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `method` | required | Uppercase HTTP method |
+| `url` | required | Full request URL |
+| `path` | required | URL path |
+| `query` | required | Decoded query values by name, with repeated values in a tuple |
+| `headers` | required | Request headers with lowercase names |
+| `body` | required | Raw request bytes |
+| `json_body` | required | Parsed JSON or `None` when decoding fails or there is no body |
+| `path_params` | required | Decoded values of named parameters matched by the route |
 
 ### `BackendError`
 
@@ -501,6 +576,27 @@ A `RuntimeError`. The run finished and may not be used as evidence
 ([`ledger.md`](ledger.md#validity)). `reasons` lists why and `result` holds the
 `RunResult`, so the ledger can still be read.
 
+### `CaseRefused` and `UntestedRelease`
+
+`CaseRefused` is a `ValueError` naming a scenario or saved case the adapter declined.
+`UntestedRelease` is a warning issued when importing an adapter on a framework release
+inside its supported range that the test matrix does not cover.
+
+### `record`
+
+```python
+def record(
+    source, output=None, *, model="gpt-4o-mini", base_url=None,
+    api_key=None, completer=None, claims=None, seed=None,
+): ...
+```
+
+Runs a scenario once with a live Chat Completions model and returns the saved cassette
+path. The application still runs with scripted providers and backend. A supplied
+`completer(items)` returns a `Reply` and replaces the live call. The default output is
+`<case name>.cassette.json` or the path of the case's existing `RecordedModel`.
+An existing recorded policy also supplies its claims when `claims` is omitted.
+
 ### `explore`
 
 ```python
@@ -522,6 +618,7 @@ def explore(
     fault_profile=None,
     pairs=False,
     profiles=0,
+    random=0,
     speeches=None,
     moments=None,
     words=True,
@@ -548,6 +645,7 @@ Searches a scenario for the timings and faults at which it breaks a contract
 | `fault_profile` | Named fault set: `'backend'` (default), `'providers'`, or `'all'` |
 | `pairs` | Also try two changes at once |
 | `profiles` | How many seeded redraws of the provider delays to move the speeches under, 0 or more |
+| `random` | Number of seeded multi-fault and timing samples to draw. An eligible failure is automatically reduced |
 | `speeches` | The indices of the speeches to move, from 0. `None` moves every one. An index the case does not have raises `ValueError` |
 | `moments` | The handles of a speech to place: `'vad_start'`, `'interrupt'`, `'transcript'`, `'vad_end'`, `'turn_end'`. `None` places every one. Any other name raises `ValueError` |
 | `words` | Whether the end of each played word is a boundary |
@@ -795,13 +893,14 @@ What `explore` returns.
 | `unreadable` | How many of those raised or were not valid evidence |
 | `no_verdict` | Whether the search cannot pass whatever it found: `nothing_judged`, `errored`, `unreadable`, or not `complete` |
 | `metamorphic` | The `MetamorphicReport` when `explore(..., metamorphic=True)` ran, or `None` |
+| `shrunk` | Reduced random failures by predicate, with the resulting `case`, `differences`, `windows`, and `complete` status |
 
 A `Break` has the `predicate`, how many `candidates` break it, whether it breaks
 `everywhere`, what was `changed`, its `windows`, an `example` case as data with `what`
 was changed in it, the checker's `details` for that example, and `instants_only`.
 `run(scenario, data=one.example)` runs the example again.
 
-### `Bundle` and `Replay`
+### `Replay`
 
 `keep` returns an `earful.core.bundle.Bundle`: its `directory`, `manifest`, `predicate`,
 the `minimal` and `original` cases, and `ledger(which)`.
@@ -825,6 +924,15 @@ the `minimal` and `original` cases, and `ledger(which)`.
 | `unverified` | The case files the manifest records no digest of |
 | `framework` | The release it was replayed on |
 | `session_scope` | The scripted session used for the replay, when identified by its ledger |
+
+### `Tolerance`
+
+The allowed drift for `cross_check`.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `time_us` | `100000` | Time difference between corresponding events, measured from the first user audio |
+| `words` | `1` | Difference in how many words an interrupted segment played |
 
 ### `CrossCheck`
 
@@ -935,6 +1043,18 @@ application still running at the end is named on a `left running` line, and unde
 | `--allow CONTRACT/RULE` | A rule that may break. Repeatable |
 | `--require CONTRACT` | A contract the run must get a pass or a fail for. Repeatable |
 
+### `earful record`
+
+`earful record SCENARIO` runs the scenario with a live model and writes its cassette.
+Set `OPENAI_API_KEY` before invoking it. `OPENAI_BASE_URL` sets the default endpoint.
+
+| Option | Meaning |
+| --- | --- |
+| `-o FILE`, `--output FILE` | Write the cassette to this path |
+| `--model MODEL` | Model identifier. Default `gpt-4o-mini` |
+| `--base-url URL` | OpenAI-compatible API base URL |
+| `--seed N` | Scenario seed. Default 0 |
+
 ### `earful search`
 
 `earful search SCENARIO` searches a scenario.
@@ -949,6 +1069,7 @@ application still running at the end is named on a `left running` line, and unde
 | `--metamorphic` | Also run zero-config metamorphic sweeps (`noise-invariance`, `retry-idempotency`) |
 | `--pairs` | Also try two changes at once |
 | `--profiles N` | Seeded provider-timing profiles |
+| `--random N` | Seeded multi-fault and timing samples. Default 0 |
 | `--no-words` | The end of a played word is not a boundary |
 | `--max-runs N` | Stop after N runs. A search cut short exits 3 unless a rule broke |
 | `--wait-ms MS` | How long the caller of a faulted write waits. Default 1000 |
@@ -1043,8 +1164,10 @@ class Earful:
         workers=None,
         variables=None,
         faults=None,
+        fault_profile=None,
         pairs=False,
         profiles=0,
+        random=0,
         speeches=None,
         moments=None,
         words=True,
@@ -1053,6 +1176,8 @@ class Earful:
         delay_limit_us=None,
         wait_us=None,
         stretch_us=None,
+        expect=(),
+        metamorphic=False,
     ): ...
     def keep(self, found, rule, directory=None, *, repeats=3): ...
     def replay(self, directory, *, repeats=3): ...

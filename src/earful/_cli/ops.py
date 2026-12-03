@@ -18,6 +18,24 @@ from ..core.ledger import write_jsonl
 from .common import BROKEN, NO_VERDICT, OK, Refused, _case, _ledger, _running, _scenario
 
 
+def _record(args: argparse.Namespace) -> int:
+    adapter, source = _scenario(args.scenario)
+    try:
+        with _running(args.scenario):
+            written = adapter.record(
+                source,
+                args.output,
+                model=args.model,
+                base_url=args.base_url,
+                seed=args.seed,
+            )
+    except adapter.InvalidRun as exc:
+        print(str(exc), file=sys.stderr)
+        return NO_VERDICT
+    print(f"cassette   {written}")
+    return OK
+
+
 def _looks_like_file(target: str) -> bool:
     return target.endswith((".jsonl", ".json")) or "/" in target or "\\" in target
 

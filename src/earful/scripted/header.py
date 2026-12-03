@@ -13,7 +13,7 @@ from .case import Case, declared_intents
 def declarations(
     case: Case, witnessed: Iterable[str], effects: dict[str, Effect]
 ) -> dict[str, Any]:
-    intents = declared_intents(case.intents, effects, case.speeches, case.contracts)
+    intents = declared_intents(case.intents, effects, case.speeches, case.contracts, case.http)
     header: dict[str, Any] = {
         "speeches": [
             {

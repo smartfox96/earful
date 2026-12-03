@@ -36,7 +36,7 @@ without touching code.
 | `speeches` | The scripted user's speeches, in order of their start. Per speech: `start_us`, `end_us`, `transcript` (empty for noise), `stt_delay_us`, `expects_reply` (null: yes, unless noise or a backchannel), `backchannel`, `retires` |
 | `hangup_us` | When the user hangs up, as an offset from the origin, or null if they stay. The session is closed at that time |
 | `delays` | Provider delays declared as data, each in place of what the scenario's code would ask for. Per delay: `of` (`llm.ttft`, `llm.duration`, `tts.ttfb` or `backend.latency`), `nth` (which model call, utterance or backend request, from 1) and `us` |
-| `faults` | Faults declared as data, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error`, `llm.tool_only` and `tts.burst`; optional for `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`) |
+| `faults` | Faults declared as data, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `http.connection_reset`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error`, `llm.tool_only` and `tts.burst`; optional for `http.connection_reset`, `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`) |
 | `settings` | Timing and provider settings, by name. Times are integer microseconds |
 | `contracts` | Contract id to the policy values declared for it, as in the ledger header |
 
@@ -119,6 +119,7 @@ abandons a write when its caller goes away is the `backend.drop` fault on that w
 | `tts.burst` | Utterance | Releases all synthesized audio at `ttfb_us` with no inter-chunk pacing |
 | `tts.stall` | Utterance | Pauses audio synthesis by `us` after the first 20 ms chunk |
 | `tts.reconnect_delay` | Reconnect | Stalls synthesis by `us` before resuming after an interruption |
+| `http.connection_reset` | Matched HTTP request | Disconnects before sending if `us` is null. With a time, a durable write stays in flight after the client loses its connection |
 | `turn.early_eou` | Turn | Signals end-of-turn `us` early |
 | `turn.late_eou` | Turn | Delays end-of-turn detection by `us` |
 
@@ -296,6 +297,22 @@ The report then says how many runs the search made and what each was for: readin
 boundaries, the cases, measuring the failures, and reading an example of each where its
 ledger was not already read. A failure kept as a bundle is reduced in runs of its own,
 which the bundle's manifest counts (`reduction.runs`) and `earful search --keep` prints.
+
+### Random combinations
+
+`explore(case, random=60, fault_profile="all")` and `earful search SCENARIO --random 60`
+add seeded multi-fault and timing combinations after boundary placements. Each draw
+can combine up to three compatible faults with provider delays, speech timing changes,
+and a hangup. The search uses the same case seed and samples with any worker count.
+Increase the sample count to extend the sequence. A search can try fewer distinct
+cases than draws when several draws give the same case.
+
+When a predicate's nearest failing case came from the random samples, the search
+uses the remaining run budget to reduce it and records the result in
+`Exploration.shrunk`. The reduced example and its measured windows are available
+through `breaks()`, and `keep()` can save it as a replayable bundle. A reduction
+reports `complete=False` when the budget stopped it before it could establish
+1-minimality.
 
 ### What a search reports
 

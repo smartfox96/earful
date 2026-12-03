@@ -22,6 +22,7 @@ from ..case import (
     declared_faults,
 )
 from ..clock import VirtualTimeLoop, left_the_clock, now_us, patch_report, run_real, run_virtual
+from ..http import virtual_http
 from ..result import RunEvidence, RunResult
 from ..timing import WorldOrigin
 from .context import RunContext, record_end, record_start
@@ -52,7 +53,10 @@ def run(
         loop = asyncio.get_running_loop()
         on_virtual_clock = isinstance(loop, VirtualTimeLoop)
         began_us = 0 if on_virtual_clock else now_us()
-        ledger = Ledger(now_us if on_virtual_clock else lambda: now_us() - began_us)
+        ledger = Ledger(
+            now_us if on_virtual_clock else lambda: now_us() - began_us,
+            buffer_before_start=bool(case.http),
+        )
         errors = [
             f"{name} reads the wall clock and could not be given the virtual one"
             for name in (patch_report().unpatched if on_virtual_clock else ())
@@ -72,9 +76,11 @@ def run(
         async with AsyncExitStack() as stack:
             stack.enter_context(active_marks())
             stack.enter_context(context.raised.on_loop(loop))
+            http = stack.enter_context(virtual_http(case.http, context))
             ports = await stack.enter_async_context(build(case, context))
             record_start(context, case, seed, framework, ports.config())
-            own_end = await drive(case, drain, context, ports)
+            http.flush_pre_start()
+            own_end = await drive(case, drain, context, ports, settle_http=http.settle)
             ledger.append("harness", "history.final", **ports.history())
             bound = 3 * drain.drain_timeout  # the adapter reports what it waited on within it
             closed, _ = await within(ports.close(), bound)

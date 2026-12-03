@@ -8,6 +8,27 @@ formats have versions of their own
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-03
+
+### HTTP tools, search and recorded policies
+
+- Run unmodified `httpx.AsyncClient` and `aiohttp.ClientSession` calls against
+  declared routes with scripted writes, idempotency keys and connection resets.
+- Sample seeded multi-fault and timing combinations with `earful search --random`
+  and reduce eligible failures to a replayable example.
+- Record Chat Completions replies with `earful record` and replay them offline with
+  `RecordedModel`, claim annotations and a policy fallback.
+- Read declared `aiohttp` response bodies incrementally. Report missing cassettes
+  even when a fallback policy is configured, and show provider error details when
+  recording fails over HTTP.
+- Check intent and route tool names after an entrypoint has run so tools from
+  earlier handoff stages can be used. Keep reduced random search failures outside
+  the trial count.
+- Keep a bundle for the lost realtime tool result from livekit/agents#6569 and judge
+  the same interrupted booking on LiveKit and Pipecat.
+- Reran the [voice application and incident measurements](docs/measurements/voice-applications.md)
+  on frozen application revisions, including offline recording and replay comparisons.
+
 ### Adapter compatibility
 
 - Reproduced pipecat-ai/pipecat#5823 and kept a replayable bundle for the silent
@@ -412,7 +433,8 @@ The first release.
 - The formats `earful.ledger/1`, `earful.case/1` and `earful.bundle/1`, each with a
   JSON Schema.
 
-[Unreleased]: https://github.com/smartfox96/earful/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/smartfox96/earful/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/smartfox96/earful/compare/v0.3.3...v0.9.0
 [0.3.3]: https://github.com/smartfox96/earful/compare/v0.3.1...v0.3.3
 [0.3.1]: https://github.com/smartfox96/earful/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/smartfox96/earful/compare/v0.2.0...v0.3.0

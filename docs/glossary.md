@@ -16,6 +16,8 @@ last column links to where the term is explained.
 | policy | The scripted model: a function from the context the framework shows the model to a reply. A contract's policy values are another thing: the tolerances a case declares for that contract | [`testing.md`](testing.md#2-the-model) |
 | intent | A logical action the user wants done, such as one booking, with the number of durable effects the scenario allows for it | [`contracts.md`](contracts.md#4-what-the-test-author-declares) |
 | effect | One durable write to Earful's backend for an intent. A tool declared an effect makes that write in place of its body | [`testing.md`](testing.md#3-side-effects) |
+| HTTP route | An `HttpRoute` that handles an application's async HTTP request on the scripted transport | [`testing.md`](testing.md#running-an-existing-application-with-http) |
+| cassette | An `earful.cassette/1` recording of model contexts and replies for offline replay | [`testing.md`](testing.md#recording-and-replaying-model-replies) |
 | claim | A span of a scripted reply that tells the user an intent succeeded | [`contracts.md`](contracts.md#a3-truthful-confirmation) |
 | backchannel | A user speech that acknowledges and does not take the floor | [`contracts.md`](contracts.md#4-what-the-test-author-declares) |
 | delay | How long one model call, one first audio or one backend write takes, declared as data | [`search.md`](search.md#1-a-case-is-data-earfulcase1) |
@@ -82,6 +84,7 @@ last column links to where the term is explained.
 | `pairs` | The option that tries two changes at once: a fault or a stretched delay with a moved speech or hangup, or two faults | [`search.md`](search.md#3-the-boundary-scheduler) |
 | stretched | A backend write or a model generation made long enough for a speech to interrupt it | [`search.md`](search.md#3-the-boundary-scheduler) |
 | profile | A seeded redraw of every provider delay, under which the speeches are moved again | [`search.md`](search.md#3-the-boundary-scheduler) |
+| random combinations | Seeded samples of simultaneous faults and timing changes, with automatic reduction of eligible failures | [`search.md`](search.md#random-combinations) |
 | worker | A process a search runs cases in. It builds the scenario again from its name | [`testing.md`](testing.md#6-where-a-scenario-lives) |
 
 ## Windows

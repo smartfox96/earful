@@ -323,3 +323,36 @@ livekit_proof = ["tests/test_releases.py::test_a_release_outside_the_range_is_re
 pipecat_status = "Not applicable"
 pipecat_detail = "See [the Pipecat release range](#pipecat-ai)."
 pipecat_proof = ["tests/test_releases.py::test_a_release_outside_the_range_is_refused_in_one_line"]
+
+[[capability]]
+id = "http_transport"
+category = "Tools"
+feature = "Async HTTP transport virtualization"
+livekit_status = "Supported"
+livekit_detail = "Routes httpx and aiohttp requests to a scripted response or durable backend write."
+livekit_proof = ["tests/test_http.py", "tests/test_livekit_entrypoint.py::test_http_routes_judge_unmodified_booking_retries"]
+pipecat_status = "Supported"
+pipecat_detail = "Routes unmodified aiohttp tool calls on the virtual clock and judges retries."
+pipecat_proof = ["tests/test_http.py", "tests/test_pipecat_entrypoint.py::test_http_routes_judge_unmodified_booking_retries"]
+
+[[capability]]
+id = "random_search"
+category = "Runtime"
+feature = "Seeded random multi-fault search"
+livekit_status = "Supported"
+livekit_detail = "Samples deterministic fault and timing combinations and reduces failures."
+livekit_proof = ["tests/test_random_search.py", "tests/test_random_search_live.py::test_random_search_discovers_and_minimizes_a_three_way_retry"]
+pipecat_status = "Supported"
+pipecat_detail = "Uses the shared sampler and shrinker on Pipecat ledger evidence."
+pipecat_proof = ["tests/test_random_search.py"]
+
+[[capability]]
+id = "recorded_policy"
+category = "Entry and providers"
+feature = "Recorded cassette model policy"
+livekit_status = "Supported"
+livekit_detail = "Records offered function schemas and replays model replies offline."
+livekit_proof = ["tests/test_cassette.py", "tests/test_livekit_entrypoint.py::test_recording_replays_offered_tools_and_judges_an_optimistic_reply"]
+pipecat_status = "Supported"
+pipecat_detail = "Replays recorded tool calls with claim annotation and policy fallback."
+pipecat_proof = ["tests/test_cassette.py", "tests/test_pipecat_entrypoint.py::test_recording_replays_offered_tools_and_judges_an_optimistic_reply"]

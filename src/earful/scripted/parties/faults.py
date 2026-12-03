@@ -32,6 +32,7 @@ class FaultPlan:
     tts_burst: frozenset[int] = field(default_factory=frozenset)
     tts_stall: dict[int, int] = field(default_factory=dict)
     reconnect_delay: dict[int, int] = field(default_factory=dict)
+    http_connection_reset: dict[int, int | None] = field(default_factory=dict)
 
     @classmethod
     def from_run(cls, context: RunContext) -> FaultPlan:
@@ -59,6 +60,7 @@ class FaultPlan:
             tts_burst=frozenset(declared_faults("tts.burst")),
             tts_stall=_int_faults(declared_faults("tts.stall")),
             reconnect_delay=_int_faults(declared_faults("tts.reconnect_delay")),
+            http_connection_reset=dict(declared_faults("http.connection_reset")),
         )
 
 

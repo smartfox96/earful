@@ -113,6 +113,7 @@ def _search(args: argparse.Namespace) -> int:
             fault_profile=args.fault_profile,
             pairs=args.pairs,
             profiles=args.profiles,
+            random=args.random,
             words=not args.no_words,
             max_runs=args.max_runs,
             planned=lambda plan: print(f"earful: {plan}", file=sys.stderr),

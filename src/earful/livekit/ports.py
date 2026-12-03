@@ -160,7 +160,7 @@ async def _session(
             available = set(found)
             for active in checked:
                 available.update(tools.tool_names(active.tools))
-            check_intent_tools(case.intents, available | case.effects.keys())
+            check_intent_tools(case, available | case.effects.keys())
 
     return session_ports(
         case=case,

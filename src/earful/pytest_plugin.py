@@ -8,7 +8,7 @@ import hashlib
 import json
 import re
 import shutil
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +21,7 @@ from .core.ledger import write_jsonl
 if TYPE_CHECKING:
     from .core.predicate import Predicate
     from .core.search import Exploration, Plan
+    from .core.temporal import Expectation
     from .livekit import Case as LiveKitCase
     from .livekit import RunResult as LiveKitResult
     from .livekit import Scenario as LiveKitScenario
@@ -104,8 +105,10 @@ class Earful:
         workers: int | None = None,
         variables: Iterable[str] | None = None,
         faults: Iterable[str] | None = None,
+        fault_profile: str | None = None,
         pairs: bool = False,
         profiles: int = 0,
+        random: int = 0,
         speeches: Iterable[int] | None = None,
         moments: Iterable[str] | None = None,
         words: bool = True,
@@ -114,6 +117,8 @@ class Earful:
         delay_limit_us: int | None = None,
         wait_us: int | None = None,
         stretch_us: int | None = None,
+        expect: Sequence[Expectation] = (),
+        metamorphic: bool | Iterable[str] = False,
     ) -> Exploration:
         """Search a scenario with the adapter's ``explore``; what is left out is its default.
         Where neither ``workers`` nor the command line says how many, the adapter chooses,
@@ -124,6 +129,10 @@ class Earful:
             "seed": seed,
             "pairs": pairs,
             "profiles": profiles,
+            "random": random,
+            "fault_profile": fault_profile,
+            "expect": expect,
+            "metamorphic": metamorphic,
             "speeches": speeches,
             "moments": moments,
             "words": words,

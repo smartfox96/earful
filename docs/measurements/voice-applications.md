@@ -1,87 +1,109 @@
 # Voice application and incident measurements
 
-Earful judged scenarios for seven of the twenty selected applications. Eleven other applications reached a refusal in the runner or the first-test generator. Two pinned unsupported framework releases. The three first tests that `earful init` generated each passed both their conversation and their search.
-
-Of sixty issues screened, ten met the original scope rules. One incident met the reproduction criterion. On LiveKit #8477, the same reduced case and L1 check failed on 1.6.6 and passed on 1.8.13. Pipecat #6841 produced a repeatable failure near a mute transition. The report supplied neither the exact timings nor a fixed release for comparison.
+Earful judged at least one run for ten of twenty frozen applications. Nine produced a model response. Four applications produced a first test with `earful init` and passed its conversation and timing search. The rerun reproduced two of ten archived incidents and three of ten newly selected incidents. A separate speech-to-speech trial reproduced the lost tool result on LiveKit 1.5.6.
 
 ## Method
 
-The comparison keeps the repositories, issue snapshots and selection order from the sample selected at `848e8dd`. LiveKit contributed six official examples in repository or README order and six qualifying third-party agents in star order. Pipecat contributed four official examples covering function calling, a conventional bot, realtime and Flows, and the four highest-ranked qualifying third-party applications. No blocked entry was replaced.
+The application selection keeps the repositories, revisions, and order frozen at `848e8dd`. LiveKit contributed six official examples in repository or README order and six qualifying third-party agents in star order. Pipecat contributed four official examples covering function calling, a conventional bot, realtime, and Flows, and four qualifying third-party applications. The Pipecat examples from the main repository used `7cf75afc37f3` for 1.16.0 and `8c78a5403870` for 1.17.0.
 
-The application runs used Python 3.13.12 on macOS arm64, a scratch home and an empty inherited environment. Examples that validate credential formats received dummy values. LiveKit ran on 1.8.13. The four official Pipecat applications ran on both 1.16.0 and 1.17.0. For the examples from the main Pipecat repository, the corresponding checkouts were `7cf75afc37f3` and `8c78a5403870`. Repository revisions for the other applications are in the table.
+Runs used Python 3.13.12 on macOS arm64, a scratch home, an empty inherited environment, disabled dotenv, and dummy credentials. External socket connections were blocked. LiveKit ran on 1.8.13 and 1.9.1, and Pipecat ran on 1.16.0 and 1.17.0. The application sources stayed unmodified. The table identifies startup shims beyond normal job metadata and `HttpRoute` declarations.
 
-The fixtures exercised real tools, agent hooks or processors where indicated. Each judged result described the scripted services and whether Earful used its standard pipeline or the case's pipeline factory. The applications' production entrypoints were outside those runs. The two named tool waits below were the only LiveKit policy changes. Existing cases used the default scripted session.
+Each conversation used `Case(entrypoint=...)`, scripted participants, the built-in contracts, and an `expect` check for a model response. `ContextPolicy(allow_synthetic_turns=True)` let applications initiate a dialogue through their own context updates. The substitutions in the table are from `run.start`. The first-test check ran both tests in each generated file against its agent class and counted passes on both releases.
 
 ## Applications
 
-| Application at its measured revision | Runtime evidence | First test |
+| Application at its measured revision | Entrypoint evidence | First test |
 | --- | --- | --- |
-| O1 · livekit-examples/agent-starter-python · `381ac11180` | Refused the agent's own language model. | Same refusal before writing. |
-| O2 · livekit-examples/outbound-caller-python · `608f4c7055` | Confirmation and availability ran real tool bodies. L1 passed with a 3 s wait declared for `look_up_availability`. A separate transfer attempt named `transfer_call` and its missing-job-context error. | Generated, 2 passed. |
-| O3 · livekit-examples/gemini-playground · `464ba79caa` | Refused the Google `RealtimeModel` wired to `PlaygroundAgent`. | Same model named before writing. |
-| O4 · livekit/agents, homepage/livekit-expert · `9ce5a1e151` | Refused the agent's own language model. | Same refusal before writing. |
-| O5 · livekit/agents, warm-transfer · `9ce5a1e151` | L1 passed with a 5 s wait declared for `transfer_to_human`. The stand-in completed. The real SIP tool raised a named `ToolError` without a room. | Generated, 2 passed. |
-| O6 · livekit/agents, drive_thru · `9ce5a1e151` | Both order fixtures ran. Two repetitions of the same order had different ledger hashes because the application chooses a random response. | Refused construction with missing menu userdata. |
-| T1 · ShayneP/local-voice-ai · `30d5ee17bb` | The multiplication tool ran. L1, M1 and M2 passed. | Generated, 2 passed. |
-| T2 · YeJe-cpu/talk-to-fengge · `61f55d4209` | The real `Dev3Agent` constructor configured STT. Both the runner and setup refused its own recognizer. | Refused the agent’s own STT. |
-| T3 · kirklandsig/AIReceptionist · `9ad68a0ab2` | Loaded `receptionist.agent` from the repository root and constructed the agent with its example dental config. Both paths named the OpenAI realtime model assigned before session construction. | Refused the same realtime model. |
-| T4 · ngoanpv/DeepInterview · `bd6d136fff` | Both endpointing variants passed L1 and M2. M1 reported `handoff-context` for the word whose ownership the handoff obscured. | Refused construction with missing interview userdata. |
-| T5 · blackdwarftech/siphon · `6965cdd6e1` | Imported the dental example with its Sarvam, Cartesia and OpenRouter plugins and dummy credentials. Its exported `agent` is a configured platform instance. | Refused the instance as an unsupported entry. |
-| T6 · nickvasilescu/os1-her · `a3a7bc4e6c` | The real agent, constructed with stand-ins for the engine and bus, reached the runner and was refused for supplying its own voice. | Refused the default constructor because it needs `engine.work`. |
-| P1 · pipecat-ai/pipecat, 07-function-calling | A wrapper called the application's actual weather function. The result identified the pipeline used. The application's Silero VAD and the default turn model each received an explicit refusal. | Identified the hyphenated module name. |
-| P2 · pipecat-ai/pipecat-examples, simple-chatbot · `9a0b4b981762` | The application processor ran in the supplied pipeline. The standard-pipeline control identified its different scope. | Identified the hyphenated module name. |
-| P3 · pipecat-ai/pipecat-examples, word-wrangler · `9a0b4b981762` | Refused the application's `GeminiLiveLLMService` by name. | Identified the coroutine entry function. |
-| P4 · pipecat-ai/pipecat, Flows food_ordering | The actual YAML flow hit the late-registration refusal. Pre-registering names hit the conflicting-handler refusal. A standalone node ran as a separate unit. | Identified the coroutine entry function. |
-| P5 · dograh-hq/dograh · `b5e30bd65d75` | Source pins a fork based on Pipecat 1.12.0. Verified the version gate with stock 1.12.0. | Outside the supported range. The fork was inspected. |
-| P6 · C4rohan/Lampline · `0c16a533f2b5` | Loaded the local `vk` package. The real `VoiceSession` built the app’s aggregator and pipeline using scripted transport and service ends. Its Silero VAD was refused. | Refused the session class as an unsupported entry. |
-| P7 · Sallyn0225/eidolon-sc · `d139f2cf2890` | Executed the app’s `_LiveCall` pipeline constructor with offline transport and speech stand-ins. It routed through the conversation engine and lacked the required model endpoint. Earful refused the pipeline. | Refused the conversation engine class as an unsupported entry. |
-| P8 · COSS-India/VoicEra · `3dd429756d71` | The application pins Pipecat 1.8.1. Verified the version gate on that release. | Outside the supported range. |
+| O1 · livekit-examples/agent-starter-python · `381ac11180` | Initially raised `'_VirtualProc' object has no attribute 'executor_type'`. Supplying the process type let Earful substitute the agent LLM, STT, TTS, and turn detector. An app thread left the virtual clock and the run did not close within 90 s. | `Assistant sets its own llm, which would replace Earful's scripted model`. |
+| O2 · livekit-examples/outbound-caller-python · `608f4c7055` | Judged on both releases. The real `confirm_appointment` tool returned its confirmation. Supplying dial metadata, a startup inference handle, and local turn-detector language metadata let Earful substitute the LLM, STT, TTS, VAD, and detector. | Generated from `OutboundCaller`. Both tests passed. |
+| O3 · livekit-examples/gemini-playground · `464ba79caa` | Substituted Google's `RealtimeModel` on both releases. The entrypoint initially failed with `VirtualParticipant.register_rpc_method() missing 1 required positional argument: 'handler'`. An RPC decorator shim on the virtual participant let the conversation pass. | Generated from `PlaygroundAgent`. Both tests passed. |
+| O4 · livekit/agents, homepage/livekit-expert · `9ce5a1e151` | Initially raised `'_VirtualProc' object has no attribute 'executor_type'`. Supplying the process type let Earful substitute the agent LLM, STT, TTS, and turn detector. An app thread left the virtual clock and the run did not close within 90 s. | `Assistant sets its own llm, which would replace Earful's scripted model`. |
+| O5 · livekit/agents, warm-transfer · `9ce5a1e151` | Judged on both releases with its LLM, STT, and TTS substituted. The test asked for help and did not request a SIP transfer. | Generated from `SIPSupportAgent`. Both tests passed. |
+| O6 · livekit/agents, drive_thru · `9ce5a1e151` | Substituted the LLM, STT, and TTS, then went invalid with `the application raised TypeError in entrypoint: 'bool' object is not callable`. | The default `DriveThruAgent(userdata=None)` raised `'NoneType' object has no attribute 'drink_items'`. |
+| T1 · ShayneP/local-voice-ai · `30d5ee17bb` | Judged on both releases. The original prewarm hook, a startup inference handle, and local turn-detector language metadata let the app reach startup. Earful substituted Nemotron STT, the LLM, TTS, VAD, and turn detector. The real multiplication tool ran. | Generated from `Assistant`. Both tests passed. |
+| T2 · YeJe-cpu/talk-to-fengge · `61f55d4209` | Judged on both releases with agent-level STT, VAD, LLM, and TTS substituted. Declared HTTP responses let the app check memory-service health, create a session, send messages, and request a commit. | `Dev3Agent sets its own stt, which would replace Earful's scripted speech-to-text`. |
+| T3 · kirklandsig/AIReceptionist · `9ad68a0ab2` | Using the included dental config, both runs substituted the app's OpenAI `RealtimeModel`. Both went invalid with `work left the virtual clock (threads started: 1)`. | The default `Receptionist(config=None, lifecycle=None)` raised `'NoneType' object has no attribute 'hours'`. |
+| T4 · ngoanpv/DeepInterview · `bd6d136fff` | Judged on both releases with LLM, STT, TTS, and VAD substituted. Declared HTTP routes served a synthetic interview context and received the app's result POST. | The worker exposes the entrypoint and has no module-level `InterviewAgent` class for the tested first-test import. |
+| T5 · blackdwarftech/siphon · `6965cdd6e1` | The exported platform instance was refused with `entrypoint must be an async function or module:function reference; got Agent`. | `bench_agent:agent is not a class of agent (a subclass of livekit.agents.Agent)`. |
+| T6 · nickvasilescu/os1-her · `a3a7bc4e6c` | Judged on both releases after the real prewarm hook and a declared profile GET. Earful substituted the LLM, Fish Audio STT and TTS, VAD, turn detector, and operator voice. The run broke L2 rule a and did not observe a model response. | The default `SamanthaAgent` constructor raised `'NoneType' object has no attribute 'work'`. |
+| P1 · pipecat-ai/pipecat, 07-function-calling | Judged on both releases. The real `get_current_weather` tool ran. Earful substituted STT, LLM, TTS, Silero VAD, and the local smart turn analyzer. | `bot must be synchronous and return an LLMContext; it returned a coroutine`. |
+| P2 · pipecat-ai/pipecat-examples, simple-chatbot · `9a0b4b981762` | Judged on both releases with the app's STT, LLM, TTS, VAD, and turn analyzer substituted. | Same coroutine diagnostic as P1. |
+| P3 · pipecat-ai/pipecat-examples, word-wrangler · `9a0b4b981762` | Refused on both releases with `GeminiLiveLLMService is an unsupported speech-to-speech model; Earful supports OpenAIRealtimeLLMService for realtime pipelines`. | Same coroutine diagnostic as P1. |
+| P4 · pipecat-ai/pipecat, Flows food_ordering | On 1.16.0 the unmodified YAML flow accepted `choose_pizza` and advanced to the size prompt. Earful substituted STT, LLM, TTS, VAD, and turn analyzer. On 1.17.0 Earful refused the entrypoint with `the bot attaches the LLM extension LLMTurnCompletionLLMExtension, which can change what the model's replies say on their way out; Earful scripts the model`. | Same coroutine diagnostic as P1. |
+| P5 · dograh-hq/dograh · `b5e30bd65d75` | The source pins a fork based on 1.12.0. With stock 1.12.0 installed, the import reported `earful.pipecat supports pipecat-ai from 1.16 up to, and not including, 1.18, and 1.12.0 is installed. Install a supported release with: pip install "earful[pipecat]"`. | The fork was inspected and its entrypoint was outside the run. |
+| P6 · C4rohan/Lampline · `0c16a533f2b5` | Passing the engine's class directly raised `VoiceSession.__init__() missing 1 required positional argument: 'transport'`. Calling its real `run()` via a wrapper with the bundled front-desk graph reached `Unable to generate pydantic-core schema for <class 'earful.scripted.entropy._VirtualDatetime'>` on both releases. | `vpengine.session:VoiceSession must be a LiveKit Agent subclass or a Pipecat bot function`. |
+| P7 · Sallyn0225/eidolon-sc · `d139f2cf2890` | The exported call wrapper lacks the standard coroutine signature. Passing it directly raised `_LiveCall.__init__() missing 6 required positional arguments: 'engine', 'store', 'speech', 'keys', 'outcome', and 'emotions'` on both releases. | `eidolon.call:_LiveCall must be a LiveKit Agent subclass or a Pipecat bot function`. |
+| P8 · COSS-India/VoicEra · `3dd429756d71` | With the app's pinned 1.8.1 installed, the import reported `earful.pipecat supports pipecat-ai from 1.16 up to, and not including, 1.18, and 1.8.1 is installed. Install a supported release with: pip install "earful[pipecat]"`. | Outside the supported range. |
+
+## Recording and hand-written rules
+
+`earful record` used a deterministic loopback HTTP server implementing streaming OpenAI Chat Completions. It returned the same replies and tool arguments as the hand-written rules. Each case contained two user turns. The recorded policies used `RecordedModel(path, claims={}, fallback=ScriptedModel().otherwise(...))`. These tools return information or a confirmation message, so the cases declared no durable effect claims.
+
+Policy line counts include the `ScriptedModel()` expression, one line per rule, and the default rule, or the single `RecordedModel` expression including its fallback. They exclude shared setup, dialogue data, and the local server. The provider-profile search scheduled up to 12 initial candidates per policy. The totals include additional boundary runs.
+
+| Application | Policy lines, hand-written / recorded | Cassette entries | Evidence from both policies |
+| --- | ---: | ---: | --- |
+| O2 · LiveKit 1.9.1 | 5 / 1 | 3 | Same confirmation tool, replies, and baseline verdicts. One of 20 evaluated candidates per policy broke L1 milestone 3. |
+| P1 · Pipecat 1.17.0 | 5 / 1 | 4 | Same weather tool, replies, and baseline verdicts. Five of 28 candidates per policy broke L1 milestone 3. |
+| P2 · Pipecat 1.17.0 | 1 / 1 | 3 | Same replies and baseline verdicts. One of 20 candidates per policy broke L1 milestone 3. |
 
 ## Incident trials
 
-The two archived GitHub searches yielded 493 distinct LiveKit issues and 328 Pipecat issues. We rechecked each newest-thirty list against its archived issue records. Scope requires a conversational symptom in the Python framework reachable through scripted participants. The first five eligible issues from each list were attempted. The LiveKit cases ran on 1.6.6 and 1.8.13, with additional 1.8.12 comparisons for #8614 and #8477. The Pipecat cases ran on both supported releases.
+The archived searches yielded 493 distinct LiveKit issues and 328 Pipecat issues. Each original list screened the 30 newest issues against the frozen scope. The new searches used the original 26 LiveKit and 11 Pipecat terms, the same date sort and 100-result cap per term, and the inclusive window 2026-01-24 through 2026-11-24. The merged queries returned 504 and 332 issues. The continuation started below LiveKit #8468 and Pipecat #6694, skipping LiveKit #3702 and #5509 and Pipecat #5823, #5960, #6383, #6505 and #5305.
+
+An eligible incident describes a concrete conversational symptom in the Python voice pipeline that scripted speech, frames, model output, tool timing, or lifecycle actions can exercise. Selection excludes provider-specific protocols, transport and infrastructure, proposals, and behavior without a conversational symptom. The original LiveKit screen also excludes realtime incidents, which appear separately below. The screen includes #6626 because it reports existing behavior with a concrete wake-filter test. The request for advice concerns the fix.
+
+A reproduction requires a valid failure on an affected release or at the incident's stated event order and timing, plus a passing nearby negative control. When comparing releases, the same check must pass on the repaired release. The trials use entrypoints, `ContextPolicy`, application-specific `expect` checks, and small provider, lifecycle, or all-fault searches where the baseline supports search.
+
+### Original sample · 2 of 10 reproduced
 
 | Incident | Result and control |
 | --- | --- |
-| [LiveKit #8753](https://github.com/livekit/agents/issues/8753) | The short sound and silence-window control exercised the pause. The scripted VAD supplies the disputed timing calculation, and the contracts do not judge its correctness. |
-| [LiveKit #8614](https://github.com/livekit/agents/issues/8614) | With preemptive generation, the user tag and tool payload lost their value on 1.8.12 and retained it on 1.8.13. The non-preemptive control retained it on both. The contracts passed in all four cases. |
-| [LiveKit #8590](https://github.com/livekit/agents/issues/8590) | Dynamic endpointing was refused when requested on the agent. The session-options case explained the limits of the exposed fields. |
-| [LiveKit #8477](https://github.com/livekit/agents/issues/8477) | **Reproduced the blocked next turn.** L1 milestone 1 failed after a rejected handoff on 1.6.6. The free-supervisor control passed, including with a fresh context. The same failure disappeared on 1.8.12 and 1.8.13. A separate M2 rule d failure reflects a LiveKit history defect triggered by the application reusing a busy agent. The queued-speech part of the report was outside this check. |
-| [LiveKit #8469](https://github.com/livekit/agents/issues/8469) | Deliberately stalling playout broke L1 milestone 3 on both releases. Restoring playout passed. The check could not distinguish the reported stuck agent state. |
-| [Pipecat #6905](https://github.com/pipecat-ai/pipecat/issues/6905) | Both stale and late manual-summary cases refused the external summary model before inference. Search refused the same case. The control that replaced history without a summary broke separate memory and reply rules. |
-| [Pipecat #6841](https://github.com/pipecat-ai/pipecat/issues/6841) | **Symptom shown, cause unconfirmed.** The late-frame case broke L1 and nearby controls passed on both releases. Search found and replayed a reduced failure. Nothing in the incident established that the incoming frames had those timings. |
-| [Pipecat #6819](https://github.com/pipecat-ai/pipecat/issues/6819) | The transform and missing-word-time variants lost audio attribution. The plain control passed. Earful's voice cannot execute the reported TTS markup path. |
-| [Pipecat #6769](https://github.com/pipecat-ai/pipecat/issues/6769) | The application's replacement or second voice was refused. A simulated hold broke L2, and removing it passed. The provider reconnect itself remained untested. |
-| [Pipecat #6694](https://github.com/pipecat-ai/pipecat/issues/6694) | The reported 1.15.0 release is outside the supported range. On both tested releases the callback and final context contained the same symbols. The contracts passed. |
+| [LiveKit #8753](https://github.com/livekit/agents/issues/8753) | **Symptom shown, cause unconfirmed.** A 128 ms noise burst paused output at a 550 ms VAD silence setting and did not pause it at 300 ms. Both releases substituted VAD. |
+| [LiveKit #8614](https://github.com/livekit/agents/issues/8614) | **Reproduced.** A tool read the tag written by `on_user_turn_completed`. The same check saw `None` on 1.8.12 with preemption enabled and `v` on 1.8.13. Turning off preemption passed on both releases. |
+| [LiveKit #8590](https://github.com/livekit/agents/issues/8590) | Dynamic and fixed agent endpointing configurations completed the same scripted conversation on both releases. The probe did not measure learned endpointing delays across a handoff. |
+| [LiveKit #8477](https://github.com/livekit/agents/issues/8477) | **Symptom shown, cause unconfirmed in this run.** A busy supervisor stopped replies on 1.6.6. On 1.8.13 the same check saw the next reply, but Earful marked the entrypoint invalid when `AgentSession.update_agent` raised `cannot update agent: the agent is already running`. Free-supervisor controls passed. The earlier factory-run comparison reproduced the blocked turn across these releases. |
+| [LiveKit #8469](https://github.com/livekit/agents/issues/8469) | **Reproduced.** With playout stalled, a forced interruption left the early listening transition absent on the reported 1.8.8 release. The same check saw the transition by 5.5 s on 1.8.13. Standard playout reached it at 0.5 s on both. |
+| [Pipecat #6905](https://github.com/pipecat-ai/pipecat/issues/6905) | `LLMSummarizeContextFrame uses its own summary model, which Earful cannot script`. The corresponding conversation without external summarization passed. |
+| [Pipecat #6841](https://github.com/pipecat-ai/pipecat/issues/6841) | The entrypoint probe used an interim transcript 20 ms after the final and a reconstructed mute strategy. First-audio checks passed both with and without the late frame. The earlier reduced factory case showed a failure near the mute edge with a different frame setup. |
+| [Pipecat #6819](https://github.com/pipecat-ai/pipecat/issues/6819) | **Symptom shown, cause unconfirmed.** A TTS break-tag transform broke M1 rule 2 on both releases and the plain control passed. The tags stayed out of the recorded model context. |
+| [Pipecat #6769](https://github.com/pipecat-ai/pipecat/issues/6769) | A scripted 300 ms voice reconnect delay and the no-delay control both produced a reply after barge-in. The provider's reconnect handler was outside the trial. |
+| [Pipecat #6694](https://github.com/pipecat-ai/pipecat/issues/6694) | The reported 1.15.0 is outside the supported range. On 1.16.0 and 1.17.0, the callback and model context both contained the original symbols. |
 
-### Search and replay evidence
+### Fresh sample · 3 of 10 reproduced
 
-| Baseline and reduced predicate | Search | Replay |
-| --- | --- | --- |
-| LiveKit 1.6.6, #8477, L1 milestone 1 | 63 candidates, all judged. The original broke L1 milestone 1 and M2 rule b. | Three replays matched the saved ledger hash. The same bundle passed its L1 predicate on 1.8.13. |
-| LiveKit 1.8.13, #8477, M2 rule d | The rejected transfer lost the recorded function call and result. | All three replays of the reduced case matched the saved ledger hash and failed only M2 rule d. |
-| Pipecat 1.16.0, #6841, L1 milestone 1 | 463 candidates, 449 judged and 14 invalid. The original case passed. A nearby case broke the predicate. | Three replays matched the saved ledger hash. This establishes repeatability of the generated timing. |
-| LiveKit 1.5.6, historical #3702 and #5509 | Used the two pre-existing bundles. | Both reproduced with the original ledger bytes. |
+| Incident | Result and control |
+| --- | --- |
+| [LiveKit #8362](https://github.com/livekit/agents/issues/8362) | **Symptom shown, cause unconfirmed.** The delayed lookup broke L1 milestone 3 on both releases. The quick lookup passed. The separate check for a listening transition before the tool reply did not fail. |
+| [LiveKit #8307](https://github.com/livekit/agents/issues/8307) | The next task lacked the completing call in the parallel-call case and the single-call control. The check failed in both, so the parallel-call cause remains unconfirmed. |
+| [LiveKit #8279](https://github.com/livekit/agents/issues/8279) | **Reproduced.** The tool marked `IGNORE_ON_ENTER` stayed hidden on the next user turn after an awaited consent task on 1.8.10. The same check saw the tool on 1.9.1 and on both releases when the agent entered without the task. |
+| [LiveKit #8258](https://github.com/livekit/agents/issues/8258) | **Reproduced.** A simultaneous duplicate lookup produced cancellation advice naming an unavailable tool on 1.8.10. The same model-context check passed on 1.9.1 and when duplicate lookups were allowed on 1.8.10. |
+| [LiveKit #8044](https://github.com/livekit/agents/issues/8044) | **Symptom shown, cause unconfirmed.** With Python assertions disabled, a follow-up reply failed on 1.8.8 and passed on 1.9.1. The shorter-interruption control also lost its reply on 1.8.8. The test did not isolate the reported `audio_output` exception. |
+| [Pipecat #6628](https://github.com/pipecat-ai/pipecat/issues/6628) | **Reproduced.** The tool ran Pipecat's summarization-range selector over the reported ordered history. On both releases a running async result let the range advance through index 6. With a synchronous `IN_PROGRESS` placeholder the range stopped at index 1, before the running call. The tool-result check distinguished the two. |
+| [Pipecat #6626](https://github.com/pipecat-ai/pipecat/issues/6626) | On both tested releases, the blank wake phrase and the nonmatching phrase both filtered the user's words. The automatic model request generated by a turn with no recognized text did not contain those words. The reported fail-open behavior was absent. |
+| [Pipecat #6578](https://github.com/pipecat-ai/pipecat/issues/6578) | **Symptom shown, cause unconfirmed.** Interrupting the Flows `tts_say` pre-action left the first-node tool unavailable on both releases. Both runs timed out in teardown. In the delayed-input control, the tool registered and ran. |
+| [Pipecat #6561](https://github.com/pipecat-ai/pipecat/issues/6561) | The actual text aggregator kept both numbered markers with their sentences on 1.16.0 and 1.17.0. The decimal control also kept its sentence intact. Both speech cases played audio. The reported development build was outside the run. |
+| [Pipecat #6402](https://github.com/pipecat-ai/pipecat/issues/6402) | **Symptom shown, cause unconfirmed.** Using the three-word turn-start strategy for the Chinese utterance broke L2 rule a on both releases. The English utterance using the default strategy passed. The check still witnessed an interruption, so the trial did not isolate the word-counting mechanism. |
 
-### Why the rejected handoff still breaks M2 on LiveKit 1.8.13
+### Speech-to-speech
 
-Two native `AgentSession` instances and LiveKit’s own test model reproduced the history loss independently of Earful. The SDK emitted `function_tools_executed` with the transfer call ID in both trials. When the target was already running on another session, the caller answered the next user turn, but its public `session.history.items` held neither the function call nor the result. When the target was free, that history held both entries with the same ID.
-
-On this release, `AgentActivity._pipeline_reply_task_impl` emits the execution event, calls `update_agent`, then commits the call and result. The busy-target exception skips the commit. Earful read that same public history. The L1 finding on older releases concerned the next turn, and the M2 finding concerns this missing pair. [LiveKit implementation](https://github.com/livekit/agents/blob/9ce5a1e151/livekit-agents/livekit/agents/voice/agent_activity.py)
+The interrupted booking from [LiveKit #6569](https://github.com/livekit/agents/issues/6569) broke A2 and M2 rule d on LiveKit 1.5.6. The same case passed on 1.9.1, and the single-turn control passed on both. The equivalent Pipecat interruption and its control passed on both supported releases. [LiveKit #8489](https://github.com/livekit/agents/issues/8489) and [LiveKit #8272](https://github.com/livekit/agents/issues/8272) were screened as realtime reports. These cases did not attempt those two triggers.
 
 ### Issues screened out
 
-Each number below occurred in its framework's frozen set of thirty. The five eligible reports for each framework appear above.
+These are the exclusions encountered through the fifth eligible issue in each queue, in addition to the explicit historical exclusions in the method.
 
-| Outside the modeled conversation | LiveKit | Pipecat |
+| Queue | Reason | Issue numbers |
 | --- | --- | --- |
-| Provider, realtime or model-specific behavior | 8737, 8704, 8702, 8662, 8637, 8636, 8622, 8596, 8585, 8567, 8512, 8489 | 6901, 6897, 6896, 6887, 6884, 6849, 6770, 6743 |
-| Transport, room, process or resource management | 8606, 8496 | 6985, 6959, 6874, 6872, 6827, 6806 |
-| Feature request or question | 8679, 8611, 8595, 8578, 8574, 8536, 8535, 8523, 8514, 8503 | 6956, 6868, 6823, 6787, 6768, 6744, 6732, 6698 |
-| Event, helper or test tool without the reported symptom in the modeled conversation | 8723 | 6955, 6928, 6864 |
-
-## Regression checks
-
-All 28 committed reference ledgers matched over 715 runs. Each of the five new Pipecat 1.17.0 references was run 100 times in-process and 20 times in fresh processes. Each of the 23 existing references was run three times in-process and twice in fresh processes. Every case produced one distinct normalized ledger hash on its pinned release.
-
-The wheel quickstart ran in a fresh project. It found a second booking, wrote the offline report, kept and replayed the reduced case, then verified that adding the idempotency key fixed it. It also generated and ran a first test with an explicitly declared write. The separate wheel smoke test covered installation, the command and the pytest plugin without a framework installed.
+| Original LiveKit | Provider, realtime, or model behavior | 8737, 8704, 8702, 8662, 8637, 8636, 8622, 8596, 8585, 8567, 8512, 8489 |
+| Original LiveKit | Room, process, or resource management | 8606, 8496 |
+| Original LiveKit | Feature request, question, or no modeled conversational symptom | 8723, 8679, 8611, 8595, 8578, 8574, 8536, 8535, 8523, 8514, 8503 |
+| Original Pipecat | Provider, realtime, or model behavior | 6901, 6897, 6896, 6887, 6884, 6849, 6770, 6743 |
+| Original Pipecat | Transport, process, or resource management | 6985, 6959, 6874, 6872, 6827, 6806 |
+| Original Pipecat | Feature request, question, or no modeled conversational symptom | 6956, 6955, 6928, 6868, 6864, 6823, 6787, 6768, 6744, 6732, 6698 |
+| Fresh LiveKit | Provider protocol, realtime model, or duplex-only trigger | 8461, 8441, 8438, 8427, 8426, 8405, 8388, 8317, 8315, 8311, 8309, 8302, 8272, 8260, 8248, 8227, 8217, 8189, 8077, 8076 |
+| Fresh LiveKit | Room, process, infrastructure, or resource management | 8406, 8367, 8348, 8288, 8241, 8225, 8223, 8221, 8092 |
+| Fresh LiveKit | Feature request or documentation | 8466, 8460, 8366, 8340, 8284, 8129, 8124, 8118 |
+| Fresh Pipecat | Provider protocol or realtime model behavior | 6565, 6539, 6514, 6513, 6491, 6487, 6482, 6479, 6477, 6412, 6404 |
+| Fresh Pipecat | Transport, infrastructure, or test tooling | 6613, 6563, 6495, 6493, 6440, 6414 |
+| Fresh Pipecat | Feature request or no modeled conversational symptom | 6686, 6635, 6634, 6511, 6471 |

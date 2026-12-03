@@ -543,3 +543,32 @@ To test your real Pipecat application without extracting a `bot(llm)` factory, p
   provider faults via `fault_profile="providers"` or `"all"`, add temporal expectations
   via `expect(...)`, and compare implementations or releases with `diff` and
   `metamorphic`.
+
+### HTTP tools and recorded replies
+
+Point a case at the async `run_bot` in your existing `bot.py` with
+`Case(entrypoint="bot:run_bot", http=[...])`. This runs transport hooks, pipeline
+setup and the original tool handlers. Use `bot(llm)` to exercise only tool
+registration and the context your bot supplies to Earful's configured pipeline.
+
+Add an `HttpRoute` for each HTTP endpoint your original handlers call.
+
+```python
+from earful.pipecat import HttpRoute
+
+booking_route = HttpRoute(
+    "POST", "https://bistro.example/bookings/{room}",
+    intent="book-table", tools=("create_reservation",), status=201,
+)
+```
+
+With `backend_mode="keyed"`, retries sending the same `Idempotency-Key` share a
+receipt. Examine `result.events` for `http.requested` and `effect.deduplicated`
+to trace which retries reached the virtual backend.
+
+`earful record mybot.scenarios:booking -o booking.cassette.json` records replies with
+the tools the model was offered. Point your case policy at `RecordedModel` and
+supply a fallback for tool errors or other unrecorded contexts. Then use
+`explore(case, fault_profile="all", random=60)` to try multi-fault combinations
+alongside the boundary search. The recording example and fallback declaration
+apply to both adapters. [Writing a test](testing.md#recording-and-replaying-model-replies)

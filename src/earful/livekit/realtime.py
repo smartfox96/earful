@@ -12,7 +12,7 @@ from livekit.agents.types import NOT_GIVEN, NotGivenOr
 
 from ..scripted.ceilings import cancel
 from ..scripted.clock import now_us
-from ..scripted.parties.model import validate_tool_calls
+from ..scripted.parties.model import validate_tool_calls, with_offered_tools
 from ..scripted.parties.realtime import (
     RealtimeResponse,
     ScriptedRealtimeServer,
@@ -255,14 +255,15 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
             self._tool_choice if tool_choice is NOT_GIVEN else seams.normalize_option(tool_choice)
         )
         eff_tools = self._tool_list if offered_tools is None else offered_tools
-        resp = self._server.prepare_response(
-            validate_calls=lambda calls: validate_tool_calls(
-                calls,
-                offered=seams.offered_tool_specs(eff_tools),
-                offer_owner="agent",
-                tool_choice=eff_choice,
+        with with_offered_tools(seams.openai_tool_schemas(eff_tools), tool_choice=eff_choice):
+            resp = self._server.prepare_response(
+                validate_calls=lambda calls: validate_tool_calls(
+                    calls,
+                    offered=seams.offered_tool_specs(eff_tools),
+                    offer_owner="agent",
+                    tool_choice=eff_choice,
+                )
             )
-        )
         if resp.word_chunks:
             self._rt_model.memory.bind_realtime_message(resp.item_id, resp.call, resp.utterance)
 

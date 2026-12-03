@@ -1,8 +1,8 @@
 {
   "clock": "virtual",
   "environment": {
-    "earful": "0.3.3",
-    "packages": "8e4c0bb8e3e08e180523cf3144b11f9e1bcace514e48428d6fdf4b36a37a56f3",
+    "earful": "0.9.0",
+    "packages": "26637d7e7ecdf4a6a111539df35224b26355b82ab9aea59495953ec45a972ea0",
     "pipecat-ai": "1.16.0",
     "platform": "Darwin-arm64",
     "python": "3.13.12"
@@ -52,7 +52,7 @@
     "distinct_hashes": 1,
     "repeats": 3
   },
-  "scenario_digest": "c749ce43e3c3430dc6d4790f6cb83eb1bc46c410a8e6fb122bb1189e19d08e62",
+  "scenario_digest": "3aa1350a5ae44ab389f0036ba81d5999b5eb212125a4cb1a031ab1a9763caf4e",
   "schema": "earful.bundle/1",
   "schema_minor": 1,
   "windows": [

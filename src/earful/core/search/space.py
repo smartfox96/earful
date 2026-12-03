@@ -67,6 +67,10 @@ def _effect_requests(_case: cases.Case, events: list[Event]) -> list[int]:
     return [e["data"]["request"] for e in events if e["kind"] == "effect.requested"]
 
 
+def _http_requests(_case: cases.Case, events: list[Event]) -> list[int]:
+    return [e["data"]["request"] for e in events if e["kind"] == "http.requested"]
+
+
 def _word_aligned_utterances(_case: cases.Case, events: list[Event]) -> list[int]:
     if not events:
         return []
@@ -96,6 +100,7 @@ FAULT_PLACEMENT_SPECS: tuple[FaultPlacementSpec, ...] = (
     FaultPlacementSpec("tts.burst", None, _synthesized_utterances),
     FaultPlacementSpec("tts.stall", 500_000, _synthesized_utterances),
     FaultPlacementSpec("tts.reconnect_delay", 500_000, _reconnect_slots),
+    FaultPlacementSpec("http.connection_reset", 50_000, _http_requests),
     FaultPlacementSpec("user.mid_speech_hangup", None, _all_speeches),
     FaultPlacementSpec("client.duplicate_write", 10_000, _effect_requests),
     FaultPlacementSpec("session.close_with_write_pending", 50_000, _effect_requests),

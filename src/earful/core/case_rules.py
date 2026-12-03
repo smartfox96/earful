@@ -44,6 +44,7 @@ def wrong_wait(kind: str, wait: float | None) -> bool:
     if kind in ("backend.error", "llm.tool_only", "tts.burst"):
         return wait is not None
     if kind in (
+        "http.connection_reset",
         "tts.drop_word_events",
         "llm.cancelled_stream",
         "user.mid_speech_hangup",
