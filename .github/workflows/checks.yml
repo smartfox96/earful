@@ -79,15 +79,18 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: Build one pinned environment for each framework
         run: |
-          scripts/make_env.sh 1.9.0 2026-11-26
+          scripts/make_env.sh
           scripts/make_pipecat_env.sh
       - name: Tests that read docs/ and the top-level Markdown
         run: |
-          .venvs/lk-1.9.0/bin/python -m pytest -q tests/test_docs.py
-          .venvs/lk-1.9.0/bin/python -m pytest -q tests/test_livekit_docs.py
-          .venvs/lk-1.9.0/bin/python -m pytest -q tests/test_ci_scope.py
-          scripts/ran_every_test.sh .venvs/pc-1.17.0/bin/python tests/test_pipecat.py
-          scripts/ran_every_test.sh .venvs/pc-1.17.0/bin/python tests/test_pipecat_examples.py
+          manifest=src/earful/scripted/releases.py
+          read -r lk _ < <(python3 "$manifest" --newest livekit-agents)
+          read -r pc _ < <(python3 "$manifest" --newest pipecat-ai)
+          ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_docs.py
+          ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_livekit_docs.py
+          ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_ci_scope.py
+          scripts/ran_every_test.sh ".venvs/pc-$pc/bin/python" tests/test_pipecat.py
+          scripts/ran_every_test.sh ".venvs/pc-$pc/bin/python" tests/test_pipecat_examples.py
 
   lint:
     name: format, lint, types
@@ -205,7 +208,7 @@ jobs:
           .venvs/lk-${{ matrix.cell.version }}/bin/python scripts/spike_5509.py evidence
       - name: Reduced historical cases, replayed
         run: |
-          for kept in tests/bundles/*/; do
+          for kept in tests/bundles/lk-*/; do
             .venvs/lk-${{ matrix.cell.version }}/bin/earful replay "$kept"
           done
       - name: Negative control (real clock must change the hash)
@@ -267,6 +270,13 @@ jobs:
         run: >-
           .venvs/pc-${{ matrix.cell.version }}/bin/python scripts/repeat.py
           --check tests/golden --out evidence
+      - name: Historical cases (#5823)
+        run: .venvs/pc-${{ matrix.cell.version }}/bin/python scripts/spike_5823.py evidence
+      - name: Reduced historical cases, replayed
+        run: |
+          for kept in tests/bundles/pc-*/; do
+            .venvs/pc-${{ matrix.cell.version }}/bin/earful replay "$kept"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-pc-${{ matrix.cell.version }}-${{ matrix.cell.os }}-py${{ matrix.cell.python }}-${{ matrix.cell.from }}
@@ -294,6 +304,9 @@ jobs:
         run: >-
           scripts/ran_every_test.sh --without livekit --without pipecat --without pydantic
           .venvs/bare/bin/python -n auto
+
+      - name: Checker AST mutation coverage
+        run: .venvs/bare/bin/python scripts/mutate.py --auto-checker
 
   # The deliberate breaks of tests/mutants.py: every one in the full tier, on a change those
   # its paths can affect (scripts/mutate.py).

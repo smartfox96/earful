@@ -1,6 +1,9 @@
 [livekit-agents]
+adapter = "earful.livekit"
+extra = "livekit"
 lowest = "1.5.6"
 below = "1.10"
+excluded_from = "2.0"
 
 [livekit-agents.tested]
 "1.5.6" = "2026-04-30"
@@ -10,8 +13,11 @@ below = "1.10"
 "1.8.12" = "2026-11-14"
 "1.8.13" = "2026-11-20"
 "1.9.0" = "2026-11-26"
+"1.9.1" = "2026-12-03"
 
 [pipecat-ai]
+adapter = "earful.pipecat"
+extra = "pipecat"
 lowest = "1.16"
 below = "1.18"
 

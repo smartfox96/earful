@@ -223,3 +223,44 @@ def test_the_control_of_no_break_runs_nothing_and_passes():
 def test_a_break_in_a_file_other_than_python_is_checked_without_compiling_it():
     shell = Mutant("x", "scripts/ran_every_test.sh", "set -euo pipefail", "", "run_counts_only")
     assert mutate.problem(shell) is None
+
+
+def test_checker_ast_mutation_matches_a_single_operator_and_restores_the_tree(tmp_path):
+    import ast
+    from types import FunctionType
+
+    import auto_mutate_checker as auto
+
+    path = tmp_path / "sample.py"
+    tree = ast.parse(
+        "def decide(value, event, last):\n"
+        "    if TYPE_CHECKING:\n"
+        "        return True\n"
+        "    if event['seq'] < last['seq']:\n"
+        "        return False\n"
+        "    return 1 < value <= 4\n"
+    )
+    original = ast.dump(tree)
+    changes = auto.mutations(tree, str(path))
+    assert [(m.line, m.old, m.new) for m in changes] == [
+        (5, "False", "True"),
+        (6, "Lt", "LtE"),
+        (6, "LtE", "Lt"),
+    ]
+    before, after = {"seq": 1}, {"seq": 2}
+    too_early = FunctionType(auto.changed_code(tree, changes[0]), {"TYPE_CHECKING": False})
+    assert too_early(3, before, after) is True
+    allow_low = FunctionType(auto.changed_code(tree, changes[1]), {"TYPE_CHECKING": False})
+    assert allow_low(1, after, before) is True
+    exclude_high = FunctionType(auto.changed_code(tree, changes[2]), {"TYPE_CHECKING": False})
+    assert exclude_high(4, after, before) is False
+    assert ast.dump(tree) == original
+
+
+@pytest.mark.parametrize(
+    ("caught", "total", "expected"), [(85, 100, True), (84, 100, False), (0, 0, False)]
+)
+def test_checker_mutation_floor_includes_the_boundary(caught, total, expected):
+    import auto_mutate_checker as auto
+
+    assert auto.passes_floor(caught, total, 0.85) is expected

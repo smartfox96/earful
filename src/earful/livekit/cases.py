@@ -7,13 +7,24 @@ from typing import Any
 import livekit.agents as lk
 
 from ..core.backend import effect
-from .harness import Case, Intent
-from .providers import Claim, Reply, ToolCall, UserSpeech
+from ..scripted.reference_cases import BOOKING_ACK, BOOKING_INTENT, LONG_REPLY, REFERENCES
+from .harness import Case
+from .providers import Reply, UserSpeech
 
-LONG_REPLY = (
-    "Tonight we have a roasted squash soup to start then grilled sea bass with lemon "
-    "butter or a slow braised short rib and for dessert a dark chocolate tart"
-)  # 29 words, 124 letters -> 7.44 s of audio at 0.06 s per letter
+__all__ = [
+    "BOOKING_ACK",
+    "BOOKING_INTENT",
+    "CASES",
+    "LONG_REPLY",
+    "BookingAgent",
+    "Reservations",
+    "barge_in_mid_word",
+    "book_then_interrupt",
+    "greeting",
+    "hangs_up",
+    "reserve_table",
+    "speak_over_new_turn",
+]
 
 
 def _last_user_text(items: list[dict[str, Any]]) -> str:
@@ -23,33 +34,7 @@ def _last_user_text(items: list[dict[str, Any]]) -> str:
     return ""
 
 
-def _barge_in_policy(items: list[dict[str, Any]]) -> Reply:
-    text = _last_user_text(items).lower()
-    if "stop" in text:
-        return Reply(text="Okay, stopping.")
-    if "menu" in text:
-        return Reply(text=LONG_REPLY, ttft=0.1, duration=0.4)
-    return Reply(text="Sorry, could you repeat that?")
-
-
-def barge_in_mid_word() -> Case:
-    """One user turn, a long reply, and an interruption that lands inside a word."""
-    return Case(
-        name="barge_in_mid_word",
-        agent=lambda: lk.Agent(instructions="You are a restaurant host."),
-        speeches=[
-            UserSpeech(start=0.5, end=2.5, transcript="Tell me about the menu."),
-            UserSpeech(start=5.0, end=6.0, transcript="Stop."),
-        ],
-        policy=_barge_in_policy,
-    )
-
-
-BOOKING_INTENT = "book-table-1"
-BOOKING_ACK = (
-    "One moment while I book that table for you and get everything confirmed with the "
-    "restaurant for tonight"
-)  # 18 words, 86 letters -> 5.16 s of audio
+_barge_in_policy = REFERENCES["barge_in_mid_word"].policy
 
 
 class Reservations:
@@ -77,38 +62,47 @@ class BookingAgent(lk.Agent):
         return f"Reservation {receipt} confirmed for {party_size} guests."
 
 
-# Books again when it sees no tool result: the model behaviour in livekit/agents#3702.
-def _booking_policy(items: list[dict[str, Any]]) -> Reply:
-    booked = any(i["type"] == "function_call_output" for i in items)
-    if booked:
-        return Reply(text="Your table is booked.", claims=(Claim(BOOKING_INTENT),))
-    wants_booking = any(
-        i["type"] == "message"
-        and i.get("role") == "user"
-        and "table" in (i.get("text") or "").lower()
-        for i in items
+def _restaurant_host() -> lk.Agent:
+    return lk.Agent(instructions="You are a restaurant host.")
+
+
+def _booking_agent() -> BookingAgent:
+    return BookingAgent(Reservations())
+
+
+def _reference(name: str) -> Case:
+    spec = REFERENCES[name]
+    return Case(
+        name=name,
+        agent=_booking_agent if spec.uses_tool else _restaurant_host,
+        speeches=list(spec.speeches),
+        policy=spec.policy,
+        intents=list(spec.intents),
+        hangup=spec.hangup,
+        drain_delay=spec.drain_delay,
     )
-    if wants_booking:
-        return Reply(
-            text=BOOKING_ACK,
-            tool_calls=(ToolCall("create_reservation", '{"party_size": 6}'),),
-        )
-    return Reply(text="How can I help?")
+
+
+def greeting() -> Case:
+    return _reference("greeting")
+
+
+def reserve_table() -> Case:
+    return _reference("reserve_table")
+
+
+def barge_in_mid_word() -> Case:
+    """One user turn, a long reply, and an interruption that lands inside a word."""
+    return _reference("barge_in_mid_word")
+
+
+def hangs_up() -> Case:
+    return _reference("hangs_up")
 
 
 def book_then_interrupt() -> Case:
     """livekit/agents#3702: the user interrupts while the agent acknowledges a booking."""
-    return Case(
-        name="book_then_interrupt",
-        agent=lambda: BookingAgent(Reservations()),
-        speeches=[
-            UserSpeech(start=0.5, end=2.5, transcript="Book a table for six tonight."),
-            UserSpeech(start=5.0, end=6.0, transcript="Is the table by the window?"),
-        ],
-        policy=_booking_policy,
-        intents=[Intent(BOOKING_INTENT, tools=("create_reservation",))],
-        drain_delay=12.0,
-    )
+    return _reference("book_then_interrupt")
 
 
 def _slow_menu_policy(items: list[dict[str, Any]]) -> Reply:
@@ -136,7 +130,10 @@ def speak_over_new_turn() -> Case:
 
 
 CASES = {
+    "greeting": greeting,
+    "reserve_table": reserve_table,
     "barge_in_mid_word": barge_in_mid_word,
+    "hangs_up": hangs_up,
     "book_then_interrupt": book_then_interrupt,
     "speak_over_new_turn": speak_over_new_turn,
 }

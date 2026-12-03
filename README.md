@@ -19,8 +19,9 @@ reduces what it finds to a small case that replays the same way every time.
 
 A failing test leaves a report: one HTML page with the run as a timeline, the verdict of
 each contract and every event. The picture is the failure the quickstart below finds.
-[Open that report](https://smartfox96.github.io/earful/booking.html) and select a verdict to see what it rests on, or
-look at [a known defect of livekit-agents 1.5.6](https://smartfox96.github.io/earful/livekit-3702.html) drawn the same way.
+[Open that report](https://smartfox96.github.io/earful/booking.html) and select a verdict to see what it rests on.
+The same view shows [a lost LiveKit tool result](https://smartfox96.github.io/earful/livekit-3702.html)
+and [a cough that silences a Pipecat tool reply](https://smartfox96.github.io/earful/pipecat-5823.html).
 
 The user, the model and the voice are scripted, so a test shows a failure only in
 behaviour its script models. The quickstart finds a double booking because its scripted
@@ -34,7 +35,7 @@ walks through running a greeting in pytest and inspecting its ledger from the co
 
 This LiveKit example takes ten minutes on Python 3.10 or later, with pytest installed.
 The two files below are in
-[`examples/booking`](https://github.com/smartfox96/earful/tree/main/examples/booking). The output shown is from livekit-agents 1.9.0.
+[`examples/booking`](https://github.com/smartfox96/earful/tree/main/examples/booking). The output shown is from livekit-agents 1.9.1.
 
 ```bash
 pip install "earful[livekit]"
@@ -161,7 +162,7 @@ earful = <earful.pytest_plugin.Earful object at 0x...>
 
     def test_every_timing_and_fault_near_it(earful):
 >       earful.explore(booking).assert_contracts()
-E       earful.core.checker.report.ContractFailure: booking on livekit-agents 1.9.0: 774 cases tried, 774 judged, 1 contract rule(s) broken
+E       earful.core.checker.report.ContractFailure: booking on livekit-agents 1.9.1: 774 cases tried, 774 judged, 1 contract rule(s) broken
 E       Earful built the session with scripted speech recognition, model replies, speech synthesis and silence-based turn detection. Application entry code was not run.
 E           837 run(s): 6 to find where to put things, 770 for the cases, 61 to measure the failures
 E           by contract: pass, fail, nothing to judge, evidence lost
@@ -214,7 +215,7 @@ save it:
 
 ```bash
 earful search test_booking:booking --keep A2/rule --out failures
-earful replay failures/lk-1.9.0.booking.A2-rule --expect reproduced
+earful replay failures/lk-1.9.1.booking.A2-rule --expect reproduced
 ```
 
 The kept case is the conversation as written with one fault: the first write times out
@@ -231,7 +232,7 @@ for its caller. It gives the same ledger, byte for byte, on every run.
 
 ```bash
 pytest                                                             # 2 passed
-earful replay failures/lk-1.9.0.booking.A2-rule --expect clean    # the kept failure is gone
+earful replay failures/lk-1.9.1.booking.A2-rule --expect clean    # the kept failure is gone
 ```
 
 The kept failure is now a regression test: `earful replay --expect clean` fails if the
@@ -302,18 +303,18 @@ provider behaves. Playout is what a simulated sink consumed: it does not measure
 network, a client buffer or what a caller heard. It does not record production calls.
 [`docs/limits.md`](https://github.com/smartfox96/earful/blob/main/docs/limits.md) lists every limit in one place.
 
-## Two known defects, reproduced
+## Three known defects, reproduced
 
-The same search finds both, and the same contracts check them on every supported
-LiveKit release. Both also break the same rules when the reduced case is run on the
-real clock (`earful crosscheck`).
+The same search and contracts check these cases on the supported LiveKit and Pipecat
+releases. The case pages record real-clock runs with `earful crosscheck`.
 
 | Issue | What happens | Fails on | Passes on |
 | --- | --- | --- | --- |
-| [livekit/agents#3702](https://github.com/smartfox96/earful/blob/main/docs/cases/3702-tool-result-lost-on-interruption.md) | A tool result is lost when its reply is interrupted, and the booking is made twice | 1.5.6, 1.5.7, 1.6.5 | 1.6.6, 1.8.12, 1.8.13, 1.9.0 |
-| [livekit/agents#5509](https://github.com/smartfox96/earful/blob/main/docs/cases/5509-reply-starts-over-new-turn.md) | A reply starts playing after the user has begun a new turn | 1.5.6 | 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0 |
+| [livekit/agents#3702](https://github.com/smartfox96/earful/blob/main/docs/cases/3702-tool-result-lost-on-interruption.md) | A tool result is lost when its reply is interrupted, and the booking is made twice | 1.5.6, 1.5.7, 1.6.5 | 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1 |
+| [livekit/agents#5509](https://github.com/smartfox96/earful/blob/main/docs/cases/5509-reply-starts-over-new-turn.md) | A reply starts playing after the user has begun a new turn | 1.5.6 | 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1 |
+| [pipecat-ai/pipecat#5823](https://github.com/smartfox96/earful/blob/main/docs/cases/5823-cough-silences-tool-reply.md) | A cough interrupts a booking and the caller hears no reply after it commits | 1.16.0, 1.17.0 | none |
 
-Both kept cases are in the repository, under `tests/bundles/`, and are not part of the
+The kept cases are in the repository, under `tests/bundles/`, and are not part of the
 installed package. From a checkout:
 
 ```bash
@@ -323,7 +324,7 @@ earful report tests/bundles/lk-1.5.6.book_then_interrupt.A2-rule -o report.html
 
 ## Supported
 
-livekit-agents 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13 and 1.9.0, on Linux and macOS,
+livekit-agents 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0 and 1.9.1, on Linux and macOS,
 Python 3.10 to 3.14. pipecat-ai 1.16.0, 1.17.0, on Linux and macOS, Python 3.11 to 3.13.
 [`docs/compatibility.md`](https://github.com/smartfox96/earful/blob/main/docs/compatibility.md) has the exact dependency sets
 and what CI runs for each.

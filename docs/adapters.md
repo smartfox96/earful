@@ -74,7 +74,7 @@ returns the result. The LiveKit harness adds its clock and warning diagnostics.
   `earful.scripted.realtime.ScriptedRealtimeServer`) in place and listing substituted roles
   in `run.start`'s `scenario.substituted`.
 - Put each read of private framework state, release-specific import and attribute
-  fallback behind a named operation in `seams.py`. Exercise it on every supported
+  fallback behind a named operation in `seams/`. Exercise it on every supported
   release. `tests/test_core_boundary.py` checks the source boundaries.
 - Pipecat also binds its worker clock in `clock.py` and inspects the application's
   processor graph in `pipeline.py`.

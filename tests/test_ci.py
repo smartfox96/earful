@@ -500,9 +500,17 @@ def test_a_push_of_tested_files_runs_nothing_and_any_other_push_is_scoped(repo, 
     assert _due(repo, EVENT="push", **gh) == EVERY_JOB
 
 
-@pytest.mark.parametrize("issue", ["3702", "5509"])
-def test_ci_runs_the_script_of_each_historical_case(issue):
-    assert f"scripts/spike_{issue}.py evidence\n" in _jobs(CHECKS)["livekit"]
+@pytest.mark.parametrize(
+    ("adapter", "prefix", "issues"),
+    [("livekit", "lk", ("3702", "5509")), ("pipecat", "pc", ("5823",))],
+)
+def test_ci_runs_the_scripts_and_replays_the_bundles_of_each_historical_case(
+    adapter, prefix, issues
+):
+    job = _jobs(CHECKS)[adapter]
+    for issue in issues:
+        assert f"scripts/spike_{issue}.py evidence\n" in job
+    assert f"for kept in tests/bundles/{prefix}-*/; do\n" in job
 
 
 def test_a_change_to_prose_alone_runs_every_test_file_that_reads_prose():
@@ -623,6 +631,42 @@ def test_ci_compares_the_environments_it_builds_on_python_3_13_with_their_lock_f
         assert re.search(r'^\S*scripts/env_lock\.sh"? "\$env_dir" ', script, re.MULTILINE), name
 
 
+def test_pipecat_environment_can_be_built_from_the_scripts_directory(tmp_path):
+    for name in (
+        "scripts/make_pipecat_env.sh",
+        "src/earful/scripted/releases.py",
+        "src/earful/releases.toml",
+    ):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, target)
+    _executable(tmp_path / "scripts/env_lock.sh", '#!/usr/bin/env bash\ntest -x "$1/bin/python"\n')
+    _executable(
+        tmp_path / "bin/uv",
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = venv ]; then\n'
+        '  mkdir -p "${!#}/bin"\n'
+        '  printf "#!/usr/bin/env bash\\necho stub-pipecat\\n" >"${!#}/bin/python"\n'
+        '  chmod +x "${!#}/bin/python"\n'
+        'else\n  test "$1 $2" = "pip install"\nfi\n',
+    )
+    done = subprocess.run(
+        ["./make_pipecat_env.sh", "1.16.0"],
+        cwd=tmp_path / "scripts",
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
+            "EARFUL_DIST": "",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "stub-pipecat\n"
+    assert (tmp_path / ".venvs/pc-1.16.0/bin/python").is_file()
+
+
 _PASSES = "def test_one():\n    pass\n"
 _SKIPPED = "import pytest\n\n\n@pytest.mark.skip\ndef test_two():\n    pass\n\n\n"
 _SKIPS_ITSELF = 'import pytest\n\npytest.importorskip("no_such_framework")\n\n\n'
@@ -691,23 +735,21 @@ def test_a_file_that_skips_itself_for_the_framework_named_absent_is_left_out(tmp
     assert done.stdout.endswith("2 files need no_such_framework or no_other_framework\n")
 
 
-@pytest.mark.parametrize("release", ["1.16.0", "1.17.0"])
-def test_the_reference_ledgers_of_both_frameworks_are_repeated_and_compared(release):
+def test_the_reference_ledgers_of_both_frameworks_are_repeated_and_compared():
     repeated = "bin/python scripts/repeat.py\n          --check tests/golden --out evidence\n"
     jobs = _jobs(CHECKS)
     assert ".venvs/lk-${{ matrix.cell.version }}/" + repeated in jobs["livekit"]
     assert ".venvs/pc-${{ matrix.cell.version }}/" + repeated in jobs["pipecat"]
     everything = (SCRIPTS / "check_all.sh").read_text()
-    pipecat = f".venvs/pc-{release}/bin/python scripts/repeat.py"
+    pipecat = '".venvs/pc-$version/bin/python" scripts/repeat.py'
     for command in (
         '".venvs/lk-$1/bin/python" scripts/repeat.py --update "$GOLDEN" | grep ',
         '"$py" scripts/repeat.py --check "$GOLDEN" | grep ',
         f'{pipecat} --update "$GOLDEN" | grep ',
-        f'{pipecat} --check "$GOLDEN" | grep ',
     ):
         assert command in everything, command
     # Recorded before the Pipecat tests compare a run with them.
-    tests = f"scripts/ran_every_test.sh --without livekit .venvs/pc-{release}/bin/python\n"
+    tests = 'scripts/ran_every_test.sh --without livekit "$py"\n'
     assert everything.index(f"{pipecat} --update") < everything.index(tests)
 
 
@@ -718,17 +760,23 @@ def test_where_livekit_is_absent_every_other_test_runs_and_a_skip_fails_the_job(
         ran + "          .venvs/pc-${{ matrix.cell.version }}/bin/python -n auto\n"
         in jobs["pipecat"]
     )
-    every = "scripts/ran_every_test.sh --without livekit .venvs/pc-1.16.0/bin/python\n"
+    every = 'scripts/ran_every_test.sh --without livekit "$py"\n'
     assert every in (SCRIPTS / "check_all.sh").read_text()
-    # A change to prose alone runs the one Pipecat file that reads docs/.
+    # A change to prose alone runs the Pipecat files that read docs/.
     assert (
-        "scripts/ran_every_test.sh .venvs/pc-1.17.0/bin/python tests/test_pipecat.py\n"
-        in (jobs["prose"])
+        'scripts/ran_every_test.sh ".venvs/pc-$pc/bin/python" tests/test_pipecat.py\n'
+        in jobs["prose"]
     )
     # And with no framework, none of the files that need one.
     bare = "scripts/ran_every_test.sh --without livekit --without pipecat --without pydantic\n"
     assert bare + "          .venvs/bare/bin/python -n auto\n" in jobs["bare"]
     assert "        run: scripts/make_bare_env.sh\n" in jobs["bare"]
+
+
+def test_ci_and_the_full_local_check_run_checker_mutations_in_the_bare_environment():
+    command = ".venvs/bare/bin/python scripts/mutate.py --auto-checker\n"
+    assert f"        run: {command}" in _jobs(CHECKS)["bare"]
+    assert f"\nscripts/make_bare_env.sh\n{command}" in (SCRIPTS / "check_all.sh").read_text()
 
 
 def test_the_breaks_run_once_unbroken_and_in_parts_each_of_its_own_breaks():
@@ -979,11 +1027,16 @@ def test_the_canary_runs_each_night_and_on_request_and_no_pull_request_waits_for
     starts = '\non:\n  schedule:\n    - cron: "17 5 * * *" # an hour after the nightly run of ci\n'
     assert starts + "  workflow_dispatch:\n\npermissions:\n  contents: read\n" in canary
     assert not re.search(r"pull_request|push|workflow_call", canary)
-    assert canary.count("permissions:") == 1  # no job is given more than the reading above
+    assert canary.count("permissions:") == 2
     for name, text in WORKFLOWS.items():
         assert name == "canary.yml" or "canary" not in text, name  # no workflow calls it
     jobs = _jobs(canary)
-    assert list(jobs) == ["newest", "beyond"]
+    assert list(jobs) == ["newest", "beyond", "report"]
+    report = jobs["report"]
+    assert "needs: [newest, beyond]" in report and "issues: write" in report
+    assert "always() && github.event_name == 'schedule'" in report
+    assert 'title="The nightly canary failed"' in report
+    assert "gh issue comment" in report and "gh issue create" in report
     assert (
         "      fail-fast: false\n      matrix:\n        framework: [livekit, pipecat]\n"
         in (jobs["newest"])
@@ -1049,6 +1102,10 @@ def test_the_canary_installs_what_an_extra_admits_today_and_runs_the_fast_tests(
         "uv venv -q --python 3.13 .venvs/canary-livekit",
         "uv pip install -q -e .[livekit] --group test",  # no release and no date
         "uv pip freeze -q --exclude-editable",
+        (
+            "python -m pytest -q -m not slow tests/test_livekit_seams.py "
+            "tests/test_livekit_options.py tests/test_livekit_conformance.py"
+        ),
         "python -m pytest -q -m not slow -rs",
     ]
     assert "=== what an install holds today: livekit-agents==1.8.13\nattrs==26.1.0\n" in done.stdout
@@ -1060,7 +1117,11 @@ def test_the_canary_installs_what_an_extra_admits_today_and_runs_the_fast_tests(
     # compares a run with a reference ledger, which a newer release does not have.
     ran = "ran_every_test.sh --without livekit .venvs/canary-pipecat/bin/python -m not slow"
     left_out = "tests/test_pipecat_golden.py::test_pipecat_run_reproduces_the_committed_ledger"
-    assert len(calls) == 4 and calls[3] == f"{ran} --deselect {left_out}"
+    assert len(calls) == 5 and calls[4] == f"{ran} --deselect {left_out}"
+    assert calls[3] == f"{ran} tests/test_pipecat_seams.py tests/test_pipecat_conformance.py"
+    assert done.stdout.index("=== seam and option contracts") < done.stdout.index(
+        "=== the tests under a second"
+    )
     path, _, name = left_out.partition("::")
     assert f"\ndef {name}(" in (ROOT / path).read_text()
     assert "=== what an install holds today: pipecat-ai==1.16.2\n" in done.stdout
@@ -1072,6 +1133,7 @@ def test_the_canary_fails_when_a_test_fails_and_refuses_a_framework_it_does_not_
 ):
     done, calls = canary(framework, tests=1)
     assert done.returncode == 1 and len(calls) == 4
+    assert "=== the tests under a second" not in done.stdout
     for unknown in ([], ["both"]):
         done, calls = canary(*unknown)
         assert done.returncode == 2 and "usage: " in done.stderr and calls == []
@@ -1079,15 +1141,19 @@ def test_the_canary_fails_when_a_test_fails_and_refuses_a_framework_it_does_not_
 
 _RESOLVES = """#!/usr/bin/env bash
 # Stands in for uv pip compile: within an extra it resolves to one set, and without to another.
+input=""
+if [ "${!#}" = "-" ]; then read -r input; fi
 echo "$*" >>"$STUB_LOG"
 case "$*" in
   *" --extra "*) printf '%b' "$STUB_ADMITTED" ;;
-  *) printf '%b' "$STUB_NEWEST" ;;
+  *)
+    if [[ "$input" == *"<"* ]]; then printf '%b' "$STUB_ELIGIBLE";
+    else printf '%b' "$STUB_NEWEST"; fi ;;
 esac
 """
 
 
-def _newer(tmp_path, admitted, newest):
+def _newer(tmp_path, admitted, newest, eligible=None):
     _executable(tmp_path / "bin/uv", _RESOLVES)
     (tmp_path / "log").write_text("")
     env = {
@@ -1095,6 +1161,7 @@ def _newer(tmp_path, admitted, newest):
         "STUB_LOG": str(tmp_path / "log"),
         "STUB_ADMITTED": admitted,
         "STUB_NEWEST": newest,
+        "STUB_ELIGIBLE": newest if eligible is None else eligible,
     }
     done = _script("newer_release.sh", cwd=tmp_path, **env)
     return done, (tmp_path / "log").read_text().splitlines()
@@ -1110,6 +1177,7 @@ def test_a_release_newer_than_an_extra_admits_is_named_and_fails_the_check(tmp_p
     asked = "pip compile -q --no-deps --no-header --no-annotate --python-version 3.13 "
     assert calls == [
         asked + "--extra livekit pyproject.toml",
+        asked + "-",
         asked + "-",
         asked + "--extra pipecat pyproject.toml",
         asked + "-",
@@ -1134,3 +1202,14 @@ def test_a_release_newer_than_an_extra_admits_is_named_and_fails_the_check(tmp_p
 def test_the_check_for_a_newer_release_fails_when_uv_names_no_release(tmp_path, admitted, newest):
     done, _ = _newer(tmp_path, admitted, newest)
     assert done.returncode == 2 and "uv did not say which livekit-agents" in done.stderr
+
+
+def test_an_excluded_major_release_does_not_hide_an_unadmitted_minor(tmp_path):
+    admitted = "livekit-agents==1.9.1\npipecat-ai==1.17.0\n"
+    newest = admitted.replace("1.9.1", "2.0.0")
+    done, _ = _newer(tmp_path, admitted, newest, eligible=admitted)
+    assert done.returncode == 0
+    assert "livekit-agents 2.0.0 is on PyPI and is intentionally excluded" in done.stdout
+    done, _ = _newer(tmp_path, admitted, newest, eligible=admitted.replace("1.9.1", "1.10.0"))
+    assert done.returncode == 1
+    assert "livekit-agents 1.10.0 is on PyPI" in done.stderr

@@ -8,6 +8,17 @@ formats have versions of their own
 
 ## [Unreleased]
 
+### Adapter compatibility
+
+- Reproduced pipecat-ai/pipecat#5823 and kept a replayable bundle for the silent
+  reply after a reservation commits.
+- Added five shared LiveKit and Pipecat reference conversations with matching
+  verdicts, committed effects, and liveness.
+- Generated the [compatibility matrix](docs/compatibility.md) from release data
+  and capability tests.
+- Kept Pipecat framework logs quiet during programmatic `run`, `keep`, `replay`,
+  and `cross_check` calls.
+
 ### Entrypoints and realtime
 
 - **Unmodified application entrypoints (`Case(entrypoint=...)`).** Both adapters now run
@@ -150,7 +161,7 @@ formats have versions of their own
 
 ### Frameworks
 
-- livekit-agents 1.9 is supported, and 1.9.0 is tested. `earful[livekit]` accepts
+- livekit-agents 1.9 is supported, with pinned tests for 1.9.0 and 1.9.1. `earful[livekit]` accepts
   releases up to, and not including, 1.10.
 
 ## [0.3.3] - 2026-11-26

@@ -64,7 +64,6 @@ include = [
     "skills",
     "scripts",
     "compat",
-    "releases.toml",
     ".github",
     ".pre-commit-config.yaml",
     "*.md",

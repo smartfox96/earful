@@ -8,7 +8,16 @@ cd "$(dirname "$0")/.."
 
 # The runs side by side share the processors.
 cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
-declare -a RELEASES=("1.5.6 2026-04-30" "1.5.7 2026-05-06" "1.6.5 2026-07-20" "1.6.6 2026-07-20" "1.8.12 2026-11-14" "1.8.13 2026-11-20" "1.9.0 2026-11-26")
+manifest=src/earful/scripted/releases.py
+lk_list="$(python3 "$manifest" --list livekit-agents)"
+pc_list="$(python3 "$manifest" --list pipecat-ai)"
+RELEASES=()
+PC_RELEASES=()
+while IFS= read -r entry; do RELEASES+=("$entry"); done <<<"$lk_list"
+while IFS= read -r entry; do PC_RELEASES+=("$entry"); done <<<"$pc_list"
+read -r oldest_lk _ <<<"${RELEASES[0]}"
+read -r oldest_pc _ <<<"${PC_RELEASES[0]}"
+read -r newest_lk _ <<<"${RELEASES[${#RELEASES[@]}-1]}"
 shared=$(( cores / ${#RELEASES[@]} ))
 export EARFUL_WORKERS="${EARFUL_WORKERS:-$(( shared > 1 ? shared : 1 ))}"
 GOLDEN=tests/golden
@@ -28,8 +37,10 @@ for entry in "${RELEASES[@]}"; do
 done
 
 scripts/lint.sh
-scripts/make_pipecat_env.sh 1.16.0 2026-11-18
-scripts/make_pipecat_env.sh
+for entry in "${PC_RELEASES[@]}"; do
+  read -r version as_of <<<"$entry"
+  scripts/make_pipecat_env.sh "$version" "$as_of"
+done
 scripts/wheel_smoke.sh
 scripts/quickstart_check.sh
 SITE="$(mktemp -d)"
@@ -64,7 +75,7 @@ check() {
   "$py" scripts/repeat.py --check "$GOLDEN" | grep -E '"(case|distinct_hashes|identical|matches_committed)"'
   "$py" scripts/spike_3702.py | grep -E '"(durable_reservations_for_one_intent|verdict_[a-z_]+)"'
   "$py" scripts/spike_5509.py | grep -E '"verdict_[a-z_]+"'
-  for kept in "$BUNDLES"/*/; do
+  for kept in "$BUNDLES"/lk-*/; do
     "$py" -m earful replay "$kept" --json | grep -E '"(predicate|reproduced|repeatable|identical_to_recorded|scenario_code_changed)"'
   done
 }
@@ -72,28 +83,40 @@ check() {
 if [ "${1:-}" = "--update" ]; then
   # Every release first: the checks below compare each release with all committed ledgers.
   side_by_side update
-  echo "=== updating reference ledgers: pipecat-ai 1.16.0"
-  .venvs/pc-1.16.0/bin/python scripts/repeat.py --update "$GOLDEN" | grep -E '"(case|identical)"'
-  echo "=== updating reference ledgers: pipecat-ai 1.17.0"
-  .venvs/pc-1.17.0/bin/python scripts/repeat.py --update "$GOLDEN" | grep -E '"(case|identical)"'
+  for entry in "${PC_RELEASES[@]}"; do
+    read -r version _ <<<"$entry"
+    echo "=== updating reference ledgers: pipecat-ai $version"
+    ".venvs/pc-$version/bin/python" scripts/repeat.py --update "$GOLDEN" | grep -E '"(case|identical)"'
+  done
   # The reference bundles are made on the oldest release, which has both known defects.
-  echo "=== updating reference bundles: livekit-agents 1.5.6"
+  echo "=== updating reference bundles: livekit-agents $oldest_lk"
   rm -rf "$BUNDLES"
   # The search exits 1 when a rule breaks, which is what these two are kept for.
   keep() {
-    .venvs/lk-1.5.6/bin/python -m earful search "$1" --faults none --no-windows --keep "$2" --out "$BUNDLES" --json || [ $? -eq 1 ]
+    "$1" -m earful search "$2" --faults none --keep "$3" --out "$BUNDLES" --json || [ $? -eq 1 ]
   }
-  keep earful.livekit.cases:book_then_interrupt "A2/rule" | grep -E '"(directory|distinct_hashes)"'
-  keep earful.livekit.cases:speak_over_new_turn "L2/rule b" | grep -E '"(directory|distinct_hashes)"'
+  keep ".venvs/lk-$oldest_lk/bin/python" earful.livekit.cases:book_then_interrupt "A2/rule" | grep -E '"(directory|distinct_hashes)"'
+  keep ".venvs/lk-$oldest_lk/bin/python" earful.livekit.cases:speak_over_new_turn "L2/rule b" | grep -E '"(directory|distinct_hashes)"'
+  echo "=== updating reference bundles: pipecat-ai $oldest_pc"
+  keep ".venvs/pc-$oldest_pc/bin/python" earful.pipecat.cases:cough_during_tool_call \
+    "L1/milestone 3" | grep -E '"(directory|distinct_hashes)"'
 fi
 
-echo "=== pipecat-ai 1.16.0"
-scripts/ran_every_test.sh --without livekit .venvs/pc-1.16.0/bin/python
-.venvs/pc-1.16.0/bin/python scripts/repeat.py --check "$GOLDEN" | grep -E '"(case|distinct_hashes|identical|matches_committed)"'
-echo "=== pipecat-ai 1.17.0"
-scripts/ran_every_test.sh --without livekit .venvs/pc-1.17.0/bin/python
-.venvs/pc-1.17.0/bin/python scripts/repeat.py --check "$GOLDEN" | grep -E '"(case|distinct_hashes|identical|matches_committed)"'
+scripts/make_bare_env.sh
+.venvs/bare/bin/python scripts/mutate.py --auto-checker
+
+for entry in "${PC_RELEASES[@]}"; do
+  read -r version _ <<<"$entry"
+  py=".venvs/pc-$version/bin/python"
+  echo "=== pipecat-ai $version"
+  scripts/ran_every_test.sh --without livekit "$py"
+  "$py" scripts/repeat.py --check "$GOLDEN" | grep -E '"(case|distinct_hashes|identical|matches_committed)"'
+  "$py" scripts/spike_5823.py
+  for kept in "$BUNDLES"/pc-*/; do
+    "$py" -m earful replay "$kept" --expect reproduced
+  done
+done
 side_by_side check
 
 echo "=== negative control: real clock, nothing patched (must give different hashes)"
-.venvs/lk-1.9.0/bin/python scripts/realtime_control.py 2 | grep -E '"(distinct_hashes|kinds_identical|all_marked_invalid)"'
+".venvs/lk-$newest_lk/bin/python" scripts/realtime_control.py 2 | grep -E '"(distinct_hashes|kinds_identical|all_marked_invalid)"'

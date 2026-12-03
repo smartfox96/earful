@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import ci_result
 import ci_scope
+from auto_mutate_checker import TESTS as CHECKER_TESTS
 from ci_scope import LIVEKIT, OTHER_PYTHONS, PIPECAT
 
 CHECKS = (ROOT / ".github" / "workflows" / "checks.yml").read_text()
@@ -39,6 +40,7 @@ PROSE: tuple[set[str], set[str]] = ({"prose"}, set())
 PIPECAT_ = ({"lint"}, EVERY_PC)
 LIVEKIT_ = ({"lint", "quickstart"}, EDGES_LK)
 CORE = ({"lint", "quickstart", "wheel"}, EDGES_LK | {pc("3.13", version=PC_NEWEST)})
+CHECKER = (CORE[0] | {"bare"}, CORE[1])
 OTHERS = {lk(v, python=py) for py, v in OTHER_PYTHONS.items()}
 BUILD = (CORE[0], EDGES_LK | {pc("3.12", wheel=True, version=PC_NEWEST)})
 BROAD = (CORE[0] | {"report", "bare"}, CORE[1])
@@ -69,6 +71,7 @@ def _runs(*paths, files=None):
     ("path", "expected"),
     [
         ("docs/pipecat.md", PROSE),
+        ("docs/capabilities.toml", PROSE),
         ("docs/img/report-booking.png", PROSE),
         ("README.md", PROSE),
         ("CHANGELOG.md", PROSE),
@@ -85,21 +88,24 @@ def _runs(*paths, files=None):
         ("skills/earful/SKILL.md", LIVEKIT_),  # Markdown that tests/test_examples.py runs
         ("tests/golden/lk-1.8.13.greeting.ledger.normalized.jsonl", LIVEKIT_),
         ("tests/bundles/lk-1.5.6.book_then_interrupt.A2-rule/manifest.json", LIVEKIT_),
+        ("tests/bundles/pc-1.16.0.cough_during_tool_call.L1-milestone-3", PIPECAT_),
+        ("tests/bundles/pc-1.16.0.cough_during_tool_call.L1-milestone-3/manifest.json", PIPECAT_),
         ("tests/test_golden.py", LIVEKIT_),
         ("tests/breaks.py", LIVEKIT_),
         ("compat/lk-1.6.5.lock.txt", (set(), {lk("1.6.5")})),
         ("compat/lk-9.9.9.lock.txt", (set(), EVERY_LK)),  # a release the table does not know
         ("src/earful/cli.py", CORE),
-        ("src/earful/core/checker/m1.py", CORE),
+        ("src/earful/core/checker/m1.py", CHECKER),
+        ("src/earful/core/outcome.py", CHECKER),
         ("tests/conftest.py", CORE),
-        ("tests/test_checker.py", CORE),
+        ("tests/test_checker.py", CHECKER),
         ("src/earful/scripted/clock.py", CORE),
         ("src/earful/core/html.py", ({"lint", "report"}, {lk(NEWEST)})),
         ("pyproject.toml", BUILD),
         ("LICENSE", BUILD),
         ("tests/mutants.py", ({"lint"}, set())),
         ("tests/mutants_seconds.json", ({"lint"}, set())),
-        ("releases.toml", BROAD),
+        ("src/earful/releases.toml", BROAD),
         (".github/workflows/ci.yml", BROAD),  # a workflow, a script and anything unnamed
         (".github/workflows/checks.yml", BROAD),
         ("scripts/ci_scope.py", BROAD),
@@ -110,6 +116,11 @@ def _runs(*paths, files=None):
 )
 def test_a_changed_path_runs_what_its_rule_selects(path, expected):
     assert _runs(path) == expected
+
+
+def test_a_change_to_any_checker_mutation_test_runs_the_gate():
+    for path in CHECKER_TESTS:
+        assert _runs(path) == CHECKER, path
 
 
 def test_the_full_tier_runs_every_job_and_every_cell():
@@ -169,8 +180,10 @@ def test_each_test_file_selects_the_framework_it_needs():
     for path in sorted((ROOT / "tests").glob("test_*.py")):
         text = path.read_text()
         said = set(re.findall(r'^pytest\.importorskip\("(livekit|pipecat)[."]', text, re.MULTILINE))
-        group = ci_scope.group_of(path.relative_to(ROOT).as_posix(), _read())[1]
-        assert group == (said.pop() if said else "core"), path.name
+        relative = path.relative_to(ROOT).as_posix()
+        group = ci_scope.group_of(relative, _read())[1]
+        expected = "checker" if relative in CHECKER_TESTS else "core"
+        assert group == (said.pop() if said else expected), path.name
 
 
 def test_a_shape_selects_its_framework_and_the_code_shapes_share_selects_both():
@@ -194,20 +207,24 @@ _EXAMPLES = {
     "examples/pipecat_booking/**": "examples/pipecat_booking/test_bot.py",
     "tests/golden/pc-*": "tests/golden/pc-1.16.0.x.jsonl",
     "tests/shapes/pipecat/**": "tests/shapes/pipecat/booking.py",
-    "src/earful/livekit/**": "src/earful/livekit/seams.py",
+    "src/earful/livekit/**": "src/earful/livekit/seams/providers.py",
     "examples/booking/**": "examples/booking/test_booking.py",
     "skills/**": "skills/earful/SKILL.md",
     "tests/golden/lk-*": "tests/golden/lk-1.5.6.x.jsonl",
-    "tests/bundles/**": "tests/bundles/b/minimal.ledger.jsonl",
+    "tests/bundles/pc-**": "tests/bundles/pc-1.16.0.b/minimal.ledger.jsonl",
+    "tests/bundles/lk-**": "tests/bundles/lk-1.5.6.b/minimal.ledger.jsonl",
     "tests/shapes/livekit/**": "tests/shapes/livekit/booking.py",
     "src/earful/core/html.py": "src/earful/core/html.py",
+    "src/earful/core/checker/**": "src/earful/core/checker/m1.py",
+    "src/earful/core/outcome.py": "src/earful/core/outcome.py",
+    **{path: path for path in CHECKER_TESTS},
     "tests/mutants.py": "tests/mutants.py",
     "tests/mutants_seconds.json": "tests/mutants_seconds.json",
     "tests/conftest.py": "tests/conftest.py",
-    "tests/*.py": "tests/test_cli.py",
+    "tests/*.py": "tests/test_releases.py",
     "tests/shapes/*.py": "tests/shapes/corpus.py",
+    "src/earful/releases.toml": "src/earful/releases.toml",
     "src/**": "src/earful/core/schemas/ledger.json",
-    "releases.toml": "releases.toml",
     "pyproject.toml": "pyproject.toml",
     "LICENSE": "LICENSE",
     "NOTICE": "NOTICE",
@@ -363,7 +380,10 @@ def test_what_is_left_to_the_full_tier_is_said():
 
 def test_the_table_on_the_contributing_page_is_the_one_the_scope_reads():
     page = (ROOT / "CONTRIBUTING.md").read_text()
-    assert ci_scope.table() in page
+    tables = ci_scope.table()
+    assert tables in page
+    for table in tables.rstrip().split("\n\n"):
+        assert page.count(table.splitlines()[0]) == 1
 
 
 _NEEDS = {job: {"result": "skipped", "outputs": {}} for job in ci_result.JOBS}

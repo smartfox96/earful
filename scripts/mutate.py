@@ -1,6 +1,7 @@
 """Break the code on purpose, one place at a time, and check that a test it names fails each time.
 
 .venvs/lint/bin/python scripts/mutate.py                the control, then every break
+.venvs/bare/bin/python scripts/mutate.py --auto-checker  checker AST mutations
 .venvs/lint/bin/python scripts/mutate.py --verify       only check that each break still applies
 .venvs/lint/bin/python scripts/mutate.py --only L1      the breaks whose name contains "L1"
 .venvs/lint/bin/python scripts/mutate.py --since main   the breaks a change since main can affect
@@ -415,6 +416,8 @@ def record(files: list[Path], root: Path = ROOT) -> int:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--auto-checker", action="store_true", help="check AST mutation coverage")
+    parser.add_argument("--floor", type=float, default=0.85, help="minimum checker kill fraction")
     parser.add_argument("--verify", action="store_true", help="only check that each applies")
     parser.add_argument("--only", action="append", default=[], metavar="TEXT")
     parser.add_argument("--since", metavar="COMMIT", help="the breaks a change since it affects")
@@ -425,6 +428,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--json", type=Path, metavar="FILE", help="also write the results here")
     parser.add_argument("--record", type=Path, nargs="+", metavar="FILE")
     args = parser.parse_args(argv)
+
+    if args.auto_checker:
+        if not 0 < args.floor <= 1:
+            parser.error("--floor must be greater than 0 and at most 1")
+        from auto_mutate_checker import run as auto_checker
+
+        return auto_checker(args.floor)
 
     names = [m.name for m in MUTANTS]
     repeated = sorted({n for n in names if names.count(n) > 1})

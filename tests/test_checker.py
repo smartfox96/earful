@@ -108,7 +108,7 @@ def test_reference_ledgers_get_the_documented_outcomes(path):
         "L2": PASS,
     }
     if case == "book_then_interrupt":
-        has_3702 = release < (1, 6, 6)
+        has_3702 = path.name.startswith("lk-") and release < (1, 6, 6)
         expected.update(A2=FAIL if has_3702 else PASS, A3=PASS, M2=FAIL if has_3702 else PASS)
     if case == "speak_over_new_turn" and release < (1, 5, 7):
         expected["L2"] = FAIL
@@ -118,6 +118,8 @@ def test_reference_ledgers_get_the_documented_outcomes(path):
         expected["L2"] = NOT_EXERCISED  # the user never speaks while a reply is in flight
     if case == "hangs_up":  # the user leaves before the confirmation's last word is heard
         expected.update(A2=PASS)
+    if case == "cough_during_tool_call":
+        expected.update(A2=PASS, M1=NOT_EXERCISED, L1=FAIL, L2=NOT_EXERCISED)
     assert check(read_jsonl(path)).outcomes() == expected
 
 
@@ -2455,3 +2457,620 @@ def test_l1_rejects_an_invalid_per_tool_wait(bad):
 
     with pytest.raises(PolicyError, match="tool_wait_us"):
         parse("L1", {"tool_wait_us": bad})
+
+
+def test_the_report_preserves_application_and_tool_errors_on_an_invalid_ledger():
+    from test_ledger_v2 import _v2_ledger
+
+    events = _v2_ledger()
+    events[-1]["data"]["harness_errors"] = ["the application failed"]
+    events[-1:-1] = [
+        dict(
+            events[-1],
+            source="application",
+            kind="app.raised",
+            data={"where": "on_enter", "error": "ValueError", "message": "missing menu"},
+        ),
+        dict(
+            events[-1],
+            source="world",
+            kind="tool.raised",
+            data={
+                "tool": 1,
+                "name": "reserve",
+                "error": "LookupError",
+                "message": "no tables",
+                "expects_reply": True,
+            },
+        ),
+    ]
+    report = check(seal(events))
+    assert not report.valid
+    assert report.app_errors == ("on_enter raised ValueError: missing menu",)
+    assert report.tool_errors == ("Tool reserve raised LookupError: no tables",)
+    assert report.to_json()["app_errors"] == report.app_errors
+
+
+@pytest.mark.parametrize("offset", [-1, 0])
+def test_l1_a_framework_close_excuses_a_reply_only_before_its_deadline(barge, offset):
+    events = _silence_after(barge, 2)
+    original = check(events).results["L1"]
+    deadline = original.failures[0].measures["milestones"][0]["deadline_us"]
+    events[-1]["data"]["closed"] = {"t_us": deadline + offset, "reason": "user_initiated"}
+    found = check(events).results["L1"]
+    if offset:
+        assert found.outcome == PASS
+        assert any("framework ended the conversation" in note for note in found.notes)
+    else:
+        assert found.outcome == FAIL
+        assert rules(check(events), "L1") == ["milestone 3"]
+
+
+def test_l1_withdrawal_counts_audio_at_the_start_and_waives_only_a_late_reply(barge):
+    from earful.core.checker.l1 import MET, WITHDRAWN, _Budget
+
+    barge[0]["data"]["scenario"]["speeches"][1]["expects_reply"] = False
+    view = View(seal(barge))
+    speech, withdrawal = view.speeches
+    policy = parse("L1", {"slack_us": 4_000_000})
+    budget = _Budget(view, policy, speech)
+    status, deadline = budget.settle(withdrawal.start, 0)
+    assert status == MET and budget.withdrawn_by is None
+    for late in (deadline + 1, None):
+        budget = _Budget(view, policy, speech)
+        assert budget.settle(late, 0) == (WITHDRAWN, deadline)
+        assert budget.withdrawn_by is withdrawal
+
+
+def test_l1_diagnostic_notes_describe_the_unfinished_tool_chain():
+    events = read_jsonl(GOLDEN / "pc-1.16.0.cough_during_tool_call.ledger.normalized.jsonl")
+    report = check(events)
+    assert report.valid
+    result = report.results["L1"]
+    assert result.outcome == FAIL
+    (turn,) = result.verdicts
+    assert turn.measures["time_to_first_model_call_us"] == 600_000
+    assert turn.measures["time_to_first_audio_us"] is None
+    assert result.notes == (
+        "speech 0 diagnostic: round 1: tool(s) create_reservation did not finish",
+    )
+
+
+def test_a3_attaches_the_late_commit_as_evidence(fixed):
+    commit = of(fixed, "effect.committed")
+    heard = of(fixed, "playout.finished", 1)["data"]["words_completed_us"][-1]
+    ledger = _moved(fixed, commit, heard + 1)
+    (claim,) = check(ledger).results["A3"].failures
+    assert of(ledger, "effect.committed")["seq"] in claim.evidence
+    assert claim.measures["commit_before_claim_us"] is None
+    assert claim.measures["first_commit_us"] == heard + 1
+
+
+@pytest.mark.parametrize(
+    ("got", "expected", "matches"),
+    [
+        ("", "", True),
+        ("", "known", False),
+        ("known", "", False),
+        ("abc", "abc", True),
+        ("abcdef", "abc", False),
+        ("[truncated]", "abc", False),
+        ("{}", '{"id":1}', False),
+        ('{"id":1}', '{"id":1,"size":2}', True),
+        ('{"other":1}', '{"id":1}', False),
+        ('{"id":"1"}', '{"id":1}', False),
+        ("[]", "[1]", False),
+        ("[1,2]", "[1]", False),
+        ("[1]", "[1]", True),
+        ("[2]", "[1]", False),
+        ("[1]", '{"id":1}', False),
+        ('{"nested":["book…"]}', '{"nested":["booked"]}', True),
+    ],
+)
+def test_m2_compact_tool_outputs_preserve_meaning(got, expected, matches):
+    from earful.core.checker.m2_tools import _compact_matches
+
+    assert _compact_matches(got, expected) is matches
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [(None, None), ({}, None), ({"agent": 3}, None), ({"agent": "host"}, "host")],
+)
+def test_view_attributes_only_named_agents_to_each_request_and_response(barge, data, expected):
+    event = of(barge, "llm.request")
+    event["data"].pop("agent", None)
+    event["data"].update(data or {})
+    view = View(barge)
+    assert view.agent_of(event) == expected
+    assert view.agent_of(of(barge, "llm.response")) == expected
+    assert view.agent_of(of(barge, "user.origin")) is None
+
+
+def test_view_uses_runtime_options_from_the_event_time_and_ignores_other_app_changes(fixed):
+    original = View(fixed)
+    option = "min_endpointing_delay_us"
+    current = original.session[option]
+    t_us = of(fixed, "user.origin")["t_us"] + 1
+    fixed[1:1] = [
+        dict(
+            fixed[1],
+            kind="app.config_changed",
+            source="application",
+            t_us=t_us,
+            data={"what": "options", "session": {option: current + 1}},
+        ),
+        dict(
+            fixed[1],
+            kind="app.config_changed",
+            source="application",
+            t_us=t_us + 1,
+            data={"what": "another change", "session": {option: current + 2}},
+        ),
+    ]
+    view = View(seal(fixed))
+    assert view.session_at(t_us - 1)[option] == current
+    assert view.session_at(t_us)[option] == current + 1
+    assert view.session_at(t_us + 1)[option] == current + 1
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_view_stt_can_still_owe_an_unheard_turn_at_its_delivery_instant(barge, offset):
+    speech = barge[0]["data"]["scenario"]["speeches"][1]
+    final = of(barge, "user.transcript_final", 1)
+    barge.remove(final)
+    expected_delivery = speech["end_us"] + speech["stt_delay_us"]
+    of(barge, "history.final")["t_us"] = expected_delivery + offset
+    view = View(seal(barge))
+    assert [s.index for s in view.unheard] == ([1] if offset >= 0 else [])
+
+
+def test_view_does_not_treat_a_cancelled_tool_as_a_handoff_or_link_anonymous_calls(fixed):
+    call = of(fixed, "tool.called")
+    outcome = of(fixed, "tool.returned")
+    handoff = "handoff"
+    outcome["data"][handoff] = True
+    assert View(fixed).handoffs == [outcome]
+    assert View(fixed).invocation_of[call["data"]["call_id"]].called is call
+    call["data"]["call_id"] = None
+    outcome["kind"] = "tool.cancelled"
+    view = View(fixed)
+    assert view.handoffs == [] and view.invocation_of == {}
+    assert call["data"]["name"] not in view.witnessed_tools
+    assert view.raised == []
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_view_stops_grouping_turns_at_the_end_of_the_endpointing_window(barge, offset):
+    view = View(barge)
+    first, second = view.speeches
+    first_end = first.delivery["t_us"] + view.end_of_turn_us
+    second.start = first_end + offset
+    assert view.turn_over_us(first) == (
+        second.delivery["t_us"] + view.end_of_turn_us if offset < 0 else first_end
+    )
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_vad_groups_speech_at_the_exact_minimum_duration_and_separates_at_the_silence_limit(
+    barge, offset
+):
+    scenario = barge[0]["data"]["scenario"]
+    vad = scenario["providers"]["vad"]
+    first, second = scenario["speeches"]
+    first["end_us"] = first["start_us"] + vad["min_speech_us"] + offset
+    second["start_us"] = first["end_us"] + vad["min_silence_us"]
+    one, two = View(seal(barge)).speeches
+    if offset < 0:
+        assert one.segment_end == 0
+    else:
+        assert one.segment_end == first["end_us"]
+    assert two.segment_start == second["start_us"]
+
+
+def test_a_pending_or_nonobject_ledger_lists_only_string_diagnostics():
+    from earful.core.checker import _left
+
+    both = {"kind": "run.end", "data": {"pending": [1, "task f"], "unapplied": ["delay 1", None]}}
+    assert _left([both]) == (("task f",), ("delay 1",))
+    assert _left([None]) == ((), ())
+    assert _left([]) == ((), ())
+    report = check([None])
+    assert not report.valid
+    assert report.app_errors == report.tool_errors == ()
+    assert report.run is None and report.session_scope == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "complete", "partial"),
+    [("", 0, 0), ("First", 1, 0), ("First s", 1, 1), ("First second", 2, 0)],
+)
+def test_remembered_word_prefix_marks_only_a_started_partial_word(text, complete, partial):
+    from earful.core.checker.records import held_words
+
+    assert held_words(["First", "second"], text) == (complete, partial)
+
+
+def test_seeded_context_identifies_unattributed_history_but_not_delivered_speech():
+    seeded = [{"type": "message", "role": "user", "text": "Again."}]
+    delivered = dict(seeded[0], id="actual", speeches=[0])
+    history = dict(seeded[0], id="prior")
+    without_history = unseeded([delivered, history], seeded, identify=True)
+    assert without_history == [delivered] and seeded[0]["id"] == "prior"
+    assert unseeded([delivered], seeded) == [delivered]
+
+
+@pytest.mark.parametrize(
+    ("policy_args", "marked", "got", "expected"),
+    [
+        ({}, True, "redacted", True),
+        ({}, False, "Booked ABC for two", True),
+        ({"redact_patterns": (("ABC", "[REDACTED]"),)}, False, "Booked [REDACTED] for two", True),
+        ({"redact_patterns": (("ABC", "[REDACTED]"),)}, False, "different value", False),
+        ({"compact_tool_outputs": True}, False, "Booked ABC…", True),
+        ({"compact_tool_outputs": True}, False, None, False),
+        ({}, False, "Booked ABC…", False),
+    ],
+)
+def test_m2_tool_output_comparison_obeys_only_declared_transforms(
+    policy_args, marked, got, expected
+):
+    from types import SimpleNamespace
+
+    from earful.core.checker.m2_tools import _tool_output_matches
+    from earful.core.context_policy import ContextPolicy
+
+    view = SimpleNamespace(context_policy=ContextPolicy(**policy_args))
+    assert (
+        _tool_output_matches(
+            view, {"output": got, "context_op": "redact" if marked else None}, "Booked ABC for two"
+        )
+        is expected
+    )
+
+
+def test_m1_a_sliding_window_only_evicts_material_older_than_the_first_retained_item(barge):
+    from types import SimpleNamespace
+
+    from earful.core.checker.m1 import _window_evicted
+    from earful.core.context_policy import ContextPolicy
+
+    view = View(barge)
+    original, latest = view.spoken
+    context = view.contexts[1]
+    context.holds.speeches[:] = [(0, 1)]
+    context.holds.said.clear()
+    view.context_policy = ContextPolicy(window="sliding", min_kept_turns=1)
+    assert _window_evicted(view, original, context)
+    assert not _window_evicted(view, latest, context)
+    assert not _window_evicted(view, original, dataclasses.replace(context, call=None))
+    context.holds.speeches[:] = [(0, 999)]
+    assert not _window_evicted(view, original, context)
+    context.holds.said[latest.key] = []
+    assert _window_evicted(view, original, context)
+    context.holds.said.clear()
+    context.holds.said["unknown"] = []
+    assert not _window_evicted(view, original, context)
+    strict = SimpleNamespace(context_policy=ContextPolicy())
+    assert not _window_evicted(strict, original, context)
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_m2_sliding_context_keeps_its_latest_required_transcript(barge, position):
+    from earful.core.checker.m2 import _no_loss
+    from earful.core.checker.m2_context import M2Context
+    from earful.core.checker.memory import holds
+    from earful.core.context_policy import ContextPolicy
+
+    view = View(barge)
+    view.context_policy = ContextPolicy(window="sliding", min_kept_turns=1)
+    call = dict(of(barge, "llm.request", 1), t_us=20_000_000)
+    present = [[], [0], [1]][position]
+    items = [
+        {"type": "message", "role": "user", "text": view.speeches[i].transcript, "speeches": [i]}
+        for i in present
+    ]
+    ctx = M2Context("model call", call, items, view.delivered, holds(items))
+    cutoff = _no_loss(view, parse("M2", {}), ctx, None)
+    assert cutoff == (present[0] if present else None)
+    assert bool(ctx.findings) == (position != 2)
+    if present:
+        assert ctx.window_cutoff_seq == view.speeches[present[0]].delivery["seq"]
+
+
+def test_l1_uses_the_run_end_when_no_final_history_has_been_recorded(barge):
+    from earful.core.checker.l1 import MISSED, _Budget
+
+    events = _silence_after(barge, 2)
+    view = View(seal([e for e in events if e["kind"] != "history.final"]))
+    assert view.history is None
+    budget = _Budget(view, parse("L1", {}), view.speeches[-1])
+    assert budget.settle(None, 0)[0] == MISSED
+
+
+@pytest.mark.parametrize(
+    ("role", "marked", "allowed", "flagged"),
+    [
+        ("system", False, False, True),
+        ("developer", False, False, True),
+        ("user", False, False, False),
+        ("system", True, False, False),
+        ("system", False, True, False),
+    ],
+)
+def test_m2_checks_only_later_unmarked_system_injections(role, marked, allowed, flagged):
+    from types import SimpleNamespace
+
+    from earful.core.checker.m2 import _system_injections
+    from earful.core.context_policy import ContextPolicy
+
+    first = {"type": "message", "role": "system", "text": "You are the host."}
+    call = {"type": "function_call", "role": "system", "name": "reserve"}
+    after = {"type": "message", "role": role, "text": "A note from the application."}
+    if marked:
+        after["context_op"] = "inject"
+    ctx = SimpleNamespace(items=[first, call, after], unknown=[])
+    view = SimpleNamespace(context_policy=ContextPolicy(allow_system_injections=allowed))
+    _system_injections(view, ctx)
+    assert len(ctx.unknown) == int(flagged)
+    if flagged:
+        assert ctx.unknown[0][0] == "undeclared-context-transform"
+        assert "item 2" in ctx.unknown[0][1]
+
+
+@pytest.mark.parametrize(
+    ("allow_synthetic", "marked", "text", "expected"),
+    [
+        (False, False, "Alpha.", True),
+        (False, False, "Alpha. Bravo.", True),
+        (False, False, "Bravo. Alpha.", False),
+        (True, False, "Alpha.", False),
+        (True, True, "Alpha.", True),
+        (False, False, "", False),
+        (False, False, "A. Bravo.", True),
+        (False, False, "A. Charlie.", False),
+    ],
+)
+def test_m2_only_matches_an_exact_delivered_turn_or_contiguous_group(
+    barge, allow_synthetic, marked, text, expected
+):
+    from earful.core.checker.m2 import _stray_covers_speech
+    from earful.core.checker.m2_context import M2Context
+    from earful.core.checker.memory import holds
+    from earful.core.context_policy import ContextPolicy
+
+    view = View(barge)
+    view.context_policy = ContextPolicy(
+        allow_synthetic_turns=allow_synthetic, redact_patterns=(("Alpha", "A"),)
+    )
+    alpha, bravo = view.speeches
+    alpha.transcript, bravo.transcript = "Alpha.", "Bravo."
+    item = {"type": "message", "role": "user", "text": text}
+    if marked:
+        item["context_op"] = "redact"
+    ctx = M2Context("call", of(barge, "llm.request", 1), [item], [alpha, bravo], holds([item]))
+    assert _stray_covers_speech(view, ctx, alpha) is expected
+
+
+def test_m2_fresh_agent_scopes_old_turns_after_its_latest_tool_boundary(fixed):
+    from earful.core.checker.m2_tools import fresh_handoff
+    from earful.core.checker.memory import holds
+
+    old, new = (of(fixed, "llm.request", n) for n in (0, 1))
+    old["data"]["agent"], new["data"]["agent"] = "host", "billing"
+    view = View(fixed)
+    shown = view.contexts[1]
+    second = view.speeches[1]
+    only_current = [i for i in shown.items if i.get("speeches") == [second.index]]
+    shown = dataclasses.replace(shown, items=only_current, holds=holds(only_current))
+    committed = of(fixed, "tool.returned")["seq"]
+    assert fresh_handoff(view, shown, view.delivered) == ([second], True, committed)
+    assert fresh_handoff(view, view.contexts[-1], view.delivered) == (view.delivered, False, None)
+
+    tool = next(iter(view.tools.values()))
+    tool.outcome = None
+    assert fresh_handoff(view, shown, view.delivered) == ([second], True, old["seq"])
+    tool.call_id = None
+    assert fresh_handoff(view, shown, view.delivered) == ([second], True, old["seq"])
+    old["data"]["agent"] = new["data"]["agent"]
+    assert fresh_handoff(view, shown, view.delivered) == (view.delivered, False, None)
+
+
+def test_m2_tool_results_are_not_owed_in_a_context_requested_before_completion(fixed):
+    from earful.core.checker.m2_context import M2Context
+    from earful.core.checker.m2_tools import _tool_call
+    from earful.core.checker.memory import holds
+
+    view = View(fixed)
+    tool = next(iter(view.tools.values()))
+    current = of(fixed, "llm.request", 1)
+    call_id = tool.call_id
+    assert call_id
+    assert tool.outcome
+    earlier = dict(current, data=dict(current["data"], requested_seq=tool.outcome["seq"]))
+    ctx = M2Context("early", earlier, [], view.delivered, holds([]))
+    assert _tool_call(view, ctx, tool, call_id, later_turn=False, owed=True) is False
+    assert not ctx.findings
+    late = M2Context("late", current, [], view.delivered, holds([]))
+    assert _tool_call(view, late, tool, call_id, later_turn=False, owed=True) is False
+    assert [finding.rule for finding in late.findings] == ["rule d"]
+    after_close = M2Context("close", current, [], view.delivered, holds([]))
+    assert (
+        _tool_call(view, after_close, tool, call_id, later_turn=False, owed=True, after_close=True)
+        is False
+    )
+    assert not after_close.findings
+    earlier_window = M2Context(
+        "window", current, [], view.delivered, holds([]), window_cutoff_seq=tool.called["seq"] + 1
+    )
+    assert _tool_call(view, earlier_window, tool, call_id, later_turn=False, owed=True) is False
+    assert not earlier_window.findings
+
+
+@pytest.mark.parametrize(("delta_ms", "fails"), [(0, False), (1, True), (-1, True)])
+@pytest.mark.parametrize("part", ["utterance", "call"])
+def test_m1_realtime_truncation_compares_the_matching_playout_at_both_edges(
+    barge, delta_ms, part, fails
+):
+    from earful.core.checker.m1 import _check_realtime_truncations
+
+    view = View(barge)
+    played = of(barge, "playout.finished")
+    index = of(barge, "tts.synthesized")["data"]["utterance"]
+    played["data"]["position_us"] = 500_000
+    played["data"]["utterances"] = [index]
+    truncated = {
+        "kind": "realtime.truncated",
+        "source": "llm",
+        "seq": played["seq"] + 1,
+        "data": {
+            "item_id": "memory",
+            "audio_end_ms": 500 + delta_ms,
+            "call": 1 if part == "call" else None,
+            "utterance": index if part == "utterance" else None,
+        },
+    }
+    view.events = [*barge, truncated]
+    policy = parse("M1", {"ahead_us": 0, "behind_us": 0})
+    (found,) = _check_realtime_truncations(view, policy)
+    assert bool(found.findings) is fails
+    assert found.measures["sink_played_us"] == 500_000
+    assert found.measures["delta_us"] == 1000 * delta_ms
+    assert played["seq"] in found.evidence
+
+
+@pytest.mark.parametrize("point", [0, 1, 2])
+def test_playout_word_starts_account_for_a_pause_only_at_the_previous_words_end(point):
+    from earful.core.checker.playing import Playing
+    from earful.core.checker.records import Playout, Segment
+
+    completed = {0: 100, 1: 200, 2: 300}
+    pause = {"t_us": 100}
+    playback = Playout(
+        "reply 1",
+        [],
+        segments=[Segment(1, pauses=[(pause, {"t_us": 150}), ({"t_us": 200}, None)])],
+        completed_us=completed,
+        first_audible_us=100,
+    )
+    assert Playing().word_start_us(playback, point) == [100, 150, 200][point]
+
+
+def test_report_text_prints_a_flagged_pass_and_honors_the_detail_switches(fixed):
+    report = check(fixed)
+    report = dataclasses.replace(report, results={"A2": report.results["A2"]})
+    assert not any("pass:" in line for line in report.lines())
+    assert any("pass:" in line for line in report.lines(passes=True))
+    assert any("committed" in line and '"' in line for line in report.lines(measures=True))
+    original = report.results["A2"].verdicts[0]
+    flagged = dataclasses.replace(original, flags=("flagged",))
+    report.results["A2"] = dataclasses.replace(report.results["A2"], verdicts=(flagged,))
+    lines = report.lines()
+    assert any("pass:" in line for line in lines)
+    assert "        flags: flagged" in lines
+    assert not any('"committed":' in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("allowed", "starts", "settled", "audible", "words", "outcome"),
+    [
+        (True, 149, 151, None, True, PASS),
+        (True, 150, 151, None, True, NOT_EXERCISED),
+        (True, 149, 100, None, True, NOT_EXERCISED),
+        (True, 149, None, None, True, PASS),
+        (False, 149, None, None, True, PASS),
+        (False, 149, 100, None, True, NOT_EXERCISED),
+        (False, 149, 101, None, True, PASS),
+        (False, 149, None, 100, True, NOT_EXERCISED),
+        (False, 149, None, 101, True, PASS),
+        (False, 150, None, None, True, NOT_EXERCISED),
+        (True, 149, None, None, False, NOT_EXERCISED),
+    ],
+)
+def test_l2_distinguishes_replies_waiting_to_play_from_audio_already_settled(
+    barge, allowed, starts, settled, audible, words, outcome
+):
+    from types import SimpleNamespace
+
+    from earful.core.checker import l2
+    from earful.core.checker.records import Playout
+
+    view = View(barge)
+    speech = view.speeches[0]
+    speech.start, speech.end, speech.segment_start = 100, 150, 100
+    speech.vad_start = {"t_us": 100, "seq": 1, "source": "world"}
+    speech.transcript = "Wait." if words else ""
+    view.speeches = [speech]
+    view.commands = []
+    view.segments = {}
+    view.session["min_interruption_duration_us"] = 0
+    view.playouts = {
+        "reply 1": Playout(
+            "reply 1",
+            [SimpleNamespace(event={"data": {"started_us": starts}})],
+            settled={"t_us": settled} if settled is not None else None,
+            first_audible_us=audible,
+        )
+    }
+    result = l2.check(view, parse("L2", {"interruptions_allowed": allowed}))
+    assert result.outcome == outcome
+
+
+def test_playout_accounts_for_later_parts_and_a_word_underway_at_hangup(barge):
+    from earful.core.checker.records import Playout, Segment, Utterance
+
+    view = View(barge)
+    # A single segment plays the first utterance, then two words of another utterance.
+    first = Utterance(1, {"data": {}}, 1, 0, ["a"], [1])
+    next_part = Utterance(2, {"data": {}}, 1, 1, ["b", "c"], [2, 3])
+    began = {"t_us": 100, "seq": 1, "data": {"utterance": 1}}
+    ended = {
+        "t_us": 400,
+        "seq": 2,
+        "data": {
+            "utterances": [1, 2],
+            "interrupted": False,
+            "words_played": [1, 2, 3],
+            "words_completed_us": [200, 300, 400],
+            "word_cut": None,
+        },
+    }
+    view.segments = {1: Segment(1, started=began, finished=ended)}
+    view.hangup = {"t_us": 300}
+    heard = Playout("reply 1", [first, next_part])
+    view._account(heard, first, 0)
+    view._account(heard, next_part, 1)
+    assert heard.completed_us == {0: 200, 1: 300}
+    assert heard.played == 2 and heard.cut == 1 and heard.outlasted_hangup
+    assert heard.first_audible_us == 100
+    later = Playout("later part", [next_part])
+    view._account(later, next_part, 0)
+    assert later.first_audible_us == 200
+    view.hangup = {"t_us": 200}
+    departed = Playout("later part", [next_part])
+    view._account(departed, next_part, 0)
+    assert departed.first_audible_us is None and departed.cut == 1
+
+
+def test_l1_budget_reports_a_returned_tool_chain_without_a_followup_request(fixed):
+    from earful.core.checker.l1 import _Budget, _TurnTrace, _walk_chain
+
+    view = View(fixed)
+    calls = list(view.calls.values())
+    policy, speech = parse("L1", {}), view.speeches[0]
+    trace = _TurnTrace(
+        view=view,
+        policy=policy,
+        speech=speech,
+        chain=calls[:1],
+        budget=_Budget(view, policy, speech),
+    )
+    _walk_chain(trace, calls)
+    assert trace.diagnostics == ["round 1: no follow-up model call after tools returned"]
+    assert trace.spoke[0][0].call == 1
+    assert [event["kind"] for event in trace.used] == [
+        "llm.request",
+        "llm.response",
+        "tool.called",
+        "tool.returned",
+    ]

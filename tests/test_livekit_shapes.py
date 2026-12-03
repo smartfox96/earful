@@ -99,6 +99,20 @@ def test_every_variation_applies_or_says_why_not():
     assert all(variation.vary or variation.why for variation in VARIATIONS)
 
 
+def test_an_on_enter_tool_closes_with_distinct_seeded_and_live_user_items():
+    from shapes.livekit.adds_a_tool_on_enter import case
+
+    scenario = case()
+    original = corpus.observe(run_case, scenario)
+    run = run_case(_with_history(scenario, original))
+    run.assert_contracts()
+    assert any(event["kind"] == "fw.close" for event in run.events)
+    contexts = [event["data"]["items"] for event in run.events if event["kind"] == "llm.request"]
+    assert len(contexts) == 2
+    for context in contexts:
+        assert [item["speeches"] for item in context if item.get("role") == "user"] == [[], [0]]
+
+
 def test_a_fresh_handoff_still_checks_later_turns():
     from shapes.livekit.hands_off_to_a_fresh_agent import case
 

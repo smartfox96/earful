@@ -25,6 +25,15 @@ holds="$(VIRTUAL_ENV="$env_dir" uv pip freeze -q --exclude-editable)"
 echo "=== what an install holds today: $(grep "^$package==" <<<"$holds")"
 echo "$holds"
 
+echo "=== seam and option contracts"
+if [ "$1" = pipecat ]; then
+  scripts/ran_every_test.sh --without livekit "$env_dir/bin/python" -m "not slow" \
+    tests/test_pipecat_seams.py tests/test_pipecat_conformance.py
+else
+  "$env_dir/bin/python" -m pytest -q -m "not slow" \
+    tests/test_livekit_seams.py tests/test_livekit_options.py tests/test_livekit_conformance.py
+fi
+
 echo "=== the tests under a second"
 if [ "$1" = pipecat ]; then
   # A release with no reference ledgers has nothing to compare a run with.

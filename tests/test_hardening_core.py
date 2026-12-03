@@ -748,3 +748,24 @@ def test_run_real_seeded_entropy_crosscheck_timeout_and_named_filtering():
     assert ("playout.paused", 1, 1) in named  # command-triggered pause is preserved
     comp = crosscheck.compare(virt, real)
     assert comp.agrees, comp.differences
+
+
+def test_diff_worker_labels_and_caches_its_default_without_running_it(monkeypatch):
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from earful import _diff_worker
+
+    streams = SimpleNamespace(
+        stdin=StringIO(), stdout=StringIO('{"ok":true,"default":{"seed":7}}\n')
+    )
+    worker = _diff_worker.VenvWorker(
+        "python-test", streams, StringIO(), {"name": "pipecat-ai", "version": "1.17.0"}
+    )
+    assert worker.label == "pipecat-ai 1.17.0"
+    assert worker.default_case == worker.default_case == {"seed": 7}
+    assert streams.stdin.getvalue().splitlines() == ['{"cmd":"default"}']
+    adapter = SimpleNamespace(
+        scenario=SimpleNamespace(environment=lambda: {"pipecat-ai": "1.17.0"})
+    )
+    assert _diff_worker._framework_info(adapter) == {"name": "pipecat-ai", "version": "1.17.0"}

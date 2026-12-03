@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from earful.core import bundle
 from earful.core import html as report
 from earful.core.checker import FAIL, NOT_EXERCISED, PASS, UNOBSERVABLE, check
 from earful.core.checker.report import ContractResult, Finding, Report, Verdict
@@ -149,11 +150,11 @@ def test_every_reference_ledger_renders_to_a_whole_page(path):
 def test_both_ledgers_of_each_bundle_render_with_what_the_bundle_froze(directory, which):
     page = report.render_bundle(directory, which)
     doc = well_formed(page)
-    contract, rule = directory.name.rsplit(".", 1)[1].split("-", 1)
+    kept = bundle.load(directory)
+    framework = kept.manifest["framework"]
     assert "From a failure bundle" in doc.text
-    assert (
-        f"The bundle froze {contract}/{rule.replace('-', ' ')} on livekit-agents 1.5.6" in doc.text
-    )
+    frozen = f"{kept.predicate} on {framework['name']} {framework['version']}"
+    assert f"The bundle froze {frozen}" in doc.text
     assert "Reduction." in doc.text and "Windows." in doc.text
     assert "speech.position 0" in doc.text
     assert f"({which}): its hash matches the manifest" in doc.text
@@ -163,8 +164,6 @@ def test_both_ledgers_of_each_bundle_render_with_what_the_bundle_froze(directory
 
 def test_a_manifest_whose_windows_are_not_what_they_should_be_is_still_drawn():
     """A manifest is read from a file anyone can have edited."""
-    from earful.core import bundle
-
     kept = bundle.load(BUNDLES[0])
     odd = {**kept.manifest, "windows": ["not a window", 7, None, ["a", "list"], {"instant": True}]}
     doc = well_formed(report.render(kept.ledger(), manifest=odd))

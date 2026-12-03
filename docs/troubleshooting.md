@@ -1,7 +1,7 @@
 # Troubleshooting
 
 This page is keyed on the message Earful prints. Each message is quoted as livekit-agents
-1.9.0 or pipecat-ai 1.16.0 gives it, with the names of the quickstart's booking example.
+1.9.1 or pipecat-ai 1.16.0 gives it, with the names of the quickstart's booking example.
 Search the page for a few words of yours.
 
 A message reaches you in one of three ways. The `earful` command prints a refusal as one
@@ -40,7 +40,7 @@ The adapter refuses to import on a release its extra does not accept
 ### The framework release is not tested
 
 ```text
-UntestedRelease: Earful is not tested on livekit-agents 1.8.11. The tested releases are: 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0
+UntestedRelease: Earful is not tested on livekit-agents 1.8.11. The tested releases are: 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1
 ```
 
 A warning, given once when the adapter is imported. The release is in the range and no

@@ -179,3 +179,201 @@ def test_virtual_job_context_sdk_facing_attributes():
     job_ctx_src = inspect.getsource(lk.JobContext)
     assert "_primary_agent_session" in job_ctx_src
     assert "_info" in job_ctx_src
+
+
+def test_every_exported_seam_function_is_exercised_here():
+    from seam_contracts import assert_seams_exercised
+
+    assert_seams_exercised(seams, __file__)
+
+
+@pytest.mark.asyncio
+async def test_agent_hooks_wrapping_and_witness_markers():
+    agent = lk.Agent(instructions="Book a table.")
+    assert seams.agent_hook(agent, "on_enter") == agent.on_enter
+    assert seams.agent_hook(agent, "missing_hook") is None
+    assert seams.is_agent_watched(agent) is False
+    seams.mark_agent_watched(agent)
+    assert seams.is_agent_watched(agent) is True
+
+    async def enter():
+        return "entered"
+
+    seams.set_agent_hook(agent, "on_enter", enter)
+    assert await agent.on_enter() == "entered"
+
+    async def lookup(table: int) -> str:
+        return str(table)
+
+    assert seams.tool_name(lookup) == "lookup"
+    assert seams.display_name(lookup) == "lookup"
+    assert seams.hints(lookup) == {"table": int, "return": str}
+    assert seams.is_witnessed(lookup) is False
+    assert seams.declared_effect(lookup) is None
+    effect = object()
+    seams.mark_witnessed(lookup, effect)
+    assert seams.is_witnessed(lookup) is True
+    assert seams.declared_effect(lookup) is effect
+
+    original = agent.update_tools
+    seen = []
+
+    def wrap(method):
+        seen.append(method)
+
+        async def wrapped(tools):
+            seen.append(tools)
+
+        return wrapped
+
+    seams.wrap_agent_update_tools(agent, wrap)
+    seams.wrap_agent_update_tools(agent, wrap)
+    await agent.update_tools([lookup])
+    assert seen == [original, [lookup]]
+
+
+@pytest.mark.asyncio
+async def test_session_methods_wrap_the_bound_original():
+    session = lk.AgentSession()
+    original = {
+        name: getattr(session, name)
+        for name in ("update_options", "aclose", "update_agent", "say", "on", "once", "off")
+    }
+    called = []
+
+    def wrap(method):
+        def replacement():
+            called.append(method)
+
+        return replacement
+
+    seams.wrap_session_update_options(session, wrap)
+    seams.wrap_session_aclose(session, wrap)
+    seams.wrap_session_update_agent(session, wrap)
+    seams.wrap_session_say(session, wrap)
+    seams.wrap_session_events(session, wrap, wrap)
+    for name in original:
+        getattr(session, name)()
+    assert called == list(original.values())
+
+
+@pytest.mark.asyncio
+async def test_tool_call_and_chat_items():
+    message = lk_llm.ChatMessage(role="assistant", content=["Ready."], extra={"trace": 3})
+    assert seams.item_id(message) == message.id
+    assert seams.item_extra(message) == {"trace": 3}
+    call = lk_llm.FunctionCall(name="lookup", call_id="call-7", arguments="{}")
+    context = lk.RunContext(
+        session=lk.AgentSession(), speech_handle=SpeechHandle.create(), function_call=call
+    )
+    assert seams.function_call(context) is call
+    assert seams.called_name(call) == "lookup"
+    assert seams.call_id(call) == "call-7"
+    assert seams.reply_required(message) is None
+
+    # SDK speech handles can also carry app-provided markers.
+    class Reply:
+        reply_required = False
+
+    assert seams.reply_required(Reply()) is False
+
+
+def test_room_requests_and_close_reason():
+    from livekit import api
+    from livekit.agents.voice.events import CloseReason
+
+    request = api.RoomParticipantIdentity(room="booking", identity="guest")
+    assert seams.request_room(request, "fallback") == "booking"
+    assert seams.request_room(api.DeleteRoomRequest(), "fallback") == "fallback"
+    assert seams.request_identity(request) == "guest"
+    transfer = api.TransferSIPParticipantRequest(
+        room_name="booking", participant_identity="guest", transfer_to="tel:+15550101"
+    )
+    assert seams.sip_transfer_fields(transfer) == {
+        "room": "booking",
+        "participant": "guest",
+        "transfer_to": "tel:+15550101",
+    }
+    assert seams.close_reason(CloseReason.USER_INITIATED) == "user_initiated"
+    assert seams.close_reason("custom") == "custom"
+
+
+@pytest.mark.asyncio
+async def test_stream_seams_on_livekit_streams():
+    from contextlib import AsyncExitStack
+    from types import SimpleNamespace
+
+    from livekit import rtc
+    from livekit.agents import stt, tts, vad
+
+    class VADStream(vad.VADStream):
+        async def _main_task(self):
+            await asyncio.Future()
+
+    class RecognizeStream(stt.RecognizeStream):
+        async def _run(self):
+            await asyncio.Future()
+
+    class LLMStream(lk_llm.LLMStream):
+        async def _run(self):
+            await asyncio.Future()
+
+    class ChunkedStream(tts.ChunkedStream):
+        async def _run(self, output_emitter):
+            await asyncio.Future()
+
+    class SynthesizeStream(tts.SynthesizeStream):
+        async def _run(self, output_emitter):
+            await asyncio.Future()
+
+    class Voice(tts.TTS):
+        def synthesize(self, text, **kwargs):
+            raise AssertionError("the seam test drives its own streams")
+
+    detector, recognizer = object(), object()
+    voice = Voice(
+        capabilities=tts.TTSCapabilities(streaming=True), sample_rate=16000, num_channels=1
+    )
+    model = SimpleNamespace(model="gpt-menu")
+    options = seams.DEFAULT_API_CONNECT_OPTIONS
+    async with AsyncExitStack() as stack:
+        detect = VADStream(detector)
+        stack.push_async_callback(detect.aclose)
+        recognize = RecognizeStream(stt=recognizer, conn_options=options)
+        stack.push_async_callback(recognize.aclose)
+        think = LLMStream(model, chat_ctx=lk_llm.ChatContext(), tools=[], conn_options=options)
+        stack.push_async_callback(think.aclose)
+        say = ChunkedStream(tts=voice, input_text="Table for six", conn_options=options)
+        stack.push_async_callback(say.aclose)
+        stream = SynthesizeStream(tts=voice, conn_options=options)
+        stack.push_async_callback(stream.aclose)
+        assert seams.vad_of(detect) is detector
+        assert seams.recognizer_of(recognize) is recognizer
+        assert seams.model_of(think) is model
+        assert seams.provider_model(model) == "gpt-menu"
+        assert seams.provider_model(detector) is None
+        assert seams.voice_of(say) is voice
+        assert seams.input_text(say) == "Table for six"
+
+        audio = rtc.AudioFrame.create(16000, 1, 320)
+        detect.push_frame(audio)
+        assert seams.stream_input(detect).recv_nowait() is audio
+        event = stt.SpeechEvent(type=stt.SpeechEventType.START_OF_SPEECH)
+        seams.send_event(recognize, event)
+        assert await anext(recognize) is event
+        seams.mark_started(stream)
+        assert stream._started_time > 0
+
+
+def test_audio_sink_accepts_supplied_finalizer():
+    from earful.core.ledger import Ledger
+    from earful.livekit.sink import ClockedSink
+    from earful.scripted.voice import StampTable
+
+    sink = ClockedSink(Ledger(lambda: 0), StampTable(16000))
+
+    def finalize(number):
+        return [number], [320]
+
+    seams.set_supplied_finalizer(sink, finalize)
+    assert sink._finalize_supplied(4) == ([4], [320])

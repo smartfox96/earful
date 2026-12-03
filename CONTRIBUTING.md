@@ -6,8 +6,8 @@ Earful needs [uv](https://docs.astral.sh/uv/) and nothing else installed by hand
 
 ```bash
 git clone https://github.com/smartfox96/earful && cd earful
-scripts/make_env.sh 1.9.0 2026-11-26      # one pinned environment: .venvs/lk-1.9.0
-.venvs/lk-1.9.0/bin/python -m pytest -m "not slow"
+scripts/make_env.sh                     # newest tested LiveKit release
+.venvs/lk-1.9.1/bin/python -m pytest -m "not slow"
 ```
 
 `make_env.sh` takes a livekit-agents release and the date its dependencies are resolved
@@ -35,20 +35,20 @@ on the files it changes (`.pre-commit-config.yaml`).
 
 | Command | What it runs | Time |
 | --- | --- | --- |
-| `.venvs/lk-1.9.0/bin/python -m pytest -m "not slow"` | Every test under a second, on one release | 20 s |
+| `.venvs/lk-1.9.1/bin/python -m pytest -m "not slow"` | Every test under a second, on one release | 20 s |
 | `scripts/lint.sh` | ruff format, ruff, mypy, and that every deliberate break still applies. `--fix` reformats first | 20 s |
 | `scripts/wheel_smoke.sh` | Builds the wheel and the source distribution, installs the wheel alone outside the repository and uses it | 5 s |
 | `scripts/quickstart_check.sh` | Follows the README's quickstart from the wheel, with livekit-agents, outside the repository | 90 s |
-| `scripts/site.sh DIR` | Draws the two example reports the README links to, into `DIR` | 15 s |
-| `scripts/check_all.sh` | All of the above, then on each of the seven LiveKit releases: every test, repeatability of the reference ledgers, the two historical cases and the replays | 8 min |
+| `scripts/site.sh DIR` | Draws the three example reports the README links to, into `DIR` | 15 s |
+| `.venvs/bare/bin/python scripts/mutate.py --auto-checker` | Checks that framework-free tests catch at least 85% of checker AST mutations | 30 s |
+| `scripts/check_all.sh` | All of the above, then on each supported release: every test, reference ledger repeatability, historical cases and bundle replays | 8 min |
 | `.venvs/lint/bin/python scripts/mutate.py` | The control, then each deliberate break of `tests/mutants.py`: a test it names has to fail. `--since main` runs those a change can affect | 4.5 min |
 
 Every environment above names a release and a date. The `canary` workflow is the one
 place with neither: each night `scripts/canary.sh livekit` and `scripts/canary.sh pipecat`
 install the newest release each extra admits, with that night's dependencies, and run the
 tests under a second on it. `scripts/newer_release.sh` fails there when PyPI has a
-release an extra does not admit. No pull request waits for the canary. A failed run is
-the report: GitHub mails it to whoever last changed the workflow's schedule.
+release an extra does not admit. No pull request waits for the canary. A failed scheduled run opens an issue.
 
 `main` takes a change only as a pull request, and only once that pull request's
 `ci / result` check has passed. A pull request also needs the maintainer's approval, given
@@ -108,16 +108,24 @@ macOS and the other Pythons run in the full tier.
 | `examples/booking/**` | livekit |
 | `skills/**` | livekit |
 | `tests/golden/lk-*` | livekit |
-| `tests/bundles/**` | livekit |
+| `tests/bundles/pc-**` | pipecat |
+| `tests/bundles/lk-**` | livekit |
 | `tests/shapes/livekit/**` | livekit |
 | `src/earful/core/html.py` | report |
+| `src/earful/core/checker/**` | checker |
+| `src/earful/core/outcome.py` | checker |
+| `tests/test_checker.py` | checker |
+| `tests/test_temporal_and_policies.py` | checker |
+| `tests/test_hardening_core.py` | checker |
+| `tests/test_ledger_v2.py` | checker |
+| `tests/test_cli.py` | checker |
 | `tests/mutants.py` | breaks |
 | `tests/mutants_seconds.json` | breaks |
 | `tests/conftest.py` | core |
 | `tests/*.py` | declared |
 | `tests/shapes/*.py` | declared |
+| `src/earful/releases.toml` | broad |
 | `src/**` | core |
-| `releases.toml` | broad |
 | `pyproject.toml` | build |
 | `LICENSE` | build |
 | `NOTICE` | build |
@@ -129,13 +137,14 @@ macOS and the other Pythons run in the full tier.
 | declared | the group of the framework the file needs: livekit, pipecat or core |
 | prose | the tests that read the pages |
 | pipecat | format, lint, types; Pipecat 1.16.0 and 1.17.0 |
-| livekit | format, lint, types; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.0 |
+| livekit | format, lint, types; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1 |
 | its release | LiveKit, that release alone |
-| core | format, lint, types; the quickstart from the wheel; the wheel installs clean; LiveKit 1.5.6 and 1.9.0; Pipecat 1.17.0 |
-| report | format, lint, types; the example reports; LiveKit 1.9.0 |
-| build | format, lint, types; the wheel installs clean; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.0; Pipecat 1.17.0 from the wheel |
+| core | format, lint, types; the quickstart from the wheel; the wheel installs clean; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
+| checker | format, lint, types; the quickstart from the wheel; the wheel installs clean; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
+| report | format, lint, types; the example reports; LiveKit 1.9.1 |
+| build | format, lint, types; the wheel installs clean; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 from the wheel |
 | breaks | format, lint, types |
-| broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.0; Pipecat 1.17.0 |
+| broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
 
 On a pull request a middle LiveKit release, which the change to its lock file runs,
 leaves out the slow tests. The deliberate breaks a change runs are those anchored in a
@@ -181,13 +190,13 @@ a framework threshold is decided by the scenario and never by float rounding.
 `backend` and `harness` events. The framework's own `fw.*` events explain a run and
 decide nothing (`docs/contracts.md`, section 2).
 
-**The reference ledgers change only on purpose.** `tests/golden/` holds 31 ledgers that
-every platform must reproduce byte for byte, 21 of LiveKit and 10 of Pipecat, and
-`tests/bundles/` the two reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
+**The reference ledgers change only on purpose.** `tests/golden/` holds 62 ledgers that
+every platform must reproduce byte for byte, 48 of LiveKit and 14 of Pipecat, and
+`tests/bundles/` holds the three reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
 run `scripts/check_all.sh --update`, read the diff, and say in the pull request why each
 change is expected. An unexplained diff in a reference ledger is a bug.
 
-**The formats are versioned.** `earful.ledger/1`, `earful.case/1` and `earful.bundle/1`
+**The formats are versioned.** `earful.ledger/2`, `earful.case/1` and `earful.bundle/1`
 each have a JSON Schema under `src/earful/core/schemas/`. An optional field can be added
 within `/1`. A new kind, a new required field or a changed meaning is a new major version
 (`docs/ledger.md`, Versioning). A test keeps `docs/ledger.md` and `docs/search.md` in step
@@ -223,7 +232,7 @@ failure repeats. The inputs differ between Hypothesis releases, and so between
 environments. The test tools are the `test` dependency group in `pyproject.toml`, which
 every environment script installs.
 
-**The README's picture and its example reports are made from the code.** The two reports
+**The README's picture and its example reports are made from the code.** The three reports
 are drawn by `scripts/site.sh`: on every pull request, to see that they still build, and
 from `main` by the `pages` workflow, which publishes them. The picture,
 `docs/img/report-booking.png`, is a screenshot of `booking.html#f1-1` (the A2 finding
@@ -278,45 +287,15 @@ Each declared defect has a row under "Known defects of Earful" in `docs/limits.m
 test fails while the page and the declarations differ: add the row with the defect, and
 remove it with the fix.
 
-## Adding a livekit-agents release
+## Adding a release
 
-1. `EARFUL_LOCK=write scripts/make_env.sh <version> <date>`, with a date a few days after
-   the release. This builds `.venvs/lk-<version>` and writes
-   `compat/lk-<version>.lock.txt`.
-2. Add the release and resolution date to `releases.toml`, to `SUPPORT` in `src/earful/scripted/releases.py`, to
-   `scripts/check_all.sh`, to `LIVEKIT` in `scripts/ci_scope.py` and to
-   `docs/compatibility.md`. A test fails while they disagree. The newest release is also
-   the one in `scripts/make_lint_env.sh`, and the README lists them all.
-3. `scripts/check_all.sh --update` records its three reference ledgers.
-4. Read the new ledgers against those of the release before it
-   (`python scripts/ledger_diff.py`). Differences in behaviour belong in the pull request.
+Supported pipecat-ai series: 1.16, 1.17.
 
-A release in a new minor series also moves the upper bound of the `livekit` extra: in
-`SUPPORT`, in `pyproject.toml` and in the sentence of `docs/compatibility.md` that states
-it. Until then `earful.livekit` refuses to import on that series. The canary's `beyond`
-job fails from the day such a release is on PyPI.
-
-## Adding a pipecat-ai release
-
-Supported pipecat-ai series: 1.16, 1.17. The release and resolution date are in `releases.toml`.
-
-1. `EARFUL_LOCK=write scripts/make_pipecat_env.sh <version> <date>`, with a date a few
-   days after the release. This builds `.venvs/pc-<version>` and writes
-   `compat/pc-<version>.lock.txt`. Delete the lock file of the release it replaces.
-2. Put the release and the date beside the others, or where the replaced ones are: the defaults of
-   `scripts/make_pipecat_env.sh`, `scripts/make_lint_env.sh`, `scripts/check_all.sh`,
-   `PIPECAT` in `scripts/ci_scope.py`, the `prose` job of `.github/workflows/checks.yml`,
-   `docs/compatibility.md`, the README, this page, `tests/test_ci.py` and `SUPPORT` in
-   `src/earful/scripted/releases.py`. A release in a new minor series also moves the
-   `pipecat` extra, in `SUPPORT` and in `pyproject.toml`: its lowest release is that of the
-   oldest supported series. Tests fail while these disagree.
-3. `scripts/ran_every_test.sh --without livekit .venvs/pc-<version>/bin/python` runs
-   every test that does not need livekit-agents and fails if one is skipped.
-   `scripts/lint.sh` checks the adapter's types against the new release.
-4. `scripts/check_all.sh --update` records the five Pipecat reference ledgers under the
-   new release's name. Delete those of the release it replaces, and read the new ones against them
-   (`python scripts/ledger_diff.py`). A difference in behaviour, in a ledger or in a test
-   that had to change, belongs in the pull request.
+1. Add the release and its UTC resolution date to `src/earful/releases.toml`.
+2. Run `EARFUL_LOCK=write scripts/make_env.sh <version>` for LiveKit or `EARFUL_LOCK=write scripts/make_pipecat_env.sh <version>` for Pipecat.
+3. Adjust the manifest and the corresponding extra in `pyproject.toml` if the supported range changes.
+4. Run `scripts/check_all.sh --update` and review the reference ledgers with `scripts/ledger_diff.py`.
+5. Run `python3 scripts/render_compatibility.py`, refresh the CI table and the walkthroughs in the README and `docs/testing.md`, and drop lock files and ledgers for any removed release.
 
 ## Adding a contract
 
@@ -340,10 +319,10 @@ down before the code.
 5. A contract that needs an event or a field the ledger does not record is a change to
    the format first (`docs/ledger.md`, Versioning).
 6. Run `scripts/check_all.sh` and say in the pull request what the contract finds on the
-   reference ledgers of the seven releases.
+   reference ledgers on every LiveKit release.
 
 A kept bundle records the version of the contracts it was judged with,
-`earful.contracts/2`. A new contract, or a rule that changes what it fails, changes what
+`earful.contracts/3`. A new contract, or a rule that changes what it fails, changes what
 that version names. Raise in the pull request, before the code, whether it is a new
 version.
 

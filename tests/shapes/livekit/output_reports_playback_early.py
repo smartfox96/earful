@@ -1,4 +1,4 @@
-"""An agent whose audio output says playback started two and a half seconds before it
+"""An agent whose audio output says playback started nearly three seconds before it
 does, so a user who speaks up hears a fragment of a short reply that the agent then
 remembers whole."""
 
@@ -15,7 +15,7 @@ from shapes.corpus import judged
 
 class LateOutput(ClockedSink):
     def _begin(self, start: Callable[[], None]) -> None:
-        asyncio.get_running_loop().call_later(2.5, start)
+        asyncio.get_running_loop().call_later(2.9, start)
 
 
 def case() -> Case:
@@ -24,7 +24,7 @@ def case() -> Case:
         agent=lambda: lk.Agent(instructions="You take reservations."),
         speeches=[
             UserSpeech(start=0.5, end=2.5, transcript="Book a table for six tonight."),
-            UserSpeech(start=5.25, end=6.25, transcript="Window?"),
+            UserSpeech(start=5.75, end=6.75, transcript="Window?"),
         ],
         policy=ScriptedModel()
         .when(user_said("window"), say="Yes it is.")

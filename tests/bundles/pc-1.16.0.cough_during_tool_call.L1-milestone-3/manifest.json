@@ -1,0 +1,80 @@
+{
+  "clock": "virtual",
+  "environment": {
+    "earful": "0.3.3",
+    "packages": "8e4c0bb8e3e08e180523cf3144b11f9e1bcace514e48428d6fdf4b36a37a56f3",
+    "pipecat-ai": "1.16.0",
+    "platform": "Darwin-arm64",
+    "python": "3.13.12"
+  },
+  "formats": {
+    "case": "earful.case/1",
+    "contracts": "earful.contracts/3",
+    "ledger": "earful.ledger/2"
+  },
+  "framework": {
+    "name": "pipecat-ai",
+    "version": "1.16.0"
+  },
+  "minimal": {
+    "case_digest": "752ae7063621b24ec64f74b780125d41918f3cb9936b85da496ff08eb1d23576",
+    "delays": 1,
+    "faults": 0,
+    "findings": [
+      "the first word of a reply starts playing: never happened (deadline 9700000 us)"
+    ],
+    "hash": "7fc5a571b85352655ab1fa4cb49a1f833fe98446f0b433e14399e4a4a11294c0",
+    "speeches": 2
+  },
+  "original": {
+    "case_digest": "b5544e8833c3194012269d25b3cf034ddebe818a0529b4c468434d1fbf2251d0",
+    "delays": 2,
+    "faults": 0,
+    "findings": [
+      "the first word of a reply starts playing: never happened (deadline 9700000 us)"
+    ],
+    "hash": "c3d34c12c791292541e2d7645acd8f33d9d6e6b39cd120daabb99774b07f6e8e",
+    "speeches": 2
+  },
+  "predicate": {
+    "contract": "L1",
+    "rule": "milestone 3"
+  },
+  "reduction": {
+    "complete": true,
+    "differences": [],
+    "runs": 68,
+    "steps": [
+      "kept 0 of 1 differences from the author's scenario"
+    ]
+  },
+  "replay": {
+    "distinct_hashes": 1,
+    "repeats": 3
+  },
+  "scenario_digest": "c749ce43e3c3430dc6d4790f6cb83eb1bc46c410a8e6fb122bb1189e19d08e62",
+  "schema": "earful.bundle/1",
+  "schema_minor": 1,
+  "windows": [
+    {
+      "hi_end": "passes",
+      "hi_us": 1400000,
+      "instant": false,
+      "lo_end": "blocked",
+      "lo_us": 0,
+      "resolution_us": 1000,
+      "variable": "speech.position 0",
+      "width_us": 1400000
+    },
+    {
+      "hi_end": "passes",
+      "hi_us": 6899000,
+      "instant": false,
+      "lo_end": "passes",
+      "lo_us": 3100000,
+      "resolution_us": 1000,
+      "variable": "speech.position 1",
+      "width_us": 3799000
+    }
+  ]
+}

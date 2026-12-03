@@ -9,6 +9,10 @@ cd "$(dirname "$0")/.."
 
 env_dir=.venvs/lint
 [ -x "$env_dir/bin/python" ] || uv venv -q --python 3.13 "$env_dir"
-VIRTUAL_ENV="$env_dir" uv pip install -q --exclude-newer 2026-11-26 \
-  -e '.[pipecat]' "pipecat-ai==1.17.0" "livekit-agents==1.9.0" --group test
+manifest=src/earful/scripted/releases.py
+livekit="$(python3 "$manifest" --newest livekit-agents)"
+pipecat="$(python3 "$manifest" --newest pipecat-ai)"
+as_of="$(python3 "$manifest" --lint-date)"
+VIRTUAL_ENV="$env_dir" uv pip install -q --exclude-newer "$as_of" \
+  -e '.[pipecat]' "pipecat-ai==${pipecat%% *}" "livekit-agents==${livekit%% *}" --group test
 VIRTUAL_ENV="$env_dir" uv pip install -q --exclude-newer 2026-11-18 --group lint

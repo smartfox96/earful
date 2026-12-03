@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Is there a release of a framework on PyPI that its extra in pyproject.toml does not admit?
 #   scripts/newer_release.sh
-# Asks uv twice for each framework, with no date: for the newest release its extra admits,
-# and for the newest there is. Exits 1 and names the release if the two differ. Needs uv.
+# Resolves the newest admitted and eligible releases. Reports intentionally excluded major
+# releases separately. Exits 1 if an eligible release falls outside the extra. Needs uv.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,12 +14,21 @@ resolved() {
   sed -n "s/^$package==//p" <<<"$lines"
 }
 
+manifest=src/earful/scripted/releases.py
 found=0
 for pair in livekit=livekit-agents pipecat=pipecat-ai; do
   extra="${pair%%=*}"
   package="${pair#*=}"
   admitted="$(resolved "$package" --extra "$extra" pyproject.toml)"
+  excluded="$(python3 "$manifest" --excluded-from "$package")"
   newest="$(resolved "$package" - <<<"$package")"
+  if [ -n "$excluded" ] && [ -n "$newest" ]; then
+    eligible="$(resolved "$package" - <<<"$package<$excluded")"
+    if [ "$eligible" != "$newest" ]; then
+      echo "$package $newest is on PyPI and is intentionally excluded (from $excluded)"
+    fi
+    newest="$eligible"
+  fi
   if [ -z "$admitted" ] || [ -z "$newest" ]; then
     echo "uv did not say which $package is the newest: admitted '$admitted', on PyPI '$newest'" >&2
     exit 2

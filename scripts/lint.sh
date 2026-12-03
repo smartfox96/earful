@@ -23,5 +23,6 @@ step() {
 step "ruff format" "$env_dir/bin/ruff" format --check .
 step "ruff check" "$env_dir/bin/ruff" check .
 step "mypy" "$env_dir/bin/mypy"
+step "compatibility page" "$env_dir/bin/python" scripts/render_compatibility.py --check
 step "mutants apply" "$env_dir/bin/python" scripts/mutate.py --verify
 exit "$failed"

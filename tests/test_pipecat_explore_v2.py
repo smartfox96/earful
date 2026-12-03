@@ -55,7 +55,7 @@ from earful.pipecat import (
     run_case,
     tool_succeeded,
 )
-from earful.pipecat.cases import MENU, barge_in, greeting, own_pipeline, reserve_table
+from earful.pipecat.cases import MENU, barge_in_mid_word, greeting, own_pipeline, reserve_table
 
 
 def test_metamorphic_noise_invariance_catches_and_shrinks_cough_during_tool_call():
@@ -157,7 +157,7 @@ def test_pipecat_provider_fault_stt_trailing_interim_red_and_green():
 
 def test_pipecat_provider_fault_tts_drop_word_events_red_and_green():
     # Red: dropping word timestamps after 0.1s causes M1 failure on interrupted speech.
-    red = barge_in()
+    red = barge_in_mid_word()
     red.speeches[1] = UserSpeech(start=5.5, end=6.5, transcript="Stop.")
     red.faults.append(Fault("tts.drop_word_events", 1, 0.1))
     res_red = run_case(red)
@@ -169,7 +169,7 @@ def test_pipecat_provider_fault_tts_drop_word_events_red_and_green():
     assert res_red.report.results["M1"].outcome == "fail"
 
     # Green control: full word timestamps pass M1 cleanly.
-    green = barge_in()
+    green = barge_in_mid_word()
     green.speeches[1] = UserSpeech(start=5.5, end=6.5, transcript="Stop.")
     res_green = run_case(green)
     assert res_green.report.results["M1"].outcome == "pass"
@@ -178,7 +178,7 @@ def test_pipecat_provider_fault_tts_drop_word_events_red_and_green():
 def test_pipecat_provider_fault_tts_reconnect_delay_red_and_green():
     # A 2.0 s TTS reconnect stall after interruption does NOT block InterruptionFrame (L2 passes),
     # and instead delays the next synthesized reply by 2.0 s.
-    red = barge_in()
+    red = barge_in_mid_word()
     red.faults.append(Fault("tts.reconnect_delay", 1, 2.0))
     res_red = run_case(red)
     assert any(
@@ -188,7 +188,7 @@ def test_pipecat_provider_fault_tts_reconnect_delay_red_and_green():
     assert res_red.events[-1]["data"].get("unapplied", []) == []
     assert res_red.report.results["L2"].outcome == "pass"
 
-    green = barge_in()
+    green = barge_in_mid_word()
     res_green = run_case(green)
     assert res_green.report.results["L2"].outcome == "pass"
 
