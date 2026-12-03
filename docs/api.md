@@ -634,6 +634,7 @@ def explore(
     stretch_us=1500000,
     expect=(),
     metamorphic=False,
+    preset=None,
 ): ...
 ```
 
@@ -653,6 +654,7 @@ Searches a scenario for the timings and faults at which it breaks a contract
 | `random` | Number of seeded multi-fault and timing samples to draw. An eligible failure is automatically reduced |
 | `speeches` | The indices of the speeches to move, from 0. `None` moves every one. An index the case does not have raises `ValueError` |
 | `moments` | The handles of a speech to place: `'vad_start'`, `'interrupt'`, `'transcript'`, `'vad_end'`, `'turn_end'`. `None` places every one. Any other name raises `ValueError` |
+| `preset` | `"quick"` uses exact transitions and skips word ends. `None` and `"standard"` use the full schedule |
 | `words` | Whether the end of each played word is a boundary |
 | `max_runs` | A budget of runs. A search it stops is not `complete` |
 | `planned` | A function that is handed the search's plan before the cases run. `print` shows it |
@@ -710,6 +712,8 @@ def diff(
     fault_profile=None,
     max_runs=None,
     shrink=True,
+    random=0,
+    workers=None,
 ): ...
 def compare_ledgers(events_a, events_b, *, aspects=("effects",)): ...
 def diff_runs(
@@ -734,6 +738,9 @@ def diff_runs(
     shrink=True,
     label_a="A",
     label_b="B",
+    random=0,
+    each_a=None,
+    each_b=None,
 ): ...
 def diff_environments(
     scenario,
@@ -757,8 +764,15 @@ def diff_environments(
     wait_us=1000000,
     max_runs=None,
     shrink=True,
+    random=0,
+    workers=None,
 ): ...
 ```
+
+Differential search tries exact transitions from both baselines first, then their
+nearby offsets and single faults. `random` adds seeded combinations. `each_a` and
+`each_b` accept ordered map functions for batches. The first divergence in candidate
+order is the one reduced, including when several workers finish out of order.
 
 Compares two implementations, two recorded ledgers, or two Python interpreters across any
 subset of `DIFF_ASPECTS` (`('effects', 'spoken', 'liveness', 'verdicts', 'memory')`).
@@ -875,6 +889,11 @@ events, using selectors (`expect.event`, `expect.user_speech`, `expect.model_cal
 `explore(..., expect=[...])`. `ExpectationPredicate` adapts an `Expectation` into a
 searchable `Predicate` named `expect/<name>`.
 
+`Formula.to_json()` returns a declarative formula tree. `Formula.from_json()` rebuilds
+its selectors, temporal bounds and Boolean operators. `Expectation.to_json()` includes
+the expectation name with the tree, and `Expectation.from_json()` restores both.
+Freezing a Python callable matcher raises `ValueError`.
+
 ### `Exploration`
 
 What `explore` returns.
@@ -922,7 +941,8 @@ the `minimal` and `original` cases, and `ledger(which)`.
 | `others` | The other rules some run broke, as `CONTRACT/RULE` |
 | `codes` | Why the rule's contract was not judged in some run, as codes ([`contracts.md`](contracts.md#5-verdicts)) |
 | `broke` | How many runs broke the rule |
-| `repeatable` | Every run gave the same ledger |
+| `repeatable` | The reduced case gave the same ledger on every run. For a paired relation, the baseline must also repeat |
+| `baseline_hashes` | The baseline ledger hashes for a paired replay, empty for a single-ledger replay |
 | `identical` | That ledger is the one the bundle recorded |
 | `scenario_changed` | Whether the scenario's module differs from when the bundle was kept. `None` if that is not known |
 | `invalid` | Why a run was not valid evidence |
@@ -1075,6 +1095,7 @@ Set `OPENAI_API_KEY` before invoking it. `OPENAI_BASE_URL` sets the default endp
 | `--pairs` | Also try two changes at once |
 | `--profiles N` | Seeded provider-timing profiles |
 | `--random N` | Seeded multi-fault and timing samples. Default 0 |
+| `--quick` | Place at exact transitions, skip word ends and try all single faults |
 | `--no-words` | The end of a played word is not a boundary |
 | `--max-runs N` | Stop after N runs. A search cut short exits 3 unless a rule broke |
 | `--wait-ms MS` | How long the caller of a faulted write waits. Default 1000 |
@@ -1131,6 +1152,8 @@ Python environments (such as two framework releases).
 | `--faults A,B` | Faults to inject during search. Default `none`, or `--fault-profile` |
 | `--fault-profile PROFILE` | Named fault set: `backend`, `providers`, `lifecycle`, or `all` |
 | `--max-runs N` | Maximum runs per side |
+| `--random N` | Append N seeded combinations of faults and timing changes |
+| `--workers N` | For two scenarios, 0 runs in-process and a positive N starts that many workers. With two interpreters, each gets N persistent workers, or one each when N is omitted or 0 |
 | `--no-shrink` | Do not shrink a discovered divergence |
 | `--json` | The result as JSON |
 
@@ -1147,12 +1170,13 @@ text ([`report.md`](report.md)). It needs no framework.
 
 ## The pytest plugin
 
-Installing Earful registers the plugin. It adds the `earful` fixture and two options
+Installing Earful registers the plugin. It adds the `earful` fixture and three options
 ([`testing.md`](testing.md#8-with-pytest)).
 
 | Option | Meaning |
 | --- | --- |
 | `--earful-out DIR` | Where the evidence of failing tests is written. Default `.earful`, under pytest's root directory |
+| `--earful-preset PRESET` | Default search preset, `standard` or `quick`. A test can override it with `preset=` |
 | `--earful-workers N` | Worker processes for a search that names no number. 0 runs it in the test's process. Default `auto` |
 
 The fixture chooses the adapter from the scenario it is given.
@@ -1183,6 +1207,7 @@ class Earful:
         stretch_us=None,
         expect=(),
         metamorphic=False,
+        preset=None,
     ): ...
     def keep(self, found, rule, directory=None, *, repeats=3): ...
     def replay(self, directory, *, repeats=3): ...

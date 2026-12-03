@@ -10,12 +10,15 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import Queue
 from typing import IO, Any
 
 from .core import case as cases
 from .core.diff import DiffResult, diff_runs
-from .core.search import DEFAULT_VARIABLES, OFFSETS_US, WAIT_US, CaseRefused
+from .core.search import DEFAULT_VARIABLES, OFFSETS_US, WAIT_US, CaseRefused, Run
+from .core.search.random_search import check_samples
 
 
 def _framework_info(adapter: Any) -> dict[str, Any]:
@@ -183,17 +186,47 @@ def diff_environments(
     wait_us: int = WAIT_US,
     max_runs: int | None = None,
     shrink: bool = True,
+    random: int = 0,
+    workers: int | None = None,
 ) -> DiffResult:
     """Differential search on ``scenario`` across Python interpreters ``env_a`` and ``env_b``."""
-    with (
-        open_worker(env_a, scenario, seed=seed) as worker_a,
-        open_worker(env_b, scenario, seed=seed) as worker_b,
-    ):
+    check_samples(random)
+    if workers is not None and workers < 0:
+        raise ValueError(f"workers must be nonnegative; got {workers}")
+    count = workers or 1
+    with contextlib.ExitStack() as stack:
+
+        def group(python: str | Path) -> tuple[VenvWorker, Run]:
+            available: Queue[VenvWorker] = Queue()
+            members = [
+                stack.enter_context(open_worker(python, scenario, seed=seed)) for _ in range(count)
+            ]
+            for worker in members:
+                available.put(worker)
+
+            def run(data: cases.Case) -> list[dict[str, Any]]:
+                member = available.get()
+                try:
+                    return member.run(data)
+                finally:
+                    available.put(member)
+
+            return members[0], run
+
+        worker_a, run_a = group(env_a)
+        worker_b, run_b = group(env_b)
+        each_a = each_b = None
+        if count > 1:
+            each_a = stack.enter_context(ThreadPoolExecutor(max_workers=count)).map
+            each_b = stack.enter_context(ThreadPoolExecutor(max_workers=count)).map
         start = case if case is not None else worker_a.default_case
         return diff_runs(
             start,
-            worker_a.run,
-            worker_b.run,
+            run_a,
+            run_b,
+            random=random,
+            each_a=each_a,
+            each_b=each_b,
             aspects=aspects,
             variables=variables,
             faults=faults,

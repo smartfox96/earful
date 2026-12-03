@@ -59,6 +59,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "be imported, and the test's process otherwise)",
     )
 
+    group.addoption(
+        "--earful-preset", choices=("standard", "quick"), default=None, help="default search preset"
+    )
+
 
 def _workers(text: str) -> int | None:
     if text == "auto":
@@ -75,9 +79,17 @@ def _workers(text: str) -> int | None:
 class Earful:
     """What a test is given as ``earful``. It remembers what the test ran."""
 
-    def __init__(self, directory: Path, workers: int | None, *, spread: bool = False) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        workers: int | None,
+        *,
+        spread: bool = False,
+        preset: str | None = None,
+    ) -> None:
         self.directory = directory  # where this test's evidence goes if it fails
         self.workers = workers  # None: as many as suits each search
+        self.preset = preset
         self.spread = spread  # this test run already uses the processors (pytest-xdist)
         self.runs: list[LiveKitResult | PipecatResult] = []
         self.searches: list[Exploration] = []
@@ -119,6 +131,7 @@ class Earful:
         stretch_us: int | None = None,
         expect: Sequence[Expectation] = (),
         metamorphic: bool | Iterable[str] = False,
+        preset: str | None = None,
     ) -> Exploration:
         """Search a scenario with the adapter's ``explore``; what is left out is its default.
         Where neither ``workers`` nor the command line says how many, the adapter chooses,
@@ -140,6 +153,7 @@ class Earful:
             "planned": planned,
         }
         given = {
+            "preset": preset if preset is not None else self.preset,
             "variables": variables,
             "faults": faults,
             "delay_limit_us": delay_limit_us,
@@ -183,13 +197,15 @@ class Earful:
         """Write what the test ran to its directory and return a line for each file."""
         lines: list[str] = []
 
-        def write(name: str, events: list[dict[str, Any]]) -> None:
+        def write(
+            name: str, events: list[dict[str, Any]], *, expect: Sequence[Expectation] = ()
+        ) -> None:
             ledger, report = (
                 self.directory / f"{name}.ledger.jsonl",
                 self.directory / f"{name}.html",
             )
             write_jsonl(events, ledger, normalized=True)
-            report.write_text(html.render(events, title=name), encoding="utf-8")
+            report.write_text(html.render(events, title=name, expect=expect), encoding="utf-8")
             lines.append(f"    ledger  {_shown(ledger)}")
             lines.append(f"    report  {_shown(report)}")
 
@@ -214,7 +230,7 @@ class Earful:
                 lines.append(f"    case    {_shown(saved)}")
                 ledger = found.runner.ledger(one.example)
                 if ledger is not None:
-                    write(name, ledger)
+                    write(name, ledger, expect=found.runner.expect)
         return lines
 
 
@@ -249,6 +265,7 @@ def earful(request: pytest.FixtureRequest) -> Earful:
     helper = Earful(
         directory,
         config.getoption("--earful-workers"),
+        preset=config.getoption("--earful-preset"),
         spread=hasattr(config, "workerinput"),  # set in a worker process of pytest-xdist
     )
     request.node.stash[_KEY] = helper

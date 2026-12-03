@@ -32,6 +32,7 @@ from .space import (
     transitions,
 )
 
+PRESETS = ("standard", "quick")
 DEFAULT_VARIABLES = ("speech.position", *cases.DELAY_KINDS, cases.HANGUP)
 # How long the caller of a write waits, when a search adds a timeout or a drop.
 WAIT_US = 1_000_000
@@ -60,9 +61,12 @@ def check_arguments(
     faults: Iterable[str] | None,
     *,
     fault_profile: str | None = None,
+    preset: str | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Check what a search is asked for before anything runs. Returns the variables and the
     faults. Raises ``ValueError`` for an invalid case or an unknown variable or fault."""
+    if preset is not None and preset not in PRESETS:
+        raise ValueError(f"unknown preset {preset!r}; choose from {list(PRESETS)}")
     errors = cases.validate(case)
     if errors:
         raise ValueError("not an earful.case/1 document: " + "; ".join(errors))
@@ -99,7 +103,7 @@ def explore(
     random: int = 0,
     speeches: Iterable[int] | None = None,
     moments: Iterable[str] | None = None,
-    offsets_us: Iterable[int] = OFFSETS_US,
+    offsets_us: Iterable[int] | None = None,
     words: bool = True,
     delay_limit_us: int = DELAY_LIMIT_US,
     wait_us: int = WAIT_US,
@@ -109,6 +113,7 @@ def explore(
     planned: Callable[[Plan], None] | None = None,
     expect: Sequence[Expectation] = (),
     metamorphic: bool | Iterable[str] = False,
+    preset: str | None = None,
 ) -> Exploration:
     """Search ``case`` for the timings and faults at which it breaks a contract.
 
@@ -119,7 +124,13 @@ def explore(
     ``metamorphic=True`` additionally runs zero-config metamorphic sweeps. ``planned`` is told
     what is about to run. Once ``max_runs`` runs are made no further case is run and no further
     window measured, and the result is not ``complete``."""
-    kinds, fault_kinds = check_arguments(case, variables, faults, fault_profile=fault_profile)
+    kinds, fault_kinds = check_arguments(
+        case, variables, faults, fault_profile=fault_profile, preset=preset
+    )
+    if offsets_us is None:
+        offsets_us = (0,) if preset == "quick" else OFFSETS_US
+    if preset == "quick":
+        words = False
     check_samples(random)
     wanted_speeches, wanted_moments = _wanted(case, speeches, moments, profiles, max_runs)
     for name, value, least in (

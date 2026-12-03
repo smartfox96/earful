@@ -669,3 +669,86 @@ def test_the_overall_result_is_never_carried_by_colour_alone():
         assert report.OUTCOME_WORDS[outcome] in badge, "the word is in the badge"
     shapes = {report._status_shape(o) for o in (PASS, FAIL, UNOBSERVABLE, NOT_EXERCISED, "invalid")}
     assert len(shapes) == 5, "each outcome has its own shape"
+
+
+def test_timeline_draws_diagnostics_and_custom_verdict_evidence():
+    from earful import expect
+    from earful.core.schema import validate
+
+    events = golden("lk-1.8.12.book_then_interrupt")
+    template = events[-1]
+    item = {
+        "type": "message",
+        "id": "m1",
+        "role": "assistant",
+        "text": "Goodbye",
+        "interrupted": True,
+        "parts": [],
+    }
+    extra = [
+        ("world", "user.transcript_interim", {"speech": 0, "text": "interim words"}),
+        (
+            "world",
+            "provider.fault_injected",
+            {"of": "llm.stall", "nth": 1, "us": 250_000, "detail": "response delayed"},
+        ),
+        (
+            "llm",
+            "realtime.truncated",
+            {"item_id": "m1", "audio_end_ms": 125, "call": 1, "utterance": 1},
+        ),
+        ("llm", "memory.committed", {"item": item}),
+        (
+            "backend",
+            "http.requested",
+            {"request": 1, "method": "PUT", "url": "/booking", "intent": "book-table-1", "tool": 1},
+        ),
+        (
+            "application",
+            "app.raised",
+            {"where": "on_enter", "error": None, "message": "unavailable"},
+        ),
+        (
+            "application",
+            "app.config_changed",
+            {"what": "options", "session": {"allow_interruptions": False}},
+        ),
+    ]
+    template["data"].update(
+        stalled=True,
+        stalled_reason="waiting for model",
+        pending=["timer for reply"],
+        unapplied=["llm.stall 2"],
+    )
+    events[-1:-1] = [
+        {**template, "kind": kind, "source": source, "data": data} for source, kind, data in extra
+    ]
+    renumbered(events)
+    assert validate(events) == []
+    exp = expect("no-provider-stall", expect.never(expect.event("provider.fault_injected")))
+    doc = well_formed(report.render(events, expect=[exp]))
+    for label in [
+        "interim transcripts",
+        "provider faults",
+        "realtime truncations",
+        "memory commits",
+        "HTTP requests",
+        "application errors",
+        "config changes",
+        "llm.stall #1",
+        "125 ms",
+        "[interrupted]",
+        "http 1: PUT /booking -> book-table-1 (tool 1)",
+        "on_enter raised Error: unavailable",
+        "stalled waiting for model",
+        "left running timer for reply",
+        "unapplied llm.stall 2",
+        "Custom expectations",
+        "no-provider-stall",
+    ]:
+        assert label in doc.text
+    assert all(f"s{i}" in doc.timeline for i in range(len(events)))
+    assert "#c-expect" in doc.hrefs
+    assert report.render(
+        events, manifest={"predicate": {"contract": "expect", "expectation": {"formula": []}}}
+    )

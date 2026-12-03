@@ -970,3 +970,79 @@ def test_a_searchs_first_line_counts_only_the_rules_that_fail_it(capsys):
     first = out.splitlines()[0]
     assert status == OK and "A3/rule  in " in out
     assert "0 contract rule(s) broken" in first
+
+
+def menu_scenario():
+    from earful.livekit.cases import barge_in_mid_word
+
+    case = barge_in_mid_word()
+    case.speeches = [UserSpeech(start=0.5, end=2.5, transcript="Tell me about the menu.")]
+    case.sink_can_pause = True
+    return case
+
+
+def short_menu_scenario():
+    case = menu_scenario()
+    case.policy = ScriptedModel().otherwise(say="Soup.")
+    return case
+
+
+def test_python_keeps_named_expectations_and_cli_replays_paired_ledgers(tmp_path, capsys):
+    from earful import expect
+    from earful.core.predicate import ExpectationPredicate
+    from earful.livekit import explore, keep, replay
+
+    reference = f"{__name__}:menu_scenario"
+    exp = expect("speak-first", expect.never(expect.user_speech()))
+    found = explore(reference, variables=(), faults=(), expect=[exp], workers=0, preset="quick")
+    for rule in ("expect/speak-first", ExpectationPredicate(exp)):
+        kept = keep(found, rule, tmp_path / "expectation")
+        assert replay(kept).identical and replay(kept.directory, repeats=1).reproduced
+    status, _, err = earful(
+        capsys, "search", "missing:scenario", "--keep", "expect/speak-first", "--out", tmp_path
+    )
+    assert status == REFUSED and "explore(..., expect=[...])" in err
+    relation = "METAMORPHIC/noise-invariance"
+    status, out, _ = earful(
+        capsys,
+        "search",
+        reference,
+        "--workers",
+        "0",
+        "--quick",
+        "--variables",
+        "none",
+        "--faults",
+        "none",
+        "--metamorphic",
+        "--keep",
+        relation,
+        "--out",
+        tmp_path,
+        "--json",
+    )
+    assert status == BROKEN
+    directory = Path(json.loads(out)["bundles"][relation]["directory"])
+    assert earful(capsys, "replay", directory, "--expect", "reproduced")[0] == OK
+    page = tmp_path / "report.html"
+    assert earful(capsys, "report", directory, "-o", page)[0] == OK
+    assert "baseline (as found)" in page.read_text()
+
+
+def test_cli_random_parallel_diff_runs_the_second_scenario(capsys):
+    status, out, err = earful(
+        capsys,
+        "diff",
+        f"{__name__}:menu_scenario",
+        f"{__name__}:short_menu_scenario",
+        "--aspects",
+        "spoken",
+        "--random",
+        "15",
+        "--workers",
+        "2",
+        "--no-shrink",
+        "--json",
+    )
+    assert status == BROKEN, err
+    assert json.loads(out)["differences"][0]["aspect"] == "spoken"

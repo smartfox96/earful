@@ -1,170 +1,38 @@
-"""Precomputed trace view, formula base class, and ledger event/state selectors."""
+"""Composable predicates over ledger events and trace state."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-Event = dict[str, Any]
+from .temporal_view import _WORD_EVENT, Event, Trace
+
+
+def declarative(value: Any) -> bool:
+    if callable(value):
+        return False
+    if isinstance(value, (list, tuple)):
+        return all(declarative(v) for v in value)
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and declarative(v) for k, v in value.items())
+    return value is None or isinstance(value, (bool, int, float, str))
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, (list, tuple)):
+        return [_json_value(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _json_value(value[k]) for k in sorted(value)}
+    return value
 
 
 def _match_value(actual: Any, expected: Any) -> bool:
     if callable(expected):
         return bool(expected(actual))
+    if isinstance(expected, (list, dict)) and declarative(actual):
+        actual = _json_value(actual)
     return bool(actual == expected)
-
-
-_WORD_EVENT = "__word_played__"
-
-
-class Trace:
-    """Precomputed O(N log N) view of a ledger with exact per-word completion points."""
-
-    def __init__(self, events: Sequence[Event]) -> None:
-        raw_events = tuple(events)
-        self.agent_states: list[str | None] = []
-        self.audible: list[bool] = []
-        self.claim_plays: dict[int, set[str]] = {}
-        self.word_prefix: dict[int, tuple[str, str]] = {}  # idx -> (prev_prefix, curr_prefix)
-        self.call_agent: dict[int, str | None] = {}
-        self._index_cache: dict[int, list[int]] = {}
-
-        claims_by_call: dict[int, list[tuple[str, int, int]]] = {}
-        stamps_by_call: dict[int, list[tuple[int, list[int]]]] = {}
-        stamp_to_word: dict[int, str] = {}
-        for e in raw_events:
-            kind, data = e["kind"], e["data"]
-            if kind == "llm.request":
-                self.call_agent[int(data["call"])] = data.get("agent")
-            elif kind == "llm.response":
-                call = data["call"]
-                claims = data.get("claims") or ()
-                if claims:
-                    claims_by_call[call] = [
-                        (c["intent"], int(c["first_word"]), int(c["last_word"])) for c in claims
-                    ]
-            elif kind == "tts.synthesized":
-                stamps = [int(s) for s in data.get("stamps", ())]
-                words = list(data.get("words") or str(data.get("text", "")).split())
-                for stamp, word in zip(stamps, words, strict=False):
-                    stamp_to_word[stamp] = str(word)
-                if data.get("call") is not None:
-                    stamps_by_call.setdefault(int(data["call"]), []).append(
-                        (int(data["part"]), stamps)
-                    )
-
-        stamp_to_intents: dict[int, set[str]] = {}
-        for call, claim_list in claims_by_call.items():
-            parts = sorted(stamps_by_call.get(call, ()))
-            ordered_stamps = [stamp for _part, stamps in parts for stamp in stamps]
-            for intent, _first, last in claim_list:
-                if 0 <= last < len(ordered_stamps):
-                    stamp_to_intents.setdefault(ordered_stamps[last], set()).add(intent)
-
-        # Build timeline merging real ledger events with per-word playout completion points
-        # at their exact words_completed_us[pos] timestamps.
-        entries: list[
-            tuple[tuple[int, int, int, int], Event, set[str], tuple[str, str] | None]
-        ] = []
-        for e in raw_events:
-            kind, data = e["kind"], e["data"]
-            t_us, seq = int(e["t_us"]), int(e["seq"])
-            if kind == "playout.finished":
-                words_played = [int(s) for s in data.get("words_played", ())]
-                completed = [int(t) for t in data.get("words_completed_us", ())]
-                fallback_words = str(data.get("text_played", "")).split()
-                if words_played:
-                    prev_prefix = ""
-                    built: list[str] = []
-                    for pos, stamp in enumerate(words_played):
-                        w_t = completed[pos] if pos < len(completed) else t_us
-                        word_text = stamp_to_word.get(
-                            stamp, fallback_words[pos] if pos < len(fallback_words) else ""
-                        )
-                        if word_text:
-                            built.append(word_text)
-                        curr_prefix = " ".join(built)
-                        intents = set(stamp_to_intents.get(stamp, ()))
-                        synth: Event = {
-                            "seq": seq,
-                            "t_us": w_t,
-                            "source": e.get("source", "sink"),
-                            "kind": _WORD_EVENT,
-                            "data": {"stamp": stamp, "word": word_text, "text_played": curr_prefix},
-                        }
-                        entries.append(
-                            ((w_t, seq, 0, pos), synth, intents, (prev_prefix, curr_prefix))
-                        )
-                        prev_prefix = curr_prefix
-                elif data.get("text_played"):
-                    text_played = str(data["text_played"])
-                    synth = {
-                        "seq": seq,
-                        "t_us": t_us,
-                        "source": e.get("source", "sink"),
-                        "kind": _WORD_EVENT,
-                        "data": {"stamp": None, "word": text_played, "text_played": text_played},
-                    }
-                    entries.append(((t_us, seq, 0, 0), synth, set(), ("", text_played)))
-                entries.append(((t_us, seq, 1, 0), e, set(), None))
-            else:
-                entries.append(((t_us, seq, 1, 0), e, set(), None))
-
-        entries.sort(key=lambda item: item[0])
-
-        timeline: list[Event] = []
-        self.times: list[int] = []
-        self.seqs: list[int] = []
-        state: str | None = None
-        active_segments: set[int] = set()
-        paused_segments: set[int] = set()
-
-        for idx, (_key, e, intents, prefixes) in enumerate(entries):
-            timeline.append(e)
-            self.times.append(int(e["t_us"]))
-            self.seqs.append(int(e["seq"]))
-            kind, data = e["kind"], e["data"]
-            if kind == _WORD_EVENT:
-                if intents:
-                    self.claim_plays[idx] = intents
-                if prefixes is not None:
-                    self.word_prefix[idx] = prefixes
-            elif kind == "fw.agent_state_changed":
-                new = data.get("new")
-                state = new if isinstance(new, str) else state
-            elif kind == "fw.bot_started_speaking":
-                state = "speaking"
-            elif kind == "fw.bot_stopped_speaking":
-                state = "listening"
-            elif kind == "playout.started":
-                seg = int(data["segment"])
-                active_segments.add(seg)
-                paused_segments.discard(seg)
-            elif kind == "playout.paused":
-                paused_segments.add(int(data["segment"]))
-            elif kind == "playout.resumed":
-                paused_segments.discard(int(data["segment"]))
-            elif kind == "playout.finished":
-                seg = int(data["segment"])
-                active_segments.discard(seg)
-                paused_segments.discard(seg)
-            self.agent_states.append(state)
-            self.audible.append(bool(active_segments - paused_segments))
-
-        self.events: tuple[Event, ...] = tuple(timeline)
-
-    def __len__(self) -> int:
-        return len(self.events)
-
-    def matches(self, formula: Formula) -> list[int]:
-        """Sorted indices where ``formula`` holds (cached per formula object for this trace)."""
-        key = id(formula)
-        found = self._index_cache.get(key)
-        if found is None:
-            found = [i for i in range(len(self.events)) if formula.eval_at(self, i).ok]
-            self._index_cache[key] = found
-        return found
 
 
 @dataclass(frozen=True)
@@ -193,6 +61,15 @@ class Formula:
     def describe(self) -> str:
         return type(self).__name__
 
+    def to_json(self) -> dict[str, Any]:
+        raise ValueError("this formula has no declarative representation")
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> Formula:
+        from .temporal_json import read_formula
+
+        return read_formula(data)
+
     def __and__(self, other: Formula) -> Formula:
         return _And(self, other)
 
@@ -207,9 +84,20 @@ class Formula:
 
 
 class _PredicateFormula(Formula):
-    def __init__(self, label: str, fn: Callable[[Trace, int], bool]) -> None:
+    def __init__(
+        self, label: str, fn: Callable[[Trace, int], bool], *, spec: dict[str, Any] | None = None
+    ) -> None:
         self._label = label
         self._fn = fn
+        self._spec = spec if declarative(spec) else None
+
+    def to_json(self) -> dict[str, Any]:
+        if self._spec is None:
+            raise ValueError(
+                "cannot freeze expectation with a Python callable matcher into earful.bundle/1; "
+                "use declarative matchers"
+            )
+        return {key: _json_value(value) for key, value in self._spec.items()}
 
     def describe(self) -> str:
         return self._label
@@ -227,6 +115,9 @@ class _PredicateFormula(Formula):
 class _Not(Formula):
     def __init__(self, inner: Formula) -> None:
         self.inner = inner
+
+    def to_json(self) -> dict[str, Any]:
+        return {"op": "not", "inner": self.inner.to_json()}
 
     def describe(self) -> str:
         return f"~({self.inner.describe()})"
@@ -247,6 +138,9 @@ class _And(Formula):
     def __init__(self, left: Formula, right: Formula) -> None:
         self.left, self.right = left, right
 
+    def to_json(self) -> dict[str, Any]:
+        return {"op": "and", "left": self.left.to_json(), "right": self.right.to_json()}
+
     def describe(self) -> str:
         return f"({self.left.describe()} & {self.right.describe()})"
 
@@ -260,6 +154,9 @@ class _And(Formula):
 class _Or(Formula):
     def __init__(self, left: Formula, right: Formula) -> None:
         self.left, self.right = left, right
+
+    def to_json(self) -> dict[str, Any]:
+        return {"op": "or", "left": self.left.to_json(), "right": self.right.to_json()}
 
     def describe(self) -> str:
         return f"({self.left.describe()} | {self.right.describe()})"
@@ -284,6 +181,13 @@ class _Implies(Formula):
     def __init__(self, trigger: Formula, consequent: Formula) -> None:
         self.trigger, self.consequent = trigger, consequent
 
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "op": "implies",
+            "trigger": self.trigger.to_json(),
+            "consequent": self.consequent.to_json(),
+        }
+
     def describe(self) -> str:
         return f"({self.trigger.describe()} >> {self.consequent.describe()})"
 
@@ -306,6 +210,8 @@ class _Implies(Formula):
 
 def event(kind: str, **matchers: Any) -> Formula:
     """Match ledger events with ``kind`` and matching data (or top-level) fields."""
+    if declarative(matchers):
+        matchers = _json_value(matchers)
     desc = (
         f"event({kind!r}"
         + (", " + ", ".join(f"{k}={v!r}" for k, v in matchers.items()) if matchers else "")
@@ -323,7 +229,7 @@ def event(kind: str, **matchers: Any) -> Formula:
                 return False
         return True
 
-    return _PredicateFormula(desc, _pred)
+    return _PredicateFormula(desc, _pred, spec={"op": "event", "kind": kind, "matchers": matchers})
 
 
 def user_speech(
@@ -360,7 +266,11 @@ def user_speech(
         parts.insert(0, f"index={index!r}")
     if transcript is not None:
         parts.append(f"transcript={transcript!r}")
-    return _PredicateFormula(f"user_speech({', '.join(parts)})", _pred)
+    return _PredicateFormula(
+        f"user_speech({', '.join(parts)})",
+        _pred,
+        spec={"op": "user_speech", "index": index, "phase": phase, "transcript": transcript},
+    )
 
 
 def model_call(
@@ -409,7 +319,11 @@ def model_call(
         parts.append(f"agent={agent!r}")
     if text is not None:
         parts.append(f"text={text!r}")
-    return _PredicateFormula(f"model_call({', '.join(parts)})", _pred)
+    return _PredicateFormula(
+        f"model_call({', '.join(parts)})",
+        _pred,
+        spec={"op": "model_call", "call": call, "phase": phase, "agent": agent, "text": text},
+    )
 
 
 def tool_call(
@@ -463,16 +377,36 @@ def word_played(
     if text is not None:
         parts.append(f"text={text!r}")
     label = f"word_played({', '.join(parts)})" if parts else "word_played()"
-    return _PredicateFormula(label, _pred)
+    return _PredicateFormula(label, _pred, spec={"op": "word_played", "claim": claim, "text": text})
 
 
 def sink_audible() -> Formula:
     """State predicate holding whenever audio playout is actively audible at the sink."""
-    return _PredicateFormula("sink_audible()", lambda trace, idx: trace.audible[idx])
+    return _PredicateFormula(
+        "sink_audible()", lambda trace, idx: trace.audible[idx], spec={"op": "sink_audible"}
+    )
 
 
 def agent_state(name: str) -> Formula:
     """State predicate holding whenever the framework's agent state equals ``name``."""
     return _PredicateFormula(
-        f"agent_state({name!r})", lambda trace, idx: trace.agent_states[idx] == name
+        f"agent_state({name!r})",
+        lambda trace, idx: trace.agent_states[idx] == name,
+        spec={"op": "agent_state", "name": name},
     )
+
+
+__all__ = [
+    "Event",
+    "Formula",
+    "Trace",
+    "Witness",
+    "agent_state",
+    "effect_committed",
+    "event",
+    "model_call",
+    "sink_audible",
+    "tool_call",
+    "user_speech",
+    "word_played",
+]

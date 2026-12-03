@@ -225,11 +225,9 @@ def test_each_module_fits_its_line_budget():
     offenders = []
     for path in sorted(root.rglob("*.py")):
         name = path.relative_to(root).as_posix()
-        if name in {"core/html.py"}:
-            continue
         budget = budgets.get(name, 500)
         lines = len(path.read_text().splitlines())
-        if lines > budget:
+        if lines >= budget:
             offenders.append(f"{name} has {lines} lines, budget {budget}")
     assert not offenders, offenders
 

@@ -94,7 +94,7 @@ def test_every_command_and_option_the_testing_page_names_exists():
     named = set(re.findall(r"`earful ([a-z]+)[ `]", TESTING_DOC))
     assert named == set(commands), named ^ set(commands)
     known = {option for sub in commands.values() for option in sub._option_string_actions}
-    plugin = {"--earful-out", "--earful-workers"}
+    plugin = {"--earful-out", "--earful-workers", "--earful-preset"}
     options = set(re.findall(r"`(--[a-z-]+)", TESTING_DOC)) - plugin
     assert options and options <= known, options - known
 

@@ -5,6 +5,7 @@ from .coverage import Break, Exploration, NotJudged, Plan, Tried, Unread
 from .faults import Faulted, faulted_versions
 from .placer import (
     DEFAULT_VARIABLES,
+    PRESETS,
     WAIT_US,
     WORKERS_VARIABLE,
     check_arguments,
@@ -37,6 +38,7 @@ __all__ = [
     "DEFAULT_VARIABLES",
     "DELAY_LIMIT_US",
     "OFFSETS_US",
+    "PRESETS",
     "PROVIDER_FAULT_DEFAULTS_US",
     "STRETCHED",
     "STRETCH_US",

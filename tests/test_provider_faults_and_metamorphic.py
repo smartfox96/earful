@@ -485,3 +485,53 @@ def test_diff_runs_discovers_and_shrinks_divergence_and_cli_ledger_diff(tmp_path
     )
     assert expect.event("playout.paused") is not None
     assert copy.deepcopy(case) == case
+
+
+def test_diff_probes_exact_transitions_unique_to_the_second_runner():
+    case = _base_case()
+    cut = 4_321_000
+
+    def second(c):
+        events = _build_ledger(c, commits=2 if c["hangup_us"] == cut else 1)
+        ev = next(e for e in events if e["kind"] == "playout.started")
+        delta = cut - ev["t_us"]
+        for event in events[ev["seq"] :]:
+            event["t_us"] += delta
+            if event["kind"] == "playout.finished":
+                event["data"]["words_completed_us"] = [
+                    t + delta for t in event["data"]["words_completed_us"]
+                ]
+        return events
+
+    results = []
+    batches = []
+
+    def mapped(fn, batch):
+        batches.append(len(batch))
+        return map(fn, batch)
+
+    for each in (None, mapped):
+        result = diff.diff_runs(
+            case, _build_ledger, second, variables=("user.hangup",), each_a=each, each_b=each
+        )
+        assert result.diverged and not result.original_diverged
+        assert result.minimal_case["hangup_us"] == cut and result.windows
+        results.append(result.found_case)
+    assert results[0] == results[1] and max(batches) > 1
+
+
+def test_diff_random_draws_reproducible_combinations():
+    case = _base_case()
+
+    def second(c):
+        return _build_ledger(c, commits=2 if len(c["faults"]) > 1 else 1)
+
+    options = {"variables": (), "fault_profile": "all", "shrink": False}
+    assert not diff.diff_runs(case, _build_ledger, second, **options).diverged
+    for each in (None, map):
+        result = diff.diff_runs(
+            case, _build_ledger, second, random=15, each_a=each, each_b=each, **options
+        )
+        assert result.diverged and len(result.found_case["faults"]) > 1
+    with pytest.raises(ValueError, match="random"):
+        diff.diff_runs(case, _build_ledger, second, random=-1)

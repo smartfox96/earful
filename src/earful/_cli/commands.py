@@ -79,6 +79,10 @@ def _search(args: argparse.Namespace) -> int:
     allow, require = _asked(args)
     keep = [Predicate.parse(rule) for rule in args.keep or []]
     for predicate in keep:
+        if predicate.contract == "expect":
+            raise Refused(
+                "keep expect/<name> bundles in Python via explore(..., expect=[...]) and keep(...)"
+            )
         try:
             bundle.check_bundle_predicate(predicate)
         except ValueError as exc:
@@ -118,6 +122,7 @@ def _search(args: argparse.Namespace) -> int:
             max_runs=args.max_runs,
             planned=lambda plan: print(f"earful: {plan}", file=sys.stderr),
             metamorphic=args.metamorphic,
+            preset="quick" if args.quick else None,
             **_in_us(
                 delay_limit_us=args.delay_limit_ms, wait_us=args.wait_ms, stretch_us=args.stretch_ms
             ),

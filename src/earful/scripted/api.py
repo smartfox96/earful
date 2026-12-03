@@ -16,6 +16,7 @@ from typing import Any, Generic, ParamSpec, Protocol, TypeVar
 
 from ..core import bundle, crosscheck, diff, metamorphic, search
 from ..core.predicate import Predicate
+from ..core.search.random_search import check_samples
 from ..core.shrink import nearest
 from ..core.temporal import Expectation
 from .cassette import CassetteRecorder, Claims, RecordedModel, openai_chat_completer
@@ -45,6 +46,10 @@ class RunCase(Protocol[CaseT_contra, ResultT_co]):
 
 class WorkersUnavailable(RuntimeError):
     """Worker processes could not be started, or one died before it ran a case."""
+
+
+def _run_for_scenario(fn: search.Run, ref: str, data: dict[str, Any]) -> list[dict[str, Any]]:
+    return fn({**data, "scenario": ref})
 
 
 def seeded(data: dict[str, Any] | None, seed: int | None) -> int:
@@ -172,6 +177,7 @@ class AdapterAPI(Generic[Case, RunResult]):
         stretch_us: int = search.STRETCH_US,
         expect: Sequence[Expectation] = (),
         metamorphic: bool | Iterable[str] = False,
+        preset: str | None = None,
     ) -> search.Exploration:
         """Search a scenario for the timings and faults at which it breaks a contract.
         ``workers`` above 0 runs cases in that many processes and needs an importable scenario;
@@ -194,6 +200,7 @@ class AdapterAPI(Generic[Case, RunResult]):
                 "speeches": speeches,
                 "moments": moments,
                 "words": words,
+                "preset": preset,
                 "max_runs": max_runs,
                 "planned": planned,
                 "delay_limit_us": delay_limit_us,
@@ -214,7 +221,7 @@ class AdapterAPI(Generic[Case, RunResult]):
         start = found.default(seeded(None, seed)) if data is None else data
         # Checked here too, before any worker process is started.
         variables, resolved_faults = search.check_arguments(
-            start, variables, faults, fault_profile=fault_profile
+            start, variables, faults, fault_profile=fault_profile, preset=preset
         )
         seeded(data, seed)
         same_scenario(found.reference, data)
@@ -227,6 +234,7 @@ class AdapterAPI(Generic[Case, RunResult]):
             "speeches": speeches,
             "moments": moments,
             "words": words,
+            "preset": preset,
             "max_runs": max_runs,
             "planned": planned,
             "delay_limit_us": delay_limit_us,
@@ -355,9 +363,19 @@ class AdapterAPI(Generic[Case, RunResult]):
         breaking = [tried.candidate.case for tried in found.breaking(predicate)]
         if not breaking and predicate in found.original.failures:
             breaking = [found.case]  # it breaks as given, and nowhere the search went
+        if predicate.contract == "METAMORPHIC" and found.metamorphic is not None:
+            breaking = [
+                mf.case
+                for mf in found.metamorphic.failures
+                if mf.predicate == predicate and mf.case is not None
+            ]
         if not breaking:
             raise ValueError(f"the search found no case that breaks {predicate}")
-        author = self.scenario.default(reference, found.case["seed"])
+        author = (
+            found.case
+            if predicate.contract == "METAMORPHIC"
+            else self.scenario.default(reference, found.case["seed"])
+        )
         directory = Path(directory)
         reduced = found.shrunk.get(predicate)
         with self.quiet():
@@ -368,6 +386,7 @@ class AdapterAPI(Generic[Case, RunResult]):
                 predicate,
                 author=author,
                 repeats=repeats,
+                expect=found.runner.expect,
                 environment=self.scenario.environment(),
                 scenario_digest=self.scenario.fingerprint(reference),
             )
@@ -412,34 +431,60 @@ class AdapterAPI(Generic[Case, RunResult]):
         fault_profile: str | None = None,
         max_runs: int | None = None,
         shrink: bool = True,
+        random: int = 0,
+        workers: int | None = None,
     ) -> diff.DiffResult:
-        """Run differential search between two scenarios in-process and shrink any divergence."""
+        """Run differential search between two scenarios and shrink any divergence."""
         a = self.scenario.Scenario.of(source_a)
         b = self.scenario.Scenario.of(source_b)
         start = a.default(seeded(None, seed)) if data is None else data
         seeded(data, seed)
 
-        def run_a(case_data: dict[str, Any]) -> list[dict[str, Any]]:
-            with self.quiet():
-                return a.run(case_data)
-
-        def run_b(case_data: dict[str, Any]) -> list[dict[str, Any]]:
-            with self.quiet():
-                return b.run(case_data)
-
-        return diff.diff_runs(
-            start,
-            run_a,
-            run_b,
-            aspects=aspects,
-            variables=variables,
-            faults=faults,
-            fault_profile=fault_profile,
-            max_runs=max_runs,
-            shrink=shrink,
-            label_a=a.reference or "scenario A",
-            label_b=b.reference or "scenario B",
+        check_samples(random)
+        if workers is not None and workers < 0:
+            raise ValueError(f"workers must be nonnegative; got {workers}")
+        kinds, resolved = search.check_arguments(
+            start, variables, faults, fault_profile=fault_profile
         )
+        options: dict[str, Any] = {
+            "aspects": aspects,
+            "variables": kinds,
+            "faults": resolved,
+            "random": random,
+            "max_runs": max_runs,
+            "shrink": shrink,
+            "label_a": a.reference or "scenario A",
+            "label_b": b.reference or "scenario B",
+        }
+        count = (
+            min(self._suited(a.reference), self._suited(b.reference))
+            if workers is None
+            else workers
+        )
+        if count:
+            ref_a = self.scenario.importable(a.reference, "diff in worker processes")
+            ref_b = self.scenario.importable(b.reference, "diff in worker processes")
+            try:
+                with self.scenario.pool(count) as pool:
+                    return diff.diff_runs(
+                        start,
+                        functools.partial(_run_for_scenario, self.run_in_worker, ref_a),
+                        functools.partial(_run_for_scenario, self.run_in_worker, ref_b),
+                        each_a=pool.map,
+                        each_b=pool.map,
+                        **options,
+                    )
+            except (
+                BrokenProcessPool,
+                OSError,
+                NotImplementedError,
+                ImportError,
+                WorkersUnavailable,
+            ) as exc:
+                if workers is not None:
+                    raise WorkersUnavailable(f"diff workers unavailable: {exc}") from exc
+        with self.quiet():
+            return diff.diff_runs(start, a.run, b.run, **options)
 
     def replay(self, directory: Path | str | bundle.Bundle, *, repeats: int = 3) -> bundle.Replay:
         """Run a bundle's reduced case again: ``reproduced`` if every run breaks its rule, ``clean``

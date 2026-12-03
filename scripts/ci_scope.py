@@ -106,7 +106,7 @@ RULES = (
     ("tests/bundles/pc-**", "pipecat"),
     ("tests/bundles/lk-**", "livekit"),
     ("tests/shapes/livekit/**", "livekit"),
-    ("src/earful/core/html.py", "report"),
+    ("src/earful/core/html/**", "report"),
     ("src/earful/core/checker/**", "checker"),
     ("src/earful/core/outcome.py", "checker"),
     ("tests/test_checker.py", "checker"),

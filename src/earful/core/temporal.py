@@ -31,6 +31,9 @@ class _Always(Formula):
         self.inner = inner
         self._label = label
 
+    def to_json(self) -> dict[str, Any]:
+        return {"op": "always", "inner": self.inner.to_json(), "label": self._label}
+
     def describe(self) -> str:
         return self._label or f"always({self.inner.describe()})"
 
@@ -66,6 +69,9 @@ class _Eventually(Formula):
     def __init__(self, target: Formula) -> None:
         self.target = target
 
+    def to_json(self) -> dict[str, Any]:
+        return {"op": "eventually", "target": self.target.to_json()}
+
     def describe(self) -> str:
         return f"eventually({self.target.describe()})"
 
@@ -95,6 +101,9 @@ class _Within(Formula):
         self.bound_us = to_us(float(bound_s))
         self.bound_s = float(bound_s)
         self.target = target
+
+    def to_json(self) -> dict[str, Any]:
+        return {"op": "within", "target": self.target.to_json(), "bound_s": self.bound_s}
 
     def describe(self) -> str:
         return f"within({self.bound_s:g}s, {self.target.describe()})"
@@ -131,6 +140,9 @@ class _Within(Formula):
 class _Before(Formula):
     def __init__(self, first: Formula, second: Formula) -> None:
         self.first, self.second = first, second
+
+    def to_json(self) -> dict[str, Any]:
+        return {"op": "before", "first": self.first.to_json(), "second": self.second.to_json()}
 
     def describe(self) -> str:
         return f"before({self.first.describe()}, {self.second.describe()})"
@@ -181,6 +193,9 @@ class _Previously(Formula):
     def __init__(self, past: Formula) -> None:
         self.past = past
 
+    def to_json(self) -> dict[str, Any]:
+        return {"op": "previously", "past": self.past.to_json()}
+
     def describe(self) -> str:
         return f"previously({self.past.describe()})"
 
@@ -204,6 +219,14 @@ class _Previously(Formula):
 class _HoldsUntil(Formula):
     def __init__(self, state: Formula, release: Formula, *, must_release: bool = False) -> None:
         self.state, self.release, self.must_release = state, release, must_release
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "op": "holds_until",
+            "state": self.state.to_json(),
+            "release": self.release.to_json(),
+            "must_release": self.must_release,
+        }
 
     def describe(self) -> str:
         return f"holds_until({self.state.describe()}, {self.release.describe()})"
@@ -274,6 +297,19 @@ class Expectation:
 
     name: str
     formula: Formula
+
+    def to_json(self) -> dict[str, Any]:
+        return {"name": self.name, "formula": self.formula.to_json()}
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> Expectation:
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("name"), str)
+            or not data["name"].strip()
+        ):
+            raise ValueError("expectation needs a nonempty name")
+        return cls(data["name"], Formula.from_json(data.get("formula", {})))
 
     def findings(self, events: Sequence[Event]) -> tuple[Finding, ...]:
         """Structured findings for every violation of this expectation on ``events``."""
