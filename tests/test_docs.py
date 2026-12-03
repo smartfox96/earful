@@ -1054,7 +1054,12 @@ def test_troubleshooting_covers_runtime_diagnostics():
         ),
         "pipecat/worker.py": ("LLMSummarizeContextFrame uses its own summary model",),
         "pipecat/harness.py": ("catch-all effect '*'", "pass either bot or entrypoint, not both"),
-        "livekit/case.py": ("pass either agent or entrypoint, not both",),
+        "livekit/case.py": (
+            "pass either agent or entrypoint, not both",
+            "prewarm requires Case(entrypoint=...)",
+        ),
+        "pipecat/container.py": ("entrypoint pipeline contains a second LLMService",),
+        "scripted/socket_guard.py": ("blocked on the virtual clock",),
         "livekit/entrypoint.py": ("entrypoint returned without calling AgentSession.start()",),
         "pipecat/entrypoint.py": (
             "entrypoint returned without calling PipelineRunner.run() or WorkerRunner.run()",

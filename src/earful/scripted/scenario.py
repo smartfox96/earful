@@ -123,7 +123,11 @@ def fingerprint(scenario: str) -> str:
     return hashlib.sha256(source.encode("utf-8")).hexdigest() if source else ""
 
 
-_DEFAULT_OMITTED: dict[str, Any] = {"tts_synthesis_rate": 2.0}
+_DEFAULT_OMITTED: dict[str, Any] = {
+    "tts_synthesis_rate": 2.0,
+    "allow_daemon_threads": False,
+    "allow_app_errors": (),
+}
 
 
 def _check_settings(
@@ -137,6 +141,11 @@ def _check_settings(
         if wanted is int:
             ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
             kind = "time in microseconds"
+        elif wanted is tuple:
+            ok = isinstance(value, (list, tuple)) and all(
+                isinstance(item, str) and bool(item.strip()) for item in value
+            )
+            kind = "list of nonempty strings"
         elif wanted is float:
             ok = (
                 isinstance(value, (int, float))
@@ -195,8 +204,8 @@ def describe(
         "settings": {
             **{name: to_us(seconds(attr, getattr(case, attr))) for name, attr in times.items()},
             **{
-                name: getattr(case, attr)
-                for name, (attr, _kind) in plain.items()
+                name: list(getattr(case, attr)) if kind is tuple else getattr(case, attr)
+                for name, (attr, kind) in plain.items()
                 if not (name in _DEFAULT_OMITTED and getattr(case, attr) == _DEFAULT_OMITTED[name])
             },
         },
@@ -247,9 +256,12 @@ def build(
         Fault(f["of"], f["nth"], None if f["us"] is None else to_seconds(f["us"]))
         for f in data["faults"]
     ]
-    for name, value in data["settings"].items():
+    settings = {**_DEFAULT_OMITTED, **data["settings"]}
+    for name, value in settings.items():
         if name in times:
             setattr(case, times[name], to_seconds(value))
+        elif plain[name][1] is tuple:
+            setattr(case, plain[name][0], tuple(value))
         elif plain[name][1] is float:
             setattr(case, plain[name][0], float(value))
         else:

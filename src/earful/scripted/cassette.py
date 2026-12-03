@@ -13,6 +13,7 @@ from typing import Any
 from .model import Claim, Policy, Reply, ToolCall
 from .openai_chat import openai_chat_completer
 from .playbook import Context, NoRule
+from .socket_guard import allow_live_sockets
 
 SCHEMA = "earful.cassette/1"
 SCHEMA_MINOR = 0
@@ -191,7 +192,9 @@ class CassetteRecorder:
         context = canonicalize_context(items)
         exact = _canonical(context)
         if exact not in self._replies:
-            answer = _claims(items, self.completer(items), self.claims)
+            with allow_live_sockets():
+                raw_reply = self.completer(items)
+            answer = _claims(items, raw_reply, self.claims)
             # Tool IDs are assigned by the adapter on each request, including repeated contexts.
             answer = replace(
                 answer, tool_calls=tuple(replace(t, call_id=None) for t in answer.tool_calls)

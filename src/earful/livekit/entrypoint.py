@@ -113,6 +113,43 @@ async def _start_entrypoint_body(
         found_tools.update(tools.witness_agent_tools_sync(agent))
         watch_agent(agent, context.raised, kit.handles)
 
+    def _install_realtime() -> tuple[ScriptedRealtimeModel, TranscriptSynchronizer]:
+        rt_server = ScriptedRealtimeServer(
+            ledger,
+            case.policy,
+            harness_errors,
+            case.speeches,
+            world_origin,
+            faults=kit.faults,
+            seconds_per_letter=case.seconds_per_letter,
+            tts_ttfb=case.tts_ttfb,
+            tts_synthesis_rate=case.tts_synthesis_rate,
+            vad_min_speech_us=to_us(case.vad_min_speech),
+            vad_min_silence_us=to_us(case.vad_min_silence),
+        )
+        rt_memory = Memory(rt_server.replies, kit.handles, rt_server.delivered)
+        rt_model = ScriptedRealtimeModel(rt_server, world_origin, rt_memory, kit.handles)
+        rt_tts = StampedTTS(
+            ledger,
+            rt_server.replies,
+            handles=kit.handles,
+            seconds_per_letter=case.seconds_per_letter,
+            ttfb=case.tts_ttfb,
+            table=rt_server.table,
+            next_utterance=rt_server.next_utterance,
+        )
+        rt_sink = case.sink(ledger, rt_server.table, can_pause=case.sink_can_pause)
+        seams.set_supplied_finalizer(rt_sink, rt_tts.finalize_supplied)
+        rt_sync = TranscriptSynchronizer(
+            next_in_chain_audio=rt_sink, next_in_chain_text=NullTextOutput()
+        )
+        captured["rt_server"] = rt_server
+        captured["rt_memory"] = rt_memory
+        captured["rt_tts"] = rt_tts
+        captured["rt_sink"] = rt_sink
+        captured["close_rt_sync"] = register_sync(stack, rt_sync)
+        return rt_model, rt_sync
+
     def _on_init(session: Any, orig_init: Any, *args: Any, **kwargs: Any) -> None:
         raw_llm = kwargs.get("llm", seams.NOT_GIVEN)
         is_realtime = is_given(raw_llm) and raw_llm is not None and seams.is_realtime_model(raw_llm)
@@ -121,40 +158,7 @@ async def _start_entrypoint_body(
             for opt in ("stt", "tts", "vad"):
                 if opt in kwargs and is_given(kwargs[opt]) and kwargs[opt] is not None:
                     substituted[opt] = describe_provider(kwargs[opt])
-            rt_server = ScriptedRealtimeServer(
-                ledger,
-                case.policy,
-                harness_errors,
-                case.speeches,
-                world_origin,
-                faults=kit.faults,
-                seconds_per_letter=case.seconds_per_letter,
-                tts_ttfb=case.tts_ttfb,
-                tts_synthesis_rate=case.tts_synthesis_rate,
-                vad_min_speech_us=to_us(case.vad_min_speech),
-                vad_min_silence_us=to_us(case.vad_min_silence),
-            )
-            rt_memory = Memory(rt_server.replies, kit.handles, rt_server.delivered)
-            rt_model = ScriptedRealtimeModel(rt_server, world_origin, rt_memory, kit.handles)
-            rt_tts = StampedTTS(
-                ledger,
-                rt_server.replies,
-                handles=kit.handles,
-                seconds_per_letter=case.seconds_per_letter,
-                ttfb=case.tts_ttfb,
-                table=rt_server.table,
-                next_utterance=rt_server.next_utterance,
-            )
-            rt_sink = case.sink(ledger, rt_server.table, can_pause=case.sink_can_pause)
-            seams.set_supplied_finalizer(rt_sink, rt_tts.finalize_supplied)
-            rt_sync = TranscriptSynchronizer(
-                next_in_chain_audio=rt_sink, next_in_chain_text=NullTextOutput()
-            )
-            captured["rt_server"] = rt_server
-            captured["rt_memory"] = rt_memory
-            captured["rt_tts"] = rt_tts
-            captured["rt_sink"] = rt_sink
-            captured["close_rt_sync"] = register_sync(stack, rt_sync)
+            rt_model, rt_sync = _install_realtime()
             kwargs.pop("turn_detection", None)
             kwargs["turn_handling"] = {
                 "turn_detection": "realtime_llm",
@@ -200,7 +204,13 @@ async def _start_entrypoint_body(
     ) -> Any:
         captured["session"] = session
         captured["agent"] = agent
-        substitute_agent_providers(agent, substituted, turn_detector)
+        saw_realtime = substitute_agent_providers(agent, substituted, turn_detector)
+        if captured.get("rt_server") is None and saw_realtime:
+            rt_model, rt_sync = _install_realtime()
+            interruption = {**session.options.interruption, "mode": "vad"}
+            seams.upgrade_session_to_realtime(session, rt_model, interruption)
+            session.output.audio = rt_sync.audio_output
+            session.output.transcription = rt_sync.text_output
         if any(k == "turn_detection" or k.endswith(".turn_detection") for k in substituted):
             kit.vad.clear_late_eou()
         checked.append(agent)
@@ -241,7 +251,13 @@ async def _start_entrypoint_body(
     context.raised.tool_errors = witness.exceptions
     context.raised.control = (lk.StopResponse,)
 
+    prewarm_fn = resolve_entrypoint(case.prewarm) if case.prewarm is not None else None
+
     async def _run_entry() -> Any:
+        if prewarm_fn is not None:
+            pre = prewarm_fn(vctx.proc)
+            if asyncio.iscoroutine(pre):
+                await pre
         res = entry_fn(vctx)
         if asyncio.iscoroutine(res):
             return await res

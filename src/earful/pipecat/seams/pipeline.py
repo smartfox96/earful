@@ -12,6 +12,7 @@ from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.processors.frameworks.rtvi.processor import RTVIProcessor
+from pipecat.turns import user_stop
 from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
     TurnAnalyzerUserTurnStopStrategy,
 )
@@ -204,6 +205,43 @@ def virtualize_vad(user: Any) -> tuple[Any | None, float | None, float | None]:
     params.vad_analyzer = None
     user._vad_controller = None
     return vad, start_secs, stop_secs
+
+
+def virtualize_turn_completion(user_agg: Any, fallback_speech_timeout: float) -> str | None:
+    params = aggregator_params(user_agg)
+    controller = turn_controller(user_agg)
+    strategies = controller.user_turn_strategies
+    declared = list(strategies.stop or ())
+    active = getattr(controller, "_user_turn_stop_strategies", None) or declared
+    completion_type = getattr(user_stop, "LLMTurnCompletionUserTurnStopStrategy", ())
+
+    def is_completion(strategy: Any) -> bool:
+        return isinstance(strategy, completion_type) or (
+            bool(getattr(strategy, "waits_for_inference", False))
+            and "TurnCompletion" in type(strategy).__name__
+        )
+
+    completion = next((s for s in [*active, *declared] if is_completion(s)), None)
+    if completion is None and not getattr(params, "filter_incomplete_user_turns", False):
+        return None
+
+    remaining = [s for s in declared if not is_completion(getattr(s, "inner", s))]
+    if not remaining:
+        remaining.append(
+            user_stop.SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=fallback_speech_timeout)
+        )
+    strategies.stop = remaining
+    resolve = getattr(controller, "_stop_strategies_of", None)
+    controller._user_turn_stop_strategies = resolve(strategies) if resolve else list(remaining)
+    if hasattr(params, "filter_incomplete_user_turns"):
+        params.filter_incomplete_user_turns = False
+    if hasattr(params, "user_turn_completion_config"):
+        params.user_turn_completion_config = None
+    return (
+        type(completion).__name__
+        if completion is not None
+        else "LLMTurnCompletionUserTurnStopStrategy"
+    )
 
 
 def turn_analyzer_strategies(user: Any) -> list[TurnAnalyzerUserTurnStopStrategy]:

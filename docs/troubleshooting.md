@@ -272,8 +272,8 @@ invalid: 1 pieces of work left the virtual clock for a thread
 
 Something in the agent's code, or in a tool, used a thread, a socket or a child process.
 That work takes real time, which the virtual clock cannot move
-([`compatibility.md`](compatibility.md#the-virtual-clock)). The second message is for
-`asyncio.to_thread` and `loop.run_in_executor`. Give the agent a stand-in for the service
+([`compatibility.md`](compatibility.md#the-virtual-clock)). The second message identifies work submitted
+to an explicit executor. Cases run `asyncio.to_thread` and the default executor inline. Give the agent a stand-in for the service
 that does the work, or declare the tool an effect so that its body does not run.
 
 ### Work still running when the run stops waiting
@@ -724,6 +724,23 @@ Choose one application factory or entrypoint. The LiveKit entrypoint must reach
 `AgentSession.start()`. The Pipecat entrypoint must run a pipeline task or
 register a pipeline worker with its runner. Check early returns, configuration
 branches and the setup function your case imports.
+
+```text
+prewarm requires Case(entrypoint=...)
+entrypoint pipeline contains a second LLMService (OpenAILLMService); Earful scripts one LLMService per pipeline
+```
+
+Supply the worker initializer alongside its LiveKit entrypoint. For a Pipecat
+cascade, use one model service and one speech synthesis service in the pipeline.
+
+```text
+synchronous socket connect to 127.0.0.1:8080 blocked on the virtual clock; declare HttpRoute on Case or virtualize the service
+```
+
+Use an async HTTP client with a declared `HttpRoute`, or supply an in-memory
+implementation of the service. Catching the socket exception still leaves the
+attempt in the run diagnostics. A case runs `asyncio.to_thread` on the clock
+thread, so moving a synchronous request into that call encounters the same guard.
 
 ## Missing, damaged or unfinished evidence
 

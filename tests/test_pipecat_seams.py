@@ -372,3 +372,23 @@ async def test_realtime_websocket_install_and_teardown(monkeypatch):
     cancel.assert_awaited_once_with(receive, timeout=1.0)
     assert rt._websocket is rt._receive_task is None
     assert not rt._disconnecting and not rt._api_session_ready
+
+
+def test_turn_completion_replacement_keeps_declared_stops_and_supplies_fallback():
+    from pipecat.turns.user_stop import LLMTurnCompletionUserTurnStopStrategy
+
+    for keep_timeout in (True, False):
+        timeout = SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.25)
+        completion = LLMTurnCompletionUserTurnStopStrategy()
+        params = LLMUserAggregatorParams(
+            user_turn_strategies=UserTurnStrategies(
+                stop=[timeout, completion] if keep_timeout else [completion]
+            )
+        )
+        user = LLMContextAggregatorPair(LLMContext(), user_params=params).user()
+        assert seams.virtualize_turn_completion(user, 0.8) == type(completion).__name__
+        controller = seams.turn_controller(user)
+        (stop,) = controller.user_turn_strategies.stop
+        assert seams.speech_timeout(stop) == (0.25 if keep_timeout else 0.8)
+        assert controller._user_turn_stop_strategies == [stop]
+        assert seams.virtualize_turn_completion(user, 0.8) is None

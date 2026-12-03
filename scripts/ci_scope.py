@@ -6,7 +6,8 @@
       variables the workflow sets: TIER, EVENT, ACTION, BEFORE and BASE_SHA
 
 A path selects what the first rule it matches says. A path no rule matches selects the
-group "broad". The full tier runs everything whatever changed. Needs Python 3.10 and git.
+group "broad". The full tier runs everything whatever changed, and the release tier the
+same with fewer macOS cells. Needs Python 3.10 and git.
 """
 
 from __future__ import annotations
@@ -62,7 +63,7 @@ GROUPS = {
     "breaks": ("lint",),
     "broad": ("core", "report", "bare"),
 }
-# What the full tier runs: each night on main, on request, and before a release.
+# What the full tier runs: each night on main and on request.
 FULL = (
     "prose",
     "lint",
@@ -78,6 +79,11 @@ FULL = (
     "pc every linux 3.12 wheel",
     "pc every macos 3.13",
 )
+# What a release runs on its commit: the full tier with macOS on the edge releases alone.
+# GitHub runs few macOS jobs at a time, and one it never starts fails the release.
+MACOS_IN_A_RELEASE = ("lk oldest macos", "lk newest macos", "pc newest macos 3.13")
+RELEASE = tuple(item for item in FULL if "macos" not in item.split()) + MACOS_IN_A_RELEASE
+TIERS = {"full": FULL, "release": RELEASE}
 
 # The first rule a path matches decides. "*" stays within a directory and "**" does not.
 # "declared" is the framework the file needs: a test file's pytest.importorskip, a helper's
@@ -246,9 +252,9 @@ def _expand(items: tuple[str, ...], path: str) -> tuple[list[str], list[Cell]]:
 def plan(tier: str, paths: list[str] | None, read=None, before=None) -> Plan:
     """What a run does. ``paths`` None: everything, as when the base cannot be read."""
     result = Plan(tier)
-    if tier == "full" or paths is None:
-        why = "the full tier" if tier == "full" else "the change cannot be read"
-        jobs, cells = _expand(FULL, "")
+    if tier in TIERS or paths is None:
+        why = f"the {tier} tier" if tier in TIERS else "the change cannot be read"
+        jobs, cells = _expand(TIERS.get(tier, FULL), "")
         result.jobs = dict.fromkeys(jobs, why)
         result.cells = dict.fromkeys(cells, why)
         result.breaks, result.breaks_why = list(mutate.MUTANTS), why
@@ -278,7 +284,7 @@ def _without_extra_prose(result: Plan) -> Plan:
 
 
 def _slow(cell: Cell, tier: str) -> bool:
-    if tier == "full" or cell.framework != "lk" or cell.system != "linux" or cell.python != "3.13":
+    if tier in TIERS or cell.framework != "lk" or cell.system != "linux" or cell.python != "3.13":
         return True
     versions = list(LIVEKIT)
     edges = {"oldest": versions[0], "newest": versions[-1]}
@@ -433,11 +439,11 @@ def from_diff(tier: str, base: str, head: str) -> Plan:
 def from_event(env: dict[str, str]) -> Plan:
     """The plan for a run of ci at HEAD, from what the workflow passes."""
     tier = env.get("TIER", "")
-    if tier not in ("pull-request", "full"):
-        raise SystemExit(f"TIER is {tier!r}; it can be pull-request or full")
+    if tier not in ("pull-request", *TIERS):
+        raise SystemExit(f"TIER is {tier!r}; it can be pull-request, full or release")
     event = env.get("EVENT", "")
-    if tier == "full":
-        return plan("full", None)
+    if tier in TIERS:
+        return plan(tier, None)
     if event == "pull_request":
         # HEAD is the merge of the pull request into its base, made by GitHub for this event.
         if env.get("ACTION") == "edited" and _git("rev-parse", "HEAD^1").strip() != env.get(

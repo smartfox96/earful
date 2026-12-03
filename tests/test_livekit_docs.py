@@ -320,8 +320,8 @@ def test_the_testing_page_runs_its_examples_in_a_booking_application(tmp_path, m
                     "failures/double-booking",
                     dirs_exist_ok=True,
                 )
-            elif lk.__version__ != "1.5.6":
-                continue  # the page specifies this release for capture
+            else:
+                continue  # the capture: test_both_pages_capture_the_double_booking_from_one_search
         if "cross_check(" in block and lk.__version__ != "1.5.6":
             continue  # the page quotes the historical real-clock control
         execute(page, block, names)
@@ -350,22 +350,58 @@ def test_the_testing_page_runs_its_examples_in_a_booking_application(tmp_path, m
 @pytest.mark.slow
 @pytest.mark.walkthrough
 def test_the_search_page_runs_as_printed(tmp_path, monkeypatch):
-    import livekit.agents as lk
-    from doc_examples import blocks, commands, execute
+    """Its commands. test_both_pages_capture_the_double_booking_from_one_search runs its Python."""
+    from doc_examples import commands
 
     from earful.cli import main
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("EARFUL_WORKERS", "0")
     (tmp_path / "tests").symlink_to(ROOT / "tests", target_is_directory=True)
-    page = "docs/search.md"
-    for program, *args in commands(page):
+    for program, *args in commands("docs/search.md"):
         assert program == "earful" and main(args) == 0
-    if lk.__version__ == "1.5.6":
-        for block in blocks(page, "python"):
-            names = {}
-            execute(page, block, names)
-            assert names["kept"].directory.is_dir()
+
+
+@pytest.mark.slow
+@pytest.mark.walkthrough
+def test_both_pages_capture_the_double_booking_from_one_search(tmp_path, monkeypatch):
+    """The search page and the testing page print the same search on livekit-agents 1.5.6. Each
+    page's code runs as printed; the second search of the scenario is the first one's result."""
+    import livekit.agents as lk
+    from doc_examples import blocks, execute
+
+    import earful.livekit
+    from earful.livekit.scenario import Scenario
+
+    if lk.__version__ != "1.5.6":
+        pytest.skip("the pages capture the double booking on livekit-agents 1.5.6")
+    monkeypatch.setenv("EARFUL_WORKERS", "0")
+    explore, searched = earful.livekit.explore, {}
+
+    def explore_once(source, **options):
+        scenario = Scenario.of(source)
+        assert scenario.reference, "only a named scenario is searched once for both pages"
+        key = (scenario.reference, scenario.make, repr(sorted(options.items())))
+        if key not in searched:
+            searched[key] = explore(source, **options)
+        return searched[key]
+
+    monkeypatch.setattr(earful.livekit, "explore", explore_once)
+    captures = [("docs/search.md", block) for block in blocks("docs/search.md", "python")]
+    captures += [
+        ("docs/testing.md", block)
+        for block in blocks("docs/testing.md", "python")
+        if "failures/double-booking" in block and "def test_" not in block
+    ]
+    assert len(captures) == 2
+    for place, (page, block) in enumerate(captures):
+        directory = tmp_path / str(place)
+        directory.mkdir()
+        monkeypatch.chdir(directory)
+        names = {}
+        execute(page, block, names)  # the testing page's block also replays what it kept
+        assert names["kept"].directory.is_dir()
+    assert len(searched) == 1
 
 
 @pytest.mark.slow

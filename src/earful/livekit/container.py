@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -13,6 +14,16 @@ from ..core.ledger import Ledger
 from ..scripted.env import VIRTUAL_ENV_DEFAULTS, VirtualEnv
 from ..scripted.kernel.ports import Ended
 from . import seams
+
+
+@dataclass
+class _VirtualTrackPublication:
+    sid: str
+    name: str = ""
+    track: Any = None
+    kind: int = 0
+    source: int = 0
+    muted: bool = False
 
 
 @dataclass
@@ -28,6 +39,19 @@ class VirtualParticipant:
     track_publications: dict[str, Any] = field(default_factory=dict)
     _room: VirtualRoom | None = field(default=None, repr=False)
     _rpc_handlers: dict[str, Callable[..., Any]] = field(default_factory=dict, repr=False)
+
+    async def publish_track(
+        self, track: Any, publish_options: Any = None
+    ) -> _VirtualTrackPublication:
+        number = len(self.track_publications) + 1
+        while f"TR_{number}" in self.track_publications:
+            number += 1
+        pub = _VirtualTrackPublication(f"TR_{number}", seams.track_name(track), track)
+        self.track_publications[pub.sid] = pub
+        return pub
+
+    async def unpublish_track(self, track_sid: str) -> None:
+        self.track_publications.pop(track_sid, None)
 
     async def publish_data(
         self,
@@ -65,8 +89,27 @@ class VirtualParticipant:
             )
         return ""
 
-    def register_rpc_method(self, method_name: str, handler: Callable[..., Any]) -> None:
-        self._rpc_handlers[method_name] = handler
+    def register_rpc_method(
+        self, method_name: str, handler: Callable[..., Any] | None = None
+    ) -> Any:
+        def register(fn: Callable[..., Any]) -> Callable[..., Any]:
+            self._rpc_handlers[method_name] = fn
+            return fn
+
+        return register(handler) if handler is not None else register
+
+    async def invoke_rpc(
+        self,
+        method: str,
+        payload: str = "",
+        *,
+        caller_identity: str = "caller",
+        request_id: str = "rpc-1",
+        response_timeout: float = 10.0,
+    ) -> str:
+        data = seams.rpc_invocation(method, payload, caller_identity, request_id, response_timeout)
+        result = self._rpc_handlers[method](data)
+        return await result if inspect.isawaitable(result) else result
 
     def unregister_rpc_method(self, method_name: str) -> None:
         self._rpc_handlers.pop(method_name, None)
@@ -252,11 +295,14 @@ class _VirtualJob:
 
 @dataclass
 class _VirtualJobInfo:
+    fake_job: bool = True
     worker_id: str = "AW_earful"
 
 
 @dataclass
 class _VirtualProc:
+    pid: int = 1
+    executor_type: Any = field(default_factory=seams.default_executor_type)
     userdata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -289,7 +335,6 @@ class VirtualJobContext:
         self.proc = _VirtualProc()
         self.api = VirtualAPI(self.room, ledger, on_close)
         self.agent = self.room.local_participant
-        self.is_fake_job = True
         self.log_context_fields: dict[str, Any] = {}
         self._primary_agent_session: Any = None
         self._redaction_enabled: bool = False
@@ -298,6 +343,9 @@ class VirtualJobContext:
         self._info = _VirtualJobInfo()
         self._shutdown_callbacks: list[Callable[..., Any]] = []
         self._closed_future: asyncio.Future[Ended] | None = None
+
+    def is_fake_job(self) -> bool:
+        return True
 
     def init_recording(self, *_args: Any, **_kwargs: Any) -> None:
         pass
@@ -341,8 +389,6 @@ class VirtualJobContext:
 
 
 def _accepts_arg(fn: Callable[..., Any]) -> bool:
-    import inspect
-
     try:
         sig = inspect.signature(fn)
     except (TypeError, ValueError):

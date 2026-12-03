@@ -12,6 +12,7 @@ from typing import Any, ClassVar
 import pipecat
 
 from ..scripted import scenario as shared
+from ..scripted.case import app_error_patterns
 from ..scripted.scenario import INLINE, ScenarioBase, fingerprint, importable, pool, resolve
 from .harness import Case, run_case
 
@@ -28,6 +29,8 @@ _TIMES = {
 }
 # Setting name -> the Case field that holds it as it is, and the kind of value it takes.
 _PLAIN: dict[str, tuple[str, type]] = {
+    "allow_daemon_threads": ("allow_daemon_threads", bool),
+    "allow_app_errors": ("allow_app_errors", tuple),
     "backend_mode": ("backend_mode", str),
     "tts_word_timestamps": ("tts_word_timestamps", bool),
     "tts_synthesis_rate": ("tts_synthesis_rate", float),
@@ -45,6 +48,7 @@ def _copied(case: Case) -> Case:
         intents=list(case.intents),
         effects=dict(case.effects),
         http=list(case.http),
+        allow_app_errors=app_error_patterns(case.allow_app_errors),
         contracts=copy.deepcopy(case.contracts),
         delays=list(case.delays),
         faults=list(case.faults),

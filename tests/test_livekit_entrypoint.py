@@ -424,3 +424,94 @@ def test_entrypoint_intent_names_unknown_tool():
 
     with pytest.raises(ValueError, match="intents name unknown tools.*cretae_booking"):
         run_case(case())
+
+
+def _sync_prewarm(proc):
+    assert lk.get_job_context().proc is proc
+    assert proc.pid == 1
+    proc.userdata["worker"] = "ready"
+
+
+async def _async_prewarm(proc):
+    await asyncio.sleep(0)
+    _sync_prewarm(proc)
+
+
+@pytest.mark.parametrize(
+    "prewarm",
+    [_sync_prewarm, _async_prewarm, f"{__name__}:_sync_prewarm", f"{__name__}:_async_prewarm"],
+)
+def test_prewarm_populates_userdata_before_entrypoint(prewarm):
+    async def start(ctx):
+        assert ctx.is_fake_job() and ctx.proc.userdata == {"worker": "ready"}
+        local = ctx.room.local_participant
+        first = await local.publish_track(type("Track", (), {"name": "music"})())
+        second = await local.publish_track(object())
+        assert first.sid == "TR_1" and first.name == "music" and first.track.name == "music"
+        await local.unpublish_track(first.sid)
+        third = await local.publish_track(object())
+        assert set(local.track_publications) == {second.sid, third.sid} and second.sid != third.sid
+
+        @local.register_rpc_method("greet")
+        async def greet(data):
+            return f"{data.caller_identity}/{data.payload}"
+
+        assert await local.invoke_rpc("greet", "hello") == "caller/hello"
+        local.register_rpc_method("direct", lambda data: data.request_id)
+        assert await local.invoke_rpc("direct", request_id="other") == "other"
+        await lk.AgentSession().start(agent=lk.Agent(instructions="Welcome."), room=ctx.room)
+
+    assert run_case(
+        Case("host", entrypoint=start, prewarm=prewarm, policy=ScriptedModel())
+    ).report.valid
+
+
+def test_prewarm_requires_entrypoint_and_callable():
+    with pytest.raises(ValueError, match=r"prewarm requires Case\(entrypoint="):
+        Case("host", prewarm=_sync_prewarm).check()
+    with pytest.raises(ValueError, match="prewarm must be a function or module:function"):
+        Case("host", entrypoint=_async_prewarm, prewarm=8).check()
+
+
+def test_agent_owned_realtime_booking_uses_the_scripted_server():
+    from shapes.livekit.agent_owned_realtime import case
+
+    result = run_case(case())
+    assert result.report.valid and result.report.outcome("A2") == PASS
+    assert result.report.outcome("L1") == PASS
+    assert (
+        "BookingAgentWithRealtimeModel.realtime_model"
+        in result.events[0]["data"]["scenario"]["substituted"]
+    )
+
+
+@pytest.mark.parametrize(
+    "pattern,valid",
+    [
+        ("RuntimeError", True),
+        ("entrypoint:RuntimeError", True),
+        ("cleanup failed", True),
+        ("LookupError", False),
+    ],
+)
+def test_allowed_application_errors_still_appear_in_the_ledger_and_report(pattern, valid):
+    async def entry(ctx):
+        await lk.AgentSession().start(agent=lk.Agent(instructions="Welcome."), room=ctx.room)
+        raise RuntimeError("cleanup failed")
+
+    case = Case("host", entrypoint=entry, allow_app_errors=(pattern,), policy=ScriptedModel())
+    result = run_case(case, require_valid=False)
+    assert (result.invalid == []) is valid and result.report.valid is valid
+    assert [e["data"] for e in result.events if e["kind"] == "app.raised"] == [
+        {"where": "entrypoint", "error": "RuntimeError", "message": "cleanup failed"}
+    ]
+    assert len(result.report.app_errors) == 1 and "cleanup failed" in result.report.app_errors[0]
+
+
+def test_livekit_case_clock_allowances_round_trip_and_default_to_strict():
+    from test_clock import assert_case_clock_settings
+
+    from earful.livekit import scenario
+    from earful.livekit.cases import reserve_table
+
+    assert_case_clock_settings(scenario, reserve_table)

@@ -50,7 +50,9 @@ The adapter defines which settings exist. The LiveKit adapter has
 `min_interruption_duration_us`, `false_interruption_timeout_us`,
 `min_endpointing_delay_us`, `max_endpointing_delay_us`, `drain_delay_us`,
 `drain_timeout_us`, `backend_mode`, `sink_can_pause` and optional `tts_synthesis_rate`
-(omitted when at its default `2.0`). It refuses any other name and
+(omitted when at its default `2.0`). Both adapters omit `allow_daemon_threads` and
+`allow_app_errors` at their defaults of `False` and `()`. A nonempty error allowance
+is saved as a JSON list of strings. The adapter refuses any other name and
 any value of the wrong kind. `scenario.default(reference)` gives the case as its author
 wrote it; `scenario.describe(case, reference)` gives the data of a `Case` built in Python;
 and running a case from its data gives the same ledger, byte for byte, as running it

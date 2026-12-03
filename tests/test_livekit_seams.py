@@ -381,3 +381,33 @@ def test_audio_sink_accepts_supplied_finalizer():
 
     seams.set_supplied_finalizer(sink, finalize)
     assert sink._finalize_supplied(4) == ([4], [320])
+
+
+def test_job_executor_track_and_rpc_data():
+    from types import SimpleNamespace
+
+    assert seams.default_executor_type() is lk.JobExecutorType.PROCESS
+    assert seams.track_name(SimpleNamespace(name="ambient", sid="TR_7")) == "ambient"
+    assert seams.track_name(SimpleNamespace(sid="TR_7")) == "TR_7"
+    data = seams.rpc_invocation("greet", "hello", "guest", "req", 2.5)
+    assert (data.payload, data.caller_identity, data.request_id, data.response_timeout) == (
+        "hello",
+        "guest",
+        "req",
+        2.5,
+    )
+    if hasattr(data, "method"):
+        assert data.method == "greet"
+
+
+@pytest.mark.asyncio
+async def test_upgrade_session_installs_model_and_turn_options():
+    session = lk.AgentSession()
+    model = object()
+    interruption = {**session.options.interruption, "mode": "vad"}
+    seams.upgrade_session_to_realtime(session, model, interruption)
+    assert session.llm is model and session.vad is session.stt is session.tts is None
+    assert session.options.turn_handling["turn_detection"] == "realtime_llm"
+    assert session.options.interruption == interruption
+    if hasattr(session, "_turn_detection"):
+        assert session._turn_detection == "realtime_llm"

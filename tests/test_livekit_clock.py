@@ -306,3 +306,73 @@ def test_a_run_beside_another_on_another_thread_is_refused_and_the_first_is_unto
     assert said["said"]["first"] == said["said"]["alone"]
     assert said["said"]["second"].startswith("another Earful run is in progress on another thread")
     assert said["restored"]
+
+
+@pytest.mark.parametrize(
+    "daemon,wake,reason",
+    [
+        (True, False, None),
+        (False, False, "threads started: 1"),
+        (True, True, "wake-ups from another thread: 1"),
+    ],
+)
+def test_case_allows_only_passive_daemon_threads(daemon, wake, reason):
+    async def work():
+        loop = asyncio.get_running_loop()
+        worker = threading.Thread(
+            target=lambda: loop.call_soon_threadsafe(lambda: None) if wake else None, daemon=daemon
+        )
+        worker.start()
+        worker.join()
+        return "found"
+
+    case = _a_tool_that_awaits(work)
+    case.allow_daemon_threads = True
+    result = run_case(case, require_valid=False)
+    assert result.report.valid is (reason is None)
+    if reason:
+        assert any(reason in error for error in result.invalid)
+
+
+def test_case_runs_to_thread_inline_in_a_tool():
+    async def work():
+        loop = asyncio.get_running_loop()
+        before = loop.time()
+        assert await asyncio.to_thread(threading.get_ident) == threading.get_ident()
+        assert loop.time() == before
+        return "found"
+
+    result = run_case(_a_tool_that_awaits(work))
+    assert result.executor_calls == 0 and result.invalid == []
+
+
+def test_recording_allows_completer_sockets_and_blocks_tool_sockets(monkeypatch, tmp_path):
+    import errno
+    import socket
+
+    from earful.livekit import record
+
+    delegated = []
+    monkeypatch.setattr(socket.socket, "connect", lambda sock, address: delegated.append(address))
+
+    async def work():
+        with socket.socket() as sock, pytest.raises(OSError) as exc:
+            sock.connect(("127.0.0.1", 4001))
+        assert exc.value.errno == errno.ENETUNREACH
+        return "found"
+
+    case = _a_tool_that_awaits(work)
+
+    def complete(items):
+        with socket.socket() as sock:
+            sock.connect(("127.0.0.1", 4000))
+        return case.policy(items)
+
+    path = tmp_path / "reply.json"
+    with pytest.raises(InvalidRun, match="synchronous socket connect to 127.0.0.1:4001") as invalid:
+        record(case, path, completer=complete)
+    assert invalid.value.reasons == [
+        "harness error: work left the virtual clock (synchronous socket connect to 127.0.0.1:4001)"
+    ]
+    assert delegated == [("127.0.0.1", 4000)] * 2
+    assert not path.exists()

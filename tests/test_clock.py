@@ -460,3 +460,145 @@ def test_virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restore
         sys.path.remove(str(tmp_path))
         sys.modules.pop("earful_direct_pre", None)
         sys.modules.pop("earful_direct_late", None)
+
+
+def test_caught_synchronous_socket_errors_still_leave_the_clock(monkeypatch):
+    import errno
+    import urllib.error
+    import urllib.request
+
+    monkeypatch.setenv("no_proxy", "*")
+    host, port = "127.0.0.1", 4567
+
+    async def main():
+        with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+            for call, args in (
+                (tcp.connect, ((host, port),)),
+                (tcp.connect_ex, ((host, port),)),
+                (udp.sendto, (b"query", (host, port))),
+                (udp.sendto, (b"query", 0, (host, port))),
+            ):
+                with pytest.raises(OSError) as caught:
+                    call(*args)
+                assert caught.value.errno == errno.ENETUNREACH
+                assert "declare HttpRoute on Case" in str(caught.value)
+        with pytest.raises(urllib.error.URLError) as caught_url:
+            urllib.request.urlopen(f"http://{host}:{port + 1}/")  # noqa: ASYNC210
+        assert caught_url.value.reason.errno == errno.ENETUNREACH
+        return left_the_clock(asyncio.get_running_loop())
+
+    assert run_virtual(main) == [
+        f"work left the virtual clock (synchronous socket connect to {host}:{p})"
+        for p in (port, port + 1)
+    ]
+
+
+def test_inline_default_executor_preserves_time_entropy_context_and_socket_guard():
+    import contextvars
+    import errno
+    import uuid
+    from concurrent.futures import ThreadPoolExecutor
+
+    marker = contextvars.ContextVar("marker")
+
+    async def main():
+        loop = asyncio.get_running_loop()
+        marker.set("one")
+        before = loop.time()
+
+        def work():
+            with socket.socket() as sock, pytest.raises(OSError) as blocked:
+                sock.connect(("127.0.0.1", 4567))
+            assert blocked.value.errno == errno.ENETUNREACH
+            return marker.get(), threading.get_ident(), time.time(), uuid.uuid4()
+
+        future = loop.run_in_executor(None, work)
+        marker.set("two")
+        token, thread, wall, identifier = await future
+        assert token == "one" and thread == threading.get_ident()
+        assert await asyncio.to_thread(marker.get) == "two"
+        assert loop.time() == before and int(wall) == int(WALL_CLOCK_EPOCH)
+        assert loop.executor_calls == 0 and left_the_clock(loop)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            assert await loop.run_in_executor(pool, threading.get_ident) != thread
+        assert loop.executor_calls == 1
+        return identifier
+
+    assert run_virtual(main, inline_default_executor=True) == run_virtual(
+        main, inline_default_executor=True
+    )
+
+
+def test_inline_executor_delivers_errors_and_skips_cancelled_calls():
+    async def main():
+        loop = asyncio.get_running_loop()
+        called = []
+        cancelled = loop.run_in_executor(None, called.append, True)
+        cancelled.cancel()
+        await asyncio.sleep(0)
+        assert cancelled.cancelled() and called == []
+
+        def stop():
+            raise SystemExit("from worker")
+
+        with pytest.raises(SystemExit, match="from worker"):
+            await asyncio.to_thread(stop)
+        with pytest.raises(RuntimeError, match="StopIteration") as failure:
+            await asyncio.to_thread(next, iter(()))
+        assert isinstance(failure.value.__cause__, StopIteration)
+
+    run_virtual(main, inline_default_executor=True)
+
+
+def test_shutdown_finalizers_still_use_the_socket_guard():
+    import errno
+
+    blocked = []
+
+    async def pending():
+        try:
+            await asyncio.Future()
+        finally:
+            with socket.socket() as sock:
+                try:
+                    sock.connect(("127.0.0.1", 4567))
+                except OSError as exc:
+                    blocked.append(exc.errno)
+
+    async def main():
+        task = asyncio.create_task(pending())
+        await asyncio.sleep(0)
+        return task
+
+    assert run_virtual(main).cancelled()
+    assert blocked == [errno.ENETUNREACH]
+
+
+def assert_case_clock_settings(scenario, make):
+    case = make()
+    defaults = scenario.describe(case, scenario.INLINE)
+    assert {"allow_daemon_threads", "allow_app_errors"}.isdisjoint(defaults["settings"])
+    case.allow_daemon_threads = True
+    case.allow_app_errors = ["entrypoint:LookupError"]
+    saved = scenario.describe(case, scenario.INLINE)
+    assert saved["settings"]["allow_daemon_threads"] is True
+    assert saved["settings"]["allow_app_errors"] == ["entrypoint:LookupError"]
+    restored = scenario.build(saved, make)
+    assert (
+        restored.allow_app_errors == ("entrypoint:LookupError",) and restored.allow_daemon_threads
+    )
+    strict = scenario.build(defaults, lambda: case)
+    assert not strict.allow_daemon_threads and strict.allow_app_errors == ()
+    case.allow_app_errors = "bad"
+    with pytest.raises(ValueError, match="sequence of nonempty strings"):
+        scenario.Scenario.of(case).make()
+    case.allow_app_errors = [" "]
+    with pytest.raises(ValueError, match="sequence of nonempty strings"):
+        scenario.describe(case, scenario.INLINE)
+    case.allow_app_errors = ()
+    case.allow_daemon_threads = 1
+    with pytest.raises(ValueError, match="must be a boolean"):
+        scenario.describe(case, scenario.INLINE)
+    saved["settings"]["allow_app_errors"] = [" "]
+    with pytest.raises(ValueError, match="list of nonempty strings"):
+        scenario.build(saved, make)

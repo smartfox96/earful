@@ -204,6 +204,16 @@ def _walk_processors(root: FrameProcessor) -> Iterator[FrameProcessor]:
         yield from _walk_processors(proc)
 
 
+def _unique_services(services: Iterator[Any]) -> list[Any]:
+    seen_ids: set[int] = set()
+    unique = []
+    for service in services:
+        if id(service) not in seen_ids:
+            seen_ids.add(id(service))
+            unique.append(service)
+    return unique
+
+
 def _forward_llm(app_llm: LLMService, scripted_llm: ScriptedLLM) -> None:
     """Forward dynamic tool and frame operations on the app's LLM reference to ``ScriptedLLM``."""
     seams.forward_llm_methods(app_llm, scripted_llm)
@@ -239,6 +249,7 @@ def virtualize_pipeline(
     output: ClockedOutput,
     default_vad_start: float,
     default_vad_stop: float,
+    default_speech_timeout: float = 0.6,
     ledger: Ledger | None = None,
     early_eou: dict[int, int] | None = None,
     late_eou: dict[int, int] | None = None,
@@ -290,8 +301,22 @@ def virtualize_pipeline(
     else:
         # Replace STT, LLM, TTS, and any standalone VADProcessor in place.
         app_stts = [p for p in all_procs if isinstance(p, STTService) and p is not stt]
-        app_llms = [p for p in all_procs if isinstance(p, LLMService) and p is not model]
-        app_ttss = [p for p in all_procs if isinstance(p, TTSService) and p is not voice]
+        app_llms = _unique_services(
+            p for p in all_procs if isinstance(p, LLMService) and p is not model
+        )
+        app_ttss = _unique_services(
+            p for p in all_procs if isinstance(p, TTSService) and p is not voice
+        )
+        if len(app_llms) > 1:
+            raise CaseRefused(
+                f"entrypoint pipeline contains a second LLMService ({type(app_llms[1]).__name__}); "
+                "Earful scripts one LLMService per pipeline"
+            )
+        if len(app_ttss) > 1:
+            raise CaseRefused(
+                f"entrypoint pipeline contains a second TTSService ({type(app_ttss[1]).__name__}); "
+                "Earful scripts one TTSService per pipeline"
+            )
 
         if app_stts:
             primary_stt = app_stts[0]
@@ -339,6 +364,9 @@ def virtualize_pipeline(
         if isinstance(found_stop, (int, float)):
             vad_stop = float(found_stop)
         user_input.set_vad_params(start_secs=vad_start, stop_secs=vad_stop)
+
+    if completion := seams.virtualize_turn_completion(user_agg, default_speech_timeout):
+        substituted["turn_completion"] = completion
 
     # Virtualize any TurnAnalyzerUserTurnStopStrategy (e.g. SmartTurn) on the user aggregator.
     for strategy in seams.turn_analyzer_strategies(user_agg):

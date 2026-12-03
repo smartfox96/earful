@@ -140,6 +140,13 @@ def test_the_full_tier_runs_everything_whatever_changed(repo):
         assert _due(repo, TIER="full", EVENT=event) == EVERY_JOB
 
 
+def test_the_release_tier_runs_every_job_with_three_macos_cells(repo):
+    outputs, status = _scope(repo, TIER="release", EVENT="push")
+    assert status == 0 and json.loads(outputs["due"]) == EVERY_JOB
+    cells = json.loads(outputs["livekit"]) + json.loads(outputs["pipecat"])
+    assert len([cell for cell in cells if cell["os"] == "macos-latest"]) == 3
+
+
 @pytest.mark.parametrize(
     "env",
     [{"TIER": "nightly", "EVENT": "push"}, {"TIER": "", "EVENT": "push"}, {"EVENT": "schedule"}],
@@ -866,7 +873,7 @@ def _needs(job):
     return needs.strip("[]").split(", ")
 
 
-def test_a_tag_is_released_only_from_main_and_only_after_the_full_tier_passed_on_it():
+def test_a_tag_is_released_only_from_main_and_only_after_the_release_tier_passed_on_it():
     assert '\non:\n  push:\n    tags: ["v*"]\n\npermissions:\n  contents: read\n' in RELEASE
     jobs = _jobs(RELEASE)
     assert list(jobs) == ["allowed", "ci", "build", "check", "publish", "notes"]
@@ -875,7 +882,7 @@ def test_a_tag_is_released_only_from_main_and_only_after_the_full_tier_passed_on
     assert "git merge-base --is-ancestor HEAD origin/main" in allowed
     assert '        run: scripts/changelog_section.sh "${GITHUB_REF_NAME#v}"\n' in allowed
     ci = jobs["ci"]
-    assert "    uses: ./.github/workflows/checks.yml\n    with:\n      tier: full\n" in ci
+    assert "    uses: ./.github/workflows/checks.yml\n    with:\n      tier: release\n" in ci
     assert _needs(ci) == ["allowed"]
     assert _needs(jobs["build"]) == ["allowed", "ci"]
     assert _needs(jobs["notes"]) == ["publish"]

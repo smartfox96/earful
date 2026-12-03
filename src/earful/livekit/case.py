@@ -41,6 +41,7 @@ class Case(DrainOptions, SessionOptions, ScriptedCase, AgentFactory):
     (an async ``entrypoint(ctx)`` callable or ``module:function`` reference)."""
 
     entrypoint: Callable[[Any], Any] | str | None = None
+    prewarm: Callable[[Any], Any] | str | None = None
     room_name: str = "earful-room"
     job_metadata: str = ""
     participant_identity: str = "caller"
@@ -54,6 +55,15 @@ class Case(DrainOptions, SessionOptions, ScriptedCase, AgentFactory):
     def check(self, seed: int = 0) -> None:
         """Raise ``ValueError`` for a scenario that contradicts itself."""
         options.refuse_session_kwargs(self.session_kwargs)
+        if self.prewarm is not None and self.entrypoint is None:
+            raise ValueError("prewarm requires Case(entrypoint=...)")
+        if self.prewarm is not None and not (
+            callable(self.prewarm) or isinstance(self.prewarm, str)
+        ):
+            raise ValueError(
+                "prewarm must be a function or module:function reference; "
+                f"got {type(self.prewarm).__name__}"
+            )
         if self.agent is not None and self.entrypoint is not None:
             raise ValueError("pass either agent or entrypoint, not both")
         if self.agent is None and self.entrypoint is None:
