@@ -50,12 +50,15 @@ def test_minor_zero_may_be_omitted(ledger):
     assert cases.validate(data) == []
 
 
-def test_future_minor_bundle_metadata_is_ignored():
+def test_bundle_reader_checks_the_revision_and_accepts_additive_metadata():
     path = next((HERE / "bundles").glob("*/manifest.json"))
     manifest = json.loads(path.read_text())
-    manifest.update(schema_minor=17, future="metadata")
+    manifest.update(schema_minor=3, future="metadata")
     manifest["minimal"]["diagnostic"] = {"future": True}
     assert bundle.validate(manifest) == []
+    assert any(
+        "schema_minor" in error for error in bundle.validate({**manifest, "schema_minor": 4})
+    )
     manifest["minimal"]["hash"] = 12
     assert bundle.validate(manifest)
 

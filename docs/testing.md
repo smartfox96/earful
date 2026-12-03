@@ -289,6 +289,10 @@ raises `InvalidRun` and yields no verdicts (`docs/ledger.md`, Validity).
 
 ## 5. A search
 
+Use `earful search --quick` or `explore(..., preset="quick")` for a short search over
+exact boundaries and single faults. For differential search, `earful diff --random N`
+adds seeded samples and `--workers N` runs candidates in parallel.
+
 `explore(case)` moves each time the scenario controls to just before, at and just after
 every moment the system changes state, and adds each backend fault to each write
 (`docs/search.md`, section 3). `assert_contracts()` on the result raises if any run
@@ -382,6 +386,11 @@ calls. A policy function that keeps state of its own needs the function form.
 
 ## 7. Keeping a failure
 
+After `explore(..., expect=[...])`, use `keep(found, "expect/<name>", directory)` for
+a declarative expectation. For a relation that failed, use
+`earful search SCENARIO --metamorphic --keep METAMORPHIC/<relation> --out DIR`.
+The bundle contains the baseline and the reduced variant needed to replay the comparison.
+
 Run the capture below on livekit-agents 1.5.6, where this booking breaks A2.
 
 ```python
@@ -457,6 +466,7 @@ run and nothing older. A test that passes writes nothing, and leaves no director
 | Option | Meaning |
 | --- | --- |
 | `--earful-out DIR` | Where the evidence goes. Default `.earful`, under pytest's root directory |
+| `--earful-preset PRESET` | Default preset for fixture searches, `standard` or `quick` |
 | `--earful-workers N` | Worker processes for a search that does not name a number; 0 runs it in the test's process. Default `auto` |
 
 With `auto`, `earful.explore` gives a search one worker process per processor if its

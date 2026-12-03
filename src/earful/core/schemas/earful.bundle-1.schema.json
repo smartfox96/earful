@@ -34,11 +34,34 @@
       "properties": {
         "contract": {
           "type": "string",
-          "pattern": "^(A[1-3]|M[12]|L[12])$"
+          "pattern": "^(A[1-3]|M[12]|L[12]|expect|METAMORPHIC)$"
         },
         "rule": {
           "type": "string",
           "minLength": 1
+        },
+        "expectation": {
+          "type": "object",
+          "required": [
+            "name",
+            "formula"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "formula": {
+              "type": "object"
+            }
+          }
+        },
+        "relation": {
+          "type": "string",
+          "enum": [
+            "noise-invariance",
+            "retry-idempotency"
+          ]
         }
       }
     },
@@ -239,7 +262,8 @@
     "schema_minor": {
       "type": "integer",
       "minimum": 0,
-      "description": "Additive format revision within major version 1. Absent means 0. Unknown optional fields are ignored by readers. 1 added case_digest."
+      "description": "Additive format revision within major version 1. Absent means 0. Unknown optional fields are ignored by readers. 1 added case_digest, 2 recorded untested framework releases, and 3 added expectations and paired relations.",
+      "maximum": 3
     }
   },
   "$defs": {

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
@@ -15,17 +15,21 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from . import case as cases
+from .bundle_relation import divergence, framework_of, reduce_variant, replay_pair
 from .checker import CONTRACTS, FAIL, PASS, check
-from .checker.report import RULES
+from .checker.report import RULES, parse_rule
 from .ledger import LAST_READER, ledger_hash, read_jsonl, write_jsonl
 from .ledger import SCHEMA as LEDGER
+from .metamorphic import RELATIONS
 from .predicate import ExpectationPredicate, Predicate, details_of, failures
+from .reduce import Reduced
 from .schema import validate as ledger_errors
 from .search import Run, Runner, judged
-from .shrink import shrink
+from .shrink import Shrunk, shrink
+from .temporal import Expectation
 
 SCHEMA = "earful.bundle/1"
-SCHEMA_MINOR = 2  # 2 records framework.support in bundles captured on an untested release
+SCHEMA_MINOR = 3
 SCHEMA_FILE = "earful.bundle-1.schema.json"
 MANIFEST = "manifest.json"
 FILES = {
@@ -50,13 +54,20 @@ def validate(manifest: Any) -> list[str]:
     """Every way ``manifest`` departs from earful.bundle/1. An empty list means valid."""
     schema = load_schema()
     Draft202012Validator.check_schema(schema)
-    return [
+    errors = [
         f"{'/'.join(str(p) for p in error.absolute_path) or 'manifest'}: {error.message}"
         for error in sorted(
             Draft202012Validator(schema).iter_errors(manifest),
             key=lambda e: list(map(str, e.absolute_path)),
         )
     ]
+    if not errors:
+        pred = manifest["predicate"]
+        if pred["contract"] == "expect" and pred.get("expectation", {}).get("name") != pred["rule"]:
+            errors.append("predicate/expectation: the expectation name must match the rule")
+        if pred["contract"] == "METAMORPHIC" and pred.get("relation") != pred["rule"]:
+            errors.append("predicate/relation: the relation must match the rule")
+    return errors
 
 
 def _write_json(path: Path, value: Any) -> None:
@@ -69,12 +80,23 @@ def case_digest(case: cases.Case) -> str:
 
 
 def check_bundle_predicate(predicate: Predicate) -> None:
-    """Refuse predicates outside ``earful.contracts/3`` that ``earful.bundle/1`` cannot freeze."""
-    if isinstance(predicate, ExpectationPredicate) or predicate.contract not in RULES:
-        raise ValueError(
-            f"{predicate}: earful.bundle/1 freezes single-ledger earful.contracts/3 verdicts "
-            "only; re-run with run(scenario, data=...) using the reduced case JSON instead"
-        )
+    """Check that the named rule can be kept in a bundle."""
+    if predicate.contract in RULES:
+        parse_rule(str(predicate))
+    elif predicate.contract == "expect":
+        if isinstance(predicate, ExpectationPredicate):
+            predicate.expectation.to_json()
+    elif predicate.contract != "METAMORPHIC" or predicate.rule not in RELATIONS:
+        raise ValueError(f"unknown bundle predicate {predicate}")
+
+
+def _expectation(predicate: Predicate, available: Sequence[Expectation]) -> Expectation:
+    if isinstance(predicate, ExpectationPredicate):
+        return predicate.expectation
+    for exp in available:
+        if exp.name == predicate.rule:
+            return exp
+    raise ValueError(f"no expectation supplied for {predicate}")
 
 
 def capture(
@@ -88,14 +110,32 @@ def capture(
     max_runs: int = 600,
     environment: dict[str, str] | None = None,
     scenario_digest: str = "",
+    expect: Sequence[Expectation] = (),
 ) -> dict[str, Any]:
     """Reduce a failing ``case``, write the bundle to ``directory`` and return its manifest."""
     check_bundle_predicate(predicate)
     if repeats < 1:
         raise ValueError(f"a bundle's case is run again at least once; got repeats={repeats}")
     runner = run if isinstance(run, Runner) else Runner(run)
+    spec: dict[str, Any] = {"contract": predicate.contract, "rule": predicate.rule}
+    exp = None
+    relation = predicate.contract == "METAMORPHIC"
+    if predicate.contract == "expect":
+        exp = _expectation(predicate, (*expect, *runner.expect))
+        spec["expectation"] = exp.to_json()
+        predicate = ExpectationPredicate(exp)
+        if exp not in runner.expect:
+            runner = Runner(runner.run, expect=(exp,))
+    shrunk: Reduced | Shrunk
     with runner.counting("reduce"):
-        shrunk = shrink(case, runner, predicate, author=author, max_runs=max_runs)
+        if relation:
+            if author is None:
+                raise ValueError(f"{predicate} needs the baseline author case")
+            spec["relation"] = predicate.rule
+            shrunk = reduce_variant(case, author, runner, predicate.rule, max_runs)
+            case = author
+        else:
+            shrunk = shrink(case, runner, predicate, author=author, max_runs=max_runs)
         found_events = runner.ledger(case)
     not_kept = "a case that does not repeat is not kept as a bundle"
     if found_events is None or ledger_hash(found_events) != runner.outcome(case).hash:
@@ -103,6 +143,10 @@ def capture(
             f"the case as found did not give the ledger that broke {predicate} when it was "
             f"run again; {not_kept}"
         )
+    if (relation or exp is not None) and any(
+        ledger_hash(runner.run(case)) != ledger_hash(found_events) for _ in range(repeats)
+    ):
+        raise ValueError(f"the original case did not repeat; {not_kept}")
     runs = [runner.run(shrunk.case) for _ in range(repeats)]
     reduced = runner.outcome(shrunk.case).hash  # of the run the reduction judged
     same = sum(ledger_hash(events) == reduced for events in runs)
@@ -113,10 +157,24 @@ def capture(
         )
     minimal_events = runs[0]
     header = minimal_events[0]["data"]
+    minor = 2 if header["framework"].get("support") == "untested" else 1
+    if relation:
+        original_findings = []
+        minimal_findings = divergence(predicate.rule)(found_events, minimal_events)
+        if not minimal_findings:
+            raise ValueError(f"the reduced case does not break {predicate}")
+    elif exp is not None:
+        original_findings = [f.detail for f in exp.findings(found_events)]
+        minimal_findings = [f.detail for f in exp.findings(minimal_events)]
+        if exp.evaluate(minimal_events).outcome != FAIL:
+            raise ValueError(f"the reduced case does not break {predicate}")
+    else:
+        original_findings = list(details_of(check(found_events), predicate))
+        minimal_findings = list(details_of(check(minimal_events), predicate))
     manifest = {
         "schema": SCHEMA,
-        "schema_minor": SCHEMA_MINOR if header["framework"].get("support") == "untested" else 1,
-        "predicate": {"contract": predicate.contract, "rule": predicate.rule},
+        "schema_minor": SCHEMA_MINOR if exp is not None or relation else minor,
+        "predicate": spec,
         "framework": header["framework"],
         "clock": header["clock"],
         "formats": dict(FORMATS),
@@ -128,7 +186,7 @@ def capture(
             "speeches": len(case["speeches"]),
             "delays": len(case["delays"]),
             "faults": len(case["faults"]),
-            "findings": list(details_of(check(found_events), predicate)),
+            "findings": original_findings,
         },
         "minimal": {
             "hash": ledger_hash(minimal_events),
@@ -136,7 +194,7 @@ def capture(
             "speeches": len(shrunk.case["speeches"]),
             "delays": len(shrunk.case["delays"]),
             "faults": len(shrunk.case["faults"]),
-            "findings": list(details_of(check(minimal_events), predicate)),
+            "findings": minimal_findings,
         },
         "reduction": {
             "runs": shrunk.runs,
@@ -239,15 +297,21 @@ def load(directory: Path) -> Bundle:
         raise ValueError(f"{path} names {named}, a rule no contract has") from None
     found = {which: _case(directory / FILES[which][0], manifest[which]) for which in FILES}
     events = {which: _ledger(directory / FILES[which][1], manifest[which]) for which in FILES}
-    report = check(events["minimal"])
-    if predicate not in failures(report):
-        under = f"under {CONTRACTS}"
-        if manifest["formats"]["contracts"] != CONTRACTS:
-            under += f", and the bundle was kept under {manifest['formats']['contracts']}"
-        raise ValueError(
-            f"{directory / FILES['minimal'][1]} does not break {predicate} {under}: the "
-            "bundle does not show the failure it names"
-        )
+    if predicate.contract == "expect":
+        try:
+            exp = Expectation.from_json(manifest["predicate"]["expectation"])
+        except ValueError as exc:
+            raise ValueError(f"{path} has an invalid expectation: {exc}") from exc
+        predicate = ExpectationPredicate(exp)
+        if not check(events["minimal"]).valid or exp.evaluate(events["minimal"]).outcome != FAIL:
+            raise ValueError(f"{directory / FILES['minimal'][1]} does not break {predicate}")
+    elif predicate.contract == "METAMORPHIC":
+        if not check(events["original"]).valid or not divergence(predicate.rule)(
+            events["original"], events["minimal"]
+        ):
+            raise ValueError(f"{directory / FILES['minimal'][1]} does not demonstrate {predicate}")
+    else:
+        _check_standard(directory, manifest, events["minimal"], predicate)
     return Bundle(
         directory,
         manifest,
@@ -257,6 +321,20 @@ def load(directory: Path) -> Bundle:
         events,
         tuple(FILES[which][0] for which in FILES if "case_digest" not in manifest[which]),
     )
+
+
+def _check_standard(
+    directory: Path, manifest: dict[str, Any], events: list[Event], predicate: Predicate
+) -> None:
+    report = check(events)
+    if predicate not in failures(report):
+        under = f"under {CONTRACTS}"
+        if manifest["formats"]["contracts"] != CONTRACTS:
+            under += f", and the bundle was kept under {manifest['formats']['contracts']}"
+        raise ValueError(
+            f"{directory / FILES['minimal'][1]} does not break {predicate} {under}: the "
+            "bundle does not show the failure it names"
+        )
 
 
 @dataclass
@@ -279,6 +357,8 @@ class Replay:
     other_losses: tuple[str, ...] = ()
     session_scope: str = ""
 
+    baseline_hashes: tuple[str, ...] = ()
+
     @property
     def judged(self) -> bool:
         """Every run gave a verdict on the contract or observed the loss the bundle names."""
@@ -288,7 +368,12 @@ class Replay:
 
     @property
     def repeatable(self) -> bool:
-        return len(set(self.hashes)) == 1
+        return (
+            bool(all(self.hashes))
+            and len(set(self.hashes)) == 1
+            and all(self.baseline_hashes)
+            and len(set(self.baseline_hashes)) <= 1
+        )
 
     @property
     def identical(self) -> bool:
@@ -308,16 +393,28 @@ def replay(
     changed = None
     if fingerprint is not None and recorded:
         changed = fingerprint(bundle.minimal["scenario"]) != recorded
-    outcomes, framework = [], {}
+    outcomes = []
+    framework: dict[str, str] = {}
     unapplied: list[str] = []
+    baseline_hashes: list[str] = []
+    expect = (
+        (bundle.predicate.expectation,)
+        if isinstance(bundle.predicate, ExpectationPredicate)
+        else ()
+    )
     for _ in range(repeats):
-        events = run(bundle.minimal)
-        unapplied += check(events).unapplied
-        header = events[0].get("data") if events and isinstance(events[0], dict) else None
-        if not isinstance(header, dict) or not isinstance(header.get("framework"), dict):
-            raise ValueError("the replay returned a ledger without a framework header")  # noqa: TRY004
-        framework = header["framework"]
-        outcomes.append(judged(bundle.minimal, events))
+        if bundle.predicate.contract == "METAMORPHIC":
+            outcome, base_hash, framework, unused = replay_pair(
+                run, bundle.original, bundle.minimal, bundle.predicate
+            )
+            baseline_hashes.append(base_hash)
+            unapplied.extend(unused)
+        else:
+            events = run(bundle.minimal)
+            framework = framework_of(events)
+            unapplied += check(events).unapplied
+            outcome = judged(bundle.minimal, events, expect=expect)
+        outcomes.append(outcome)
     # A run that is not valid evidence has no failures, so it never counts as breaking.
     broke = [bundle.predicate in o.failures for o in outcomes]
     invalid = next((o.invalid for o in outcomes if o.invalid), ())
@@ -325,6 +422,7 @@ def replay(
     others = {p for o in outcomes for p in o.failures if p != bundle.predicate}
     codes = (code for o in outcomes for code in o.missing.get(bundle.predicate.contract, ()))
     return Replay(
+        baseline_hashes=tuple(baseline_hashes),
         reproduced=all(broke),
         hashes=[o.hash or "" for o in outcomes],
         recorded=bundle.manifest["minimal"]["hash"],

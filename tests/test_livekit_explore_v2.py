@@ -287,6 +287,8 @@ def test_cli_cross_venv_diff_finds_and_shrinks_3702(capsys):
             str(py_old),
             "--env-b",
             str(py_new),
+            "--workers",
+            "2",
             "--max-runs",
             "40",
             "--json",

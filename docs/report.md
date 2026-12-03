@@ -29,7 +29,14 @@ The page is a single file. It loads no script, font, image or stylesheet from an
 it opens offline and can be attached to an issue. The same ledger gives the same bytes.
 Every string in a ledger is escaped before it reaches the page.
 
+Pass named temporal expectations with `render(events, expect=[...])`. Their verdicts
+appear in the header, timeline and evidence links. A kept expectation supplies its
+formula automatically when rendering a bundle.
+
 ## The header
+
+When `run.end` records a `stalled` run, the header shows its reason. It also lists
+`pending` tasks and timers under “left running” and any `unapplied` delays or faults.
 
 The case, the seed, the framework and its release, the clock, the run id and the ledger
 hash, as `docs/ledger.md` defines them. Then the result of the run, in words:
@@ -59,6 +66,9 @@ starts. A pole stands at the instant of a single event.
 
 ### 1. User (VAD / STT)
 
+Interim recognizer text (`user.transcript_interim`) and injected provider faults
+(`provider.fault_injected`) have their own rows when present.
+
 - **speech, as scripted**: each scripted speech as a bar from its true start to its true
   end. These times come from the scenario in `run.start`, with the origin added. Noise, a
   backchannel and a speech that retires an intent are labelled.
@@ -73,12 +83,17 @@ declares that the ledger never recorded is drawn in grey and labelled as that.
 
 ### 2. Model (LLM)
 
+The model lane marks the audio cut point for `realtime.truncated` and the message
+recorded by `memory.committed`, including its interruption status.
+
 One bar per model call. It starts at `llm.request`. The hatched part is the wait for the
 first token (`ttft_us`), the tick is the first token, and the solid part ends when
 generation ends (`duration_us`). Beside it: the reply text, the tool calls the model made
 and the claims the reply carries. A call with no `llm.response` is labelled as that.
 
 ### 3. Tools / backend
+
+The `http.requested` row shows the method and URL, with the related intent and tool.
 
 - **tool calls**: one bar per invocation from `tool.called` to its outcome. A filled
   square is a return, a cross is a raise, and a hollow square on a dashed bar is a
@@ -110,6 +125,9 @@ A tool returning and a write committing are separate events on separate rows.
   sink received them. The row above shows what the sink then did.
 
 ### 5. Framework
+
+Application exceptions (`app.raised`) and session changes (`app.config_changed`)
+appear beside the framework events.
 
 The framework's own `fw.*` events, one row per kind, and the harness's events. They
 explain a run and decide no verdict. Marks of one kind that share an instant are drawn

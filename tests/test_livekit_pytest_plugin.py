@@ -255,3 +255,22 @@ def test_the_fixture_names_the_evidence_lost_by_a_run(tmp_path):
     result = helper.run("shapes.livekit.books_outside_the_backend:case")
     (line, *_paths) = helper.evidence()
     assert result.report.lost() and all(code in line for code in result.report.lost())
+
+
+def test_quick_fixture_search_writes_failed_expectation_evidence(pytester):
+    pytester.makepyfile(
+        test_expectations=PROJECT.partition("def test_as_written")[0]
+        + """
+from earful import expect
+
+def test_receipt(earful):
+    exp = expect("no-write", expect.never(expect.effect_committed()))
+    found = earful.explore(booking(), variables=(), faults=["backend.error"], expect=[exp])
+    assert found.offsets_us == (0,)
+    found.assert_contracts()
+"""
+    )
+    result = pytester.runpytest_inprocess("--earful-preset=quick", "--earful-workers=0")
+    result.assert_outcomes(failed=1)
+    (page,) = (pytester.path / ".earful").rglob("*expect-no-write.html")
+    assert 'id="c-expect"' in page.read_text() and "Custom expectations" in page.read_text()

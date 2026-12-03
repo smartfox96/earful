@@ -106,6 +106,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     scenario(sub)
     sub.add_argument(
+        "--quick", action="store_true", help="place at exact transitions and skip word ends"
+    )
+    sub.add_argument(
         "--variables",
         default=",".join(("speech.position", *cases.DELAY_KINDS, cases.HANGUP)),
         metavar="A,B",
@@ -249,6 +252,12 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         metavar="SCENARIO_B|LEDGER_B",
         help="second scenario or second ledger (omit when using --env-a/--env-b)",
+    )
+    sub.add_argument(
+        "--random", type=int, default=0, metavar="N", help="seeded random combinations"
+    )
+    sub.add_argument(
+        "--workers", type=int, metavar="N", help="worker processes for differential search"
     )
     sub.add_argument("--env-a", type=Path, metavar="PYTHON", help="first Python interpreter")
     sub.add_argument("--env-b", type=Path, metavar="PYTHON", help="second Python interpreter")

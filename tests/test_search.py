@@ -2289,3 +2289,36 @@ def test_a_window_end_passes_only_where_the_contract_was_judged():
     found = window(Runner(run), a_case(BOOK, WINDOW), SECOND, A2)
     assert (found.lo_end, found.hi_end) == ("passes", "blocked")
     assert found.hi_unjudged == "A2 had nothing to judge beyond it (no instance)"
+
+
+def test_quick_preset_places_exact_boundaries_and_keeps_single_faults():
+    from test_provider_faults_and_metamorphic import _base_case, _build_ledger
+
+    author = _base_case()
+    events = _build_ledger(author, spoken=[" ".join(["word"] * 26)])
+
+    def run(case):
+        return events
+
+    options = {"variables": ("user.hangup",)}
+    standard = explore(author, run, preset="standard", **options)
+    quick = explore(author, run, preset="quick", **options)
+    assert quick.offsets_us == (0,)
+    assert quick.runs * 8 <= standard.runs
+    assert all(
+        "playout.word_end" not in p.transition.kinds
+        for t in quick.tried
+        for p in t.candidate.placements
+    )
+
+    from earful.core.search import WAIT_US, faulted_versions
+
+    singles = faulted_versions(author, events, cases.FAULT_KINDS, WAIT_US)
+    assert singles
+    for found in (quick, standard):
+        tried = {cases.canonical(t.candidate.case) for t in found.tried}
+        assert all(cases.canonical(single.case) in tried for single in singles)
+    explicit = explore(author, run, offsets_us=[15], preset="quick", **options)
+    assert explicit.offsets_us == (15,)
+    with pytest.raises(ValueError, match="unknown preset"):
+        explore(author, lambda _: pytest.fail("ran before validation"), preset="shortest")

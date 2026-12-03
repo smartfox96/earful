@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,6 +17,7 @@ from .search import (
     DELAY_LIMIT_US,
     OFFSETS_US,
     WAIT_US,
+    Each,
     Event,
     Run,
     Runner,
@@ -28,6 +30,7 @@ from .search import (
     speech_handles,
     transitions,
 )
+from .search.random_search import check_samples, sample_occurrences, sample_random_candidates
 
 DIFF_ASPECTS = ("effects", "spoken", "liveness", "verdicts", "memory")
 
@@ -217,12 +220,14 @@ def compare_ledgers(
 def _candidates_for(
     case: cases.Case,
     events: list[Event],
-    runner_a: Runner,
+    runner: Runner,
     variables: tuple[str, ...],
     faults: tuple[str, ...],
     wait_us: int,
     offsets_us: tuple[int, ...],
-) -> list[cases.Case]:
+    *,
+    each: Each = map,
+) -> Iterator[list[cases.Case]]:
     out: dict[str, cases.Case] = {}
     base_key = cases.canonical(case)
 
@@ -239,10 +244,11 @@ def _candidates_for(
     )
     for phase in ordered_offsets:
         if not phase:
+            yield []
             continue
         if speech_kinds:
-            for idx in range(len(case["speeches"])):
-                alone = runner_a.ledger(cases.without_speech(case, idx))
+            without = [cases.without_speech(case, idx) for idx in range(len(case["speeches"]))]
+            for idx, alone in enumerate(runner.ledgers(without, each)):
                 if alone is None:
                     continue
                 handles = speech_handles(case, idx, events, speech_kinds)
@@ -271,7 +277,9 @@ def _candidates_for(
 
         if cases.HANGUP in variables:
             stays = (
-                events if case["hangup_us"] is None else runner_a.ledger(cases.without_hangup(case))
+                events
+                if case["hangup_us"] is None
+                else runner.ledgers([cases.without_hangup(case)], each)[0]
             )
             if stays is not None:
                 tried, _ = candidates(
@@ -285,11 +293,14 @@ def _candidates_for(
                 for c in tried:
                     add(c.case)
 
+        yield list(out.values())
+        out.clear()
+
     if faults:
         for faulted in faulted_versions(case, events, faults, wait_us):
             add(faulted.case)
 
-    return list(out.values())
+    yield list(out.values())
 
 
 def diff_runs(
@@ -307,8 +318,12 @@ def diff_runs(
     shrink: bool = True,
     label_a: str = "A",
     label_b: str = "B",
+    random: int = 0,
+    each_a: Each | None = None,
+    each_b: Each | None = None,
 ) -> DiffResult:
     """Search ``case`` for behavioral divergence between ``run_a`` and ``run_b``, then shrink."""
+    check_samples(random)
     chosen = tuple(aspects)
     unknown = sorted(set(chosen) - set(DIFF_ASPECTS))
     if unknown:
@@ -316,44 +331,93 @@ def diff_runs(
     var_tuple, fault_tuple = check_arguments(case, variables, faults, fault_profile=fault_profile)
     runner_a, runner_b = Runner(run_a), Runner(run_b)
 
-    def compare_one(cand: cases.Case) -> tuple[list[AspectDiff], list[Event] | None]:
-        ev_a = runner_a.ledger(cand)
-        ev_b = runner_b.ledger(cand)
-        if ev_a is None and ev_b is None:
-            return [], None
-        if ev_a is None:
-            out_a = runner_a.outcome(cand)
-            msg = f"{label_a} failed ({out_a.reason}); {label_b} ran"
-            return [AspectDiff("validity", msg)], None
-        if ev_b is None:
-            out_b = runner_b.outcome(cand)
-            msg = f"{label_b} failed ({out_b.reason}); {label_a} ran"
-            return [AspectDiff("validity", msg)], ev_a
-        return compare_ledgers(ev_a, ev_b, aspects=chosen), ev_a
+    map_a = map if each_a is None else each_a
+    map_b = map if each_b is None else each_b
 
-    diffs, base_a = compare_one(case)
+    def compare_one(
+        cand: cases.Case, ev_a: list[Event] | None, ev_b: list[Event] | None
+    ) -> list[AspectDiff]:
+        if ev_a is None and ev_b is None:
+            return []
+        if ev_a is None:
+            msg = f"{label_a} failed ({runner_a.outcome(cand).reason}); {label_b} ran"
+            return [AspectDiff("validity", msg)]
+        if ev_b is None:
+            msg = f"{label_b} failed ({runner_b.outcome(cand).reason}); {label_a} ran"
+            return [AspectDiff("validity", msg)]
+        return compare_ledgers(ev_a, ev_b, aspects=chosen)
+
+    def ledgers(
+        batch: list[cases.Case],
+    ) -> tuple[list[list[Event] | None], list[list[Event] | None]]:
+        if each_a is not None and each_b is not None:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                left = pool.submit(runner_a.ledgers, batch, map_a)
+                right = runner_b.ledgers(batch, map_b)
+                return left.result(), right
+        return runner_a.ledgers(batch, map_a), runner_b.ledgers(batch, map_b)
+
+    (base_a,), (base_b,) = ledgers([case])
+    diffs = compare_one(case, base_a, base_b)
     found_case: cases.Case | None = case if diffs else None
     original_diverged = bool(diffs)
     tried = 1
 
-    if found_case is None and base_a is not None:
-        pool = _candidates_for(
-            case, base_a, runner_a, var_tuple, fault_tuple, wait_us, tuple(offsets_us)
-        )
-        for cand in pool:
-            if max_runs is not None and max(runner_a.runs, runner_b.runs) >= max_runs:
+    if found_case is None and base_a is not None and base_b is not None:
+        offsets = tuple(offsets_us)
+        sides = ((base_a, runner_a, map_a), (base_b, runner_b, map_b))
+        groups = [
+            _candidates_for(
+                case, events, runner, var_tuple, fault_tuple, wait_us, offsets, each=each
+            )
+            for events, runner, each in sides
+        ]
+        candidates_by_key: dict[str, cases.Case] = {}
+        for left_group, right_group in zip(*groups):
+            for cand in (*left_group, *right_group):
+                candidates_by_key.setdefault(cases.canonical(cand), cand)
+        if random:
+            samples_from = [base_a]
+            faults_a, delays_a = sample_occurrences(case, base_a, var_tuple, fault_tuple, wait_us)
+            faults_b, delays_b = sample_occurrences(case, base_b, var_tuple, fault_tuple, wait_us)
+            if set(faults_b) - set(faults_a) or set(delays_b) - set(delays_a):
+                samples_from.append(base_b)
+            for events in samples_from:
+                for sampled in sample_random_candidates(
+                    case,
+                    events,
+                    var_tuple,
+                    fault_tuple,
+                    samples=random,
+                    wait_us=wait_us,
+                    delay_limit_us=DELAY_LIMIT_US,
+                ):
+                    candidates_by_key.setdefault(cases.canonical(sampled.case), sampled.case)
+        wanted = list(candidates_by_key.values())
+        size = 1 if each_a is None and each_b is None else 16
+        at = 0
+        while at < len(wanted) and found_case is None:
+            room = (
+                size
+                if max_runs is None
+                else min(size, max_runs - max(runner_a.runs, runner_b.runs))
+            )
+            if room <= 0:
                 break
-            tried += 1
-            cand_diffs, _ = compare_one(cand)
-            if cand_diffs:
-                found_case, diffs = cand, cand_diffs
-                break
+            batch = wanted[at : at + room]
+            left_batch, right_batch = ledgers(batch)
+            at += len(batch)
+            for cand, left_ev, right_ev in zip(batch, left_batch, right_batch):
+                tried += 1
+                if cand_diffs := compare_one(cand, left_ev, right_ev):
+                    found_case, diffs = cand, cand_diffs
+                    break
 
     if found_case is None:
-        errs = (
-            (f"{label_a} baseline could not be judged: {runner_a.outcome(case).reason}",)
-            if base_a is None and not diffs
-            else ()
+        errs = tuple(
+            f"{label} baseline could not be judged: {r.outcome(case).reason}"
+            for label, r, ev in ((label_a, runner_a, base_a), (label_b, runner_b, base_b))
+            if ev is None
         )
         return DiffResult(
             diverged=False,
@@ -370,12 +434,11 @@ def diff_runs(
     steps: tuple[str, ...] = ()
     windows: tuple[Window, ...] = ()
     if shrink:
-        target_aspects = tuple({d.aspect for d in diffs} & set(chosen)) or chosen
+        target_aspects = tuple(a for a in chosen if any(d.aspect == a for d in diffs)) or chosen
         budget = 80 if max_runs is None else max(1, max_runs - max(runner_a.runs, runner_b.runs))
 
         def _holds(cand: cases.Case) -> bool:
-            ev_a = runner_a.ledger(cand)
-            ev_b = runner_b.ledger(cand)
+            (ev_a,), (ev_b,) = ledgers([cand])
             if ev_a is None or ev_b is None:
                 return (ev_a is None) != (ev_b is None)
             return bool(compare_ledgers(ev_a, ev_b, aspects=target_aspects))
@@ -384,7 +447,7 @@ def diff_runs(
         minimal = reduced.case
         steps = tuple(reduced.steps)
         windows = tuple(reduced.windows)
-        min_diffs, _ = compare_one(minimal)
+        min_diffs = compare_one(minimal, runner_a.ledger(minimal), runner_b.ledger(minimal))
         if min_diffs:
             diffs = min_diffs
 

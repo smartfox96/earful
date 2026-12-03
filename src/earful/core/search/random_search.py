@@ -20,22 +20,14 @@ def check_samples(samples: int) -> None:
         raise ValueError(f"random is a number of samples, 0 for none; got {samples!r}")
 
 
-def sample_random_candidates(
+def sample_occurrences(
     case: cases.Case,
     events: list[Event],
     kinds: tuple[str, ...],
     fault_kinds: tuple[str, ...],
-    *,
-    samples: int,
     wait_us: int,
-    delay_limit_us: int,
-    speeches: set[int] | None = None,
-    moments: set[str] | None = None,
-) -> list[Candidate]:
-    """Draw reproducible multi-fault and timing combinations from observed occurrences."""
-    check_samples(samples)
-    if not samples:
-        return []
+) -> tuple[list[tuple[str, int, int | None]], list[Variable]]:
+    """Fault occurrences and adjustable delays available in this baseline."""
     provider = tuple(
         of
         for of in fault_kinds
@@ -54,6 +46,26 @@ def sample_random_candidates(
             h.variable for h in delay_handles(events, (k for k in kinds if k in cases.DELAY_KINDS))
         )
     )
+    return pool, delays
+
+
+def sample_random_candidates(
+    case: cases.Case,
+    events: list[Event],
+    kinds: tuple[str, ...],
+    fault_kinds: tuple[str, ...],
+    *,
+    samples: int,
+    wait_us: int,
+    delay_limit_us: int,
+    speeches: set[int] | None = None,
+    moments: set[str] | None = None,
+) -> list[Candidate]:
+    """Draw reproducible multi-fault and timing combinations from observed occurrences."""
+    check_samples(samples)
+    if not samples:
+        return []
+    pool, delays = sample_occurrences(case, events, kinds, fault_kinds, wait_us)
     speech_slots = list(range(len(case["speeches"]))) if speeches is None else sorted(speeches)
     horizon = min(
         delay_limit_us, max(max((e["t_us"] for e in events), default=0) + 1_000_000, 3_000_000)

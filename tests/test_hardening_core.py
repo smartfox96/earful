@@ -534,13 +534,18 @@ def test_schema_context_policy_substituted_html_fallback_fault_messages_and_bund
     with pytest.raises(ValueError, match="requires a wait/delay"):
         check_case(Case(name="x", policy=lambda _ctx: None, faults=[Fault("llm.stall", 1, None)]))
 
-    # Explicit bundle refusal for expect/... and METAMORPHIC/... predicates.
-    for pred in (
-        Predicate.parse("METAMORPHIC/noise-invariance"),
-        Predicate.parse("expect/custom"),
-        ExpectationPredicate(expect("custom", expect.eventually(expect.event("run.end")))),
+    for pred, reason in (
+        (Predicate("CUSTOM", "rule"), "unknown bundle predicate"),
+        (Predicate("METAMORPHIC", "bogus"), "unknown bundle predicate"),
+        (Predicate("expect", "custom"), "no expectation supplied"),
+        (
+            ExpectationPredicate(
+                expect("custom", expect.never(expect.event("run.end", seq=lambda _: True)))
+            ),
+            "Python callable matcher",
+        ),
     ):
-        with pytest.raises(ValueError, match=r"earful\.bundle/1.*run\(scenario, data=\.\.\.\)"):
+        with pytest.raises(ValueError, match=reason):
             bundle.capture(tmp_path / "b", _sample_case(), lambda _: _minimal_ledger(), pred)
 
 

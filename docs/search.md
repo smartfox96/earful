@@ -183,6 +183,11 @@ raises `CaseRefused`, a `ValueError`. Whatever else a run raises is an error, a
 
 ## 3. The boundary scheduler
 
+For a short search, use `preset="quick"` or `earful search --quick`. The preset places
+handles at each exact transition and skips per-word ends. It still tries every single
+fault selected for the run. The default `standard` preset includes nearby offsets and
+word ends.
+
 Timing defects occur at boundaries: the user interrupts as the first audio arrives, or a
 tool returns as the turn is being committed. Stepping a time in fixed increments finds
 one only if a step lands on it. The scheduler reads the boundaries from the ledger and
@@ -473,6 +478,14 @@ The manifest freezes the failure. Its shape is
 | `windows` | For each speech of the reduced case, and each time the reduction settled: the `variable`, `lo_us`, `hi_us`, `width_us`, `lo_end`, `hi_end`, `resolution_us`, and whether it is an `instant` |
 | `replay` | `repeats`: how many times the reduced case was run again when the bundle was made. `distinct_hashes`: how many different ledgers that gave, always 1 |
 
+At `schema_minor` 3 an `expect/<name>` predicate stores its `expectation`, with the
+matching `name` and a declarative `formula`. Loading the bundle checks that formula
+against the reduced ledger. A `METAMORPHIC/<relation>` predicate stores its `relation`,
+either `noise-invariance` or `retry-idempotency`. Its `original` case and ledger are the
+baseline. Its `minimal` case and ledger are the reduced variant, with the differences
+listed in its findings. Replay runs both cases on every repeat and checks the relation.
+The bundle reader accepts revisions 0 through 3 and ignores additional metadata in those revisions.
+
 The seed and the contract policy are in the case files. A bundle holds no timestamp and
 no path.
 
@@ -610,5 +623,6 @@ the one way they change.
   Multi-fault combinations beyond pairs are not explored automatically.
 
 The bundle copies the capture-time framework metadata. On an untested release,
-its `framework` contains `support` set to `untested` and its `schema_minor` is 2.
+its `framework` contains `support` set to `untested`. Built-in contract bundles use
+`schema_minor` 2 on those releases and 1 on tested releases.
 Replay prints the status of the recorded release and of the replay environment.

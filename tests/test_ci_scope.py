@@ -100,7 +100,7 @@ def _runs(*paths, files=None):
         ("tests/conftest.py", CORE),
         ("tests/test_checker.py", CHECKER),
         ("src/earful/scripted/clock.py", CORE),
-        ("src/earful/core/html.py", ({"lint", "report"}, {lk(NEWEST)})),
+        ("src/earful/core/html/__init__.py", ({"lint", "report"}, {lk(NEWEST)})),
         ("pyproject.toml", BUILD),
         ("LICENSE", BUILD),
         ("tests/mutants.py", ({"lint"}, set())),
@@ -182,7 +182,7 @@ def test_core_and_shared_code_select_both_adapters_and_an_adapter_only_its_own()
         frameworks = {cell.split()[0] for cell in _runs(name)[1]}
         adapter = name.split("/")[2]
         expected = {"livekit": {"lk"}, "pipecat": {"pc"}}.get(adapter, {"lk", "pc"})
-        if name == "src/earful/core/html.py":
+        if name.startswith("src/earful/core/html/"):
             expected = {"lk"}  # the report: drawn and tested on the newest LiveKit release
         assert frameworks == expected, name
 
@@ -225,7 +225,7 @@ _EXAMPLES = {
     "tests/bundles/pc-**": "tests/bundles/pc-1.16.0.b/minimal.ledger.jsonl",
     "tests/bundles/lk-**": "tests/bundles/lk-1.5.6.b/minimal.ledger.jsonl",
     "tests/shapes/livekit/**": "tests/shapes/livekit/booking.py",
-    "src/earful/core/html.py": "src/earful/core/html.py",
+    "src/earful/core/html/**": "src/earful/core/html/__init__.py",
     "src/earful/core/checker/**": "src/earful/core/checker/m1.py",
     "src/earful/core/outcome.py": "src/earful/core/outcome.py",
     **{path: path for path in CHECKER_TESTS},

@@ -74,6 +74,8 @@ def _diff(args: argparse.Namespace) -> int:
             fault_profile=args.fault_profile,
             max_runs=args.max_runs,
             shrink=not args.no_shrink,
+            random=args.random,
+            workers=args.workers,
         )
     elif args.other is not None and (
         (Path(args.target).is_file() and Path(args.other).is_file())
@@ -117,6 +119,8 @@ def _diff(args: argparse.Namespace) -> int:
             fault_profile=args.fault_profile,
             max_runs=args.max_runs,
             shrink=not args.no_shrink,
+            random=args.random,
+            workers=args.workers,
         )
     else:
         raise Refused(
