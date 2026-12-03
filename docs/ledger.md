@@ -121,7 +121,7 @@ ledger that names a witness it does not know.
 | `substituted` | Optional mapping from substituted provider role to description when running an unmodified `entrypoint` (for example `stt`, `llm`, `tts`, `vad`, `turn_detection`, `realtime_model`, `realtime_llm`). Absent in direct `agent`/`bot` mode |
 | `session` | The framework options the contracts depend on: `min_interruption_duration_us`, `false_interruption_timeout_us`, `min_endpointing_delay_us`, `max_endpointing_delay_us`, `turn_end_delay_us` (how long after a speech ends the framework ends the user's turn, when no speech follows), `turn_detection`, and `extra_options` (any further options, by name, with their values) |
 | `delays` | Provider delays the scenario declares, each in place of what its code would ask for. Per delay: `of` (`llm.ttft`, `llm.duration`, `tts.ttfb` or `backend.latency`), `nth` (which model call, utterance or backend request, from 1) and `us`. Empty when the scenario declares none |
-| `faults` | Faults the scenario declares, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error`, `llm.tool_only` and `tts.burst`; optional for `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`). Empty when the scenario declares none |
+| `faults` | Faults the scenario declares, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `http.connection_reset`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error`, `llm.tool_only` and `tts.burst`; optional for `http.connection_reset`, `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`). Empty when the scenario declares none |
 | `providers` | `vad` (`min_speech_us`, `min_silence_us`), `tts` (`seconds_per_letter_us`, `ttfb_us`, optional `chunk_interval_us`, and on Pipecat `word_timestamps`: whether the voice tells the framework when each word starts), `sink` (`can_pause`), `backend` (`mode`: `plain` or `keyed`) |
 
 The four `session` times are declared by the scenario and cannot be set any other way.
@@ -268,7 +268,7 @@ for a reply that was not asked for.
 `provider.fault_injected` records each declared provider or lifecycle fault as it fires:
 `of` names the fault (`stt.trailing_interim`, `stt.revise`, `llm.stall`,
 `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`,
-`tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`, `user.mid_speech_hangup`,
+`tts.reconnect_delay`, `http.connection_reset`, `turn.early_eou`, `turn.late_eou`, `user.mid_speech_hangup`,
 `client.duplicate_write`, `session.close_with_write_pending`), `nth` is the occurrence
 number, `us` is its timing parameter in microseconds (or null), and `detail` holds an
 optional diagnostic note.
@@ -361,6 +361,7 @@ position stopped inside, if any, and `word_cut_samples` how many of its samples 
 
 | Kind | Fields | When |
 | --- | --- | --- |
+| `http.requested` | `request`, `method`, `url`, `intent`, `tool` | A request matched a declared route. HTTP request ordinals count from 1 independently of backend writes. Read-only routes use a null intent. Calls outside a witnessed tool use a null tool. Setup requests appear just after `run.start` |
 | `effect.requested` | `request`, `intent`, `key`, `payload`, `tool`, `latency_us` | A tool asks for a write. `tool` is the witnessed invocation that asked, if any |
 | `effect.committed` | `request`, `intent`, `key`, `receipt`, `count_for_intent` | The write becomes durable |
 | `effect.deduplicated` | `request`, `intent`, `key`, `receipt` | In `keyed` mode, the key already committed; the original receipt is returned |

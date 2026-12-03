@@ -654,3 +654,91 @@ check(result.events, expect=[confirmed]).assert_contracts()
   `diff(old_scenario, new_scenario, aspects=("effects", "verdicts"))`, compare two ledgers
   with `earful diff a.ledger.jsonl b.ledger.jsonl`, or test a framework upgrade across two
   virtual environments with `earful diff myapp.scenarios:booking --env-a old/bin/python --env-b new/bin/python`.
+
+### Running an existing application with HTTP
+
+Point `entrypoint` at the function your worker calls. For example, if `bot.py`
+exports `run_bot(ctx)`, pass `entrypoint="bot:run_bot"` to the case. This runs the
+application's setup and keeps the tool bodies intact. Use an `agent` factory when
+the test should build the session from just the agent.
+
+```python
+from earful.livekit import Case, HttpRoute
+
+http_booking = Case(
+    name="http-booking",
+    entrypoint="bot:run_bot",
+    speeches=speeches,
+    policy=model,
+    backend_mode="keyed",
+    http=[
+        HttpRoute("GET", "/health", response={"ready": True}),
+        HttpRoute("POST", "https://bistro.example/bookings/{room}",
+                  intent="book-table", tools=("create_reservation",), status=201),
+    ],
+)
+```
+
+Existing `httpx.AsyncClient` and `aiohttp.ClientSession` calls use the first matching
+HTTP route. HTTP writes enter the same backend as `effect()`. With `backend_mode="keyed"`,
+a repeated `Idempotency-Key` returns the existing receipt once a write commits.
+Backend timeouts and drops surface as client timeout errors. A connection reset can
+leave the write in flight. To search for resets, add
+`explore(http_booking, fault_profile="all", random=60)`.
+
+Declare `Intent("book-table", tools=("create_reservation",))` when a tool can
+bypass the declared write and its name is absent from the route or effect.
+This associates observed calls of the tool with the intent, so a bypass can
+produce `outside-backend` evidence in place of an unexercised intent. A route that
+names both its intent and its tools makes that association automatically.
+
+Read `result.events` directly to check requests and writes in a failing run.
+For example, select records whose `kind` is `http.requested`, then compare their
+tool ordinals with `effect.requested` and `effect.committed`.
+
+### Recording and replaying model replies
+
+Use `earful record SCENARIO` to record one conversation with the live model and then run it offline with a
+`RecordedModel` policy.
+
+```sh
+earful record myapp.scenarios:booking -o booking.cassette.json
+```
+
+Set `OPENAI_API_KEY` when recording. The recorder sends model contexts and tool
+schemas to the configured Chat Completions endpoint. The cassette stores the context
+and replies as readable JSON. Review these before sharing a cassette.
+
+```python
+from earful import RecordedModel
+
+http_booking.policy = RecordedModel(
+    "booking.cassette.json",
+    fallback=model,
+    claims={"book-table": ("booked your table",)},
+)
+```
+
+A changed receipt number can reuse a recorded reply. Supply a rule-based fallback
+that handles new contexts such as a tool error after an injected timeout. Claim
+phrases tag the words that the checker uses to time an audible confirmation.
+Use `earful search myapp.scenarios:booking --random 60` after setting the scenario's
+policy to the recorded model.
+
+### LiveKit greetings, handoffs and custom sinks
+
+For an agent that speaks first, put its greeting in `Agent.on_enter()`. Call
+`self.session.say("Welcome.")` for a literal greeting or
+`self.session.generate_reply(instructions="Greet the caller.")` to exercise the
+model. For a greeting-only case, use an empty speech list and a policy that can
+answer before a user message appears.
+
+When a tool returns another agent, keep the needed chat context on the receiving
+agent. Loss of history at the boundary can produce `M1/handoff-context`. If the
+handoff deliberately starts a fresh conversation, declare
+`ContextPolicy(fresh_on_handoff=True)`.
+
+To exercise output behavior, subclass `ClockedSink` and pass the class as
+`Case(sink=YourSink)`. Set `sink_can_pause=False` for a nonpausable output.
+Keep the inherited audio and playout reporting when changing how the sink
+schedules an operation, so the ledger can still establish which words played.

@@ -50,7 +50,7 @@ suite passes on that release:
 ```python
 import warnings
 
-from earful.scripted.releases import UntestedRelease
+from earful import UntestedRelease
 
 warnings.simplefilter("ignore", UntestedRelease)
 ```
@@ -485,7 +485,7 @@ earful: unknown variables ['speech.start']; choose from ['speech.position', 'spe
 ```
 
 ```text
-earful: unknown faults ['backend.slow']; choose from ['backend.error', 'backend.timeout', 'backend.drop', 'stt.trailing_interim', 'stt.revise', 'tts.drop_word_events', 'tts.reconnect_delay', 'turn.early_eou', 'turn.late_eou']
+earful: unknown faults ['backend.slow']; choose from ['backend.error', 'backend.timeout', 'backend.drop', 'stt.trailing_interim', 'stt.revise', 'llm.stall', 'llm.cancelled_stream', 'llm.tool_only', 'tts.drop_word_events', 'tts.burst', 'tts.stall', 'tts.reconnect_delay', 'http.connection_reset', 'turn.early_eou', 'turn.late_eou', 'user.mid_speech_hangup', 'client.duplicate_write', 'session.close_with_write_pending']
 ```
 
 ### Nothing was kept
@@ -671,3 +671,105 @@ run under `.earful/`, in a directory named after the test, and its failure outpu
 with the paths ([`testing.md`](testing.md#8-with-pytest)). From the command,
 `earful run SCENARIO --ledger FILE` writes the ledger of a run, valid or not, and
 `earful report FILE -o report.html` draws it.
+
+## HTTP requests, cassettes and entrypoint setup
+
+```text
+unmatched HTTP request GET https://bistro.example/health; declare an HttpRoute in Case(http=[...]) or an Effect in Case(effects={...})
+```
+
+Add an HTTP route for the method and URL. For a tool whose body can be replaced
+by one scripted write, declare an `Effect` for the tool.
+
+```text
+synchronous httpx.Client cannot run on the virtual clock (GET https://bistro.example/health); use httpx.AsyncClient
+```
+
+Use an async client in the tested code or configure a tool effect that makes
+the scripted write directly.
+
+```text
+cassette 'booking.cassette.json' has no recorded reply for context with latest user turn 'Please book it.' and 1 tool result(s); supply fallback=... or run earful record
+```
+
+Try recording that conversation again or add a policy that handles this context.
+Searches can reach contexts containing provider or tool errors that a successful
+recording never saw. Set the provider API key before using `earful record`.
+
+```text
+recording needs an API key; set OPENAI_API_KEY or pass api_key
+```
+
+The CLI reads `OPENAI_API_KEY`. A programmatic recording may supply `api_key=`
+or use a `completer=` callable.
+
+```text
+pass either agent or entrypoint, not both
+pass either bot or entrypoint, not both
+entrypoint returned without calling AgentSession.start()
+entrypoint returned without calling PipelineRunner.run() or WorkerRunner.run()
+entrypoint did not register a PipelineTask or PipelineWorker with runner
+```
+
+Choose one application factory or entrypoint. The LiveKit entrypoint must reach
+`AgentSession.start()`. The Pipecat entrypoint must run a pipeline task or
+register a pipeline worker with its runner. Check early returns, configuration
+branches and the setup function your case imports.
+
+## Missing, damaged or unfinished evidence
+
+```text
+event 15 (effect.requested): write for undeclared intent 'book-table'; the scenario has to list it among its intents
+```
+
+Name the write with an `Intent`, a tool-bound `Effect`, or the `intent` of an
+`HttpRoute`. For a tool that can bypass the declared write, also name the tool on
+the intent so the checker can report `outside-backend`.
+
+```text
+3 audio samples reached the sink altered
+playout ran ahead of its audio 2 times
+the run was on the real clock
+```
+
+Check whether a processor changed the stamped test audio or a sink consumed audio
+before receiving it. These diagnostics protect the word and playout evidence.
+A real-clock control can be compared with a virtual run using `cross_check`.
+
+```text
+declared but never applied: http.connection_reset 2: the fault was never injected
+the scripted input did not complete within 32 s
+backend write 1 had no outcome 30 s after the scenario
+```
+
+Check the request ordinals in the ledger when a declared fault went unused.
+For an input deadline, check what held up input delivery or framework start.
+For a pending write, check its delay and whether the run had enough drain time
+to observe the outcome.
+
+## LiveKit runtime option and close errors
+
+```text
+session_kwargs 'custom' is not an AgentSession option Earful models on livekit-agents 1.9.1; it passes ['max_tool_steps']
+session.update_options(turn_detection='manual'): Earful scripts the VAD, and runs only the framework's default on it (None or 'vad')
+tool 'book' awaited session.aclose(), which interrupts speech and deadlocks waiting for the tool itself to finish; call session.shutdown() instead
+```
+
+Use a modeled session option, keep the scripted VAD's supported detection
+mode, and call `session.shutdown()` when a tool needs to end the session.
+
+## Pipecat dynamic tools and model extensions
+
+```text
+the bot registered 'book' after bot() returned, so the run's header does not list it; dynamically registered handlers cannot be tested
+bot() registered 'book' ahead of a different handler advertised by the pipeline; Pipecat would call the bot's handler in its place
+LLMSummarizeContextFrame uses its own summary model, which Earful cannot script
+effects must name the function that writes; a catch-all effect '*' is ambiguous
+the bot attaches the LLM extension CustomExtension, which can change what the model's replies say on their way out; Earful scripts the model
+```
+
+Register handlers in the `bot(llm)` factory before returning, or run an
+entrypoint for applications that update tools during a conversation. Keep one
+handler per advertised name. Use the scripted model for summarization and
+test models that transform replies separately. Declare catch-all handlers'
+effects under the specific function names that write.

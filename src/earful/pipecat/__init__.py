@@ -14,15 +14,22 @@ except ModuleNotFoundError as exc:
 
 with _importing("pipecat-ai", _pc.__version__):
     from ..core.backend import BackendError, BackendTimeout, Effect, effect
+    from ..core.bundle import Replay
     from ..core.checker import ContractFailure
     from ..core.context_policy import ContextPolicy, context_op, mark_context
+    from ..core.crosscheck import Tolerance
     from ..core.predicate import ExpectationPredicate, Predicate
+    from ..core.search.coverage import Exploration
+    from ..core.search.runner import CaseRefused
     from ..core.temporal import Expectation, expect
     from ..scripted.case import Delay, Fault, Intent, InvalidRun
+    from ..scripted.cassette import CassetteRecorder, RecordedModel
+    from ..scripted.http import HttpRequest, HttpRoute
     from ..scripted.model import Claim, Policy, Reply, ToolCall
     from ..scripted.playbook import (
         Condition,
         Context,
+        NoRule,
         ScriptedModel,
         ToolResult,
         reply,
@@ -32,6 +39,7 @@ with _importing("pipecat-ai", _pc.__version__):
         user_ever_said,
         user_said,
     )
+    from ..scripted.releases import UntestedRelease
     from ..scripted.world import UserSpeech
     from .api import (
         WorkersUnavailable,
@@ -52,6 +60,8 @@ __all__ = [
     "BackendError",
     "BackendTimeout",
     "Case",
+    "CaseRefused",
+    "CassetteRecorder",
     "Claim",
     "Condition",
     "Context",
@@ -62,17 +72,25 @@ __all__ = [
     "Ends",
     "Expectation",
     "ExpectationPredicate",
+    "Exploration",
     "Fault",
+    "HttpRequest",
+    "HttpRoute",
     "Intent",
     "InvalidRun",
+    "NoRule",
     "Policy",
     "Predicate",
+    "RecordedModel",
+    "Replay",
     "Reply",
     "RunResult",
     "Scenario",
     "ScriptedModel",
+    "Tolerance",
     "ToolCall",
     "ToolResult",
+    "UntestedRelease",
     "UserSpeech",
     "WorkersUnavailable",
     "context_op",
