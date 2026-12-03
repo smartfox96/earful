@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from collections.abc import Callable, Coroutine
 from contextvars import ContextVar, Token
@@ -12,30 +13,31 @@ R = TypeVar("R")
 
 # The harness errors of the run in progress. Tasks the framework starts inherit it.
 _errors: ContextVar[list[str] | None] = ContextVar("earful_harness_errors", default=None)
-_recorded: ContextVar[set[int] | None] = ContextVar("earful_provider_exceptions", default=None)
+_recording: ContextVar[bool] = ContextVar("earful_recording_provider_errors", default=False)
+# On the exception: Python 3.10 and 3.11 run the loop's exception handler in another context.
+_MARK = "_earful_provider_error"
 
 
 def record_errors_in(errors: list[str] | None) -> Token[list[str] | None]:
     """Record what Earful's own providers raise from here on in ``errors``."""
-    _recorded.set(set())
+    _recording.set(True)
     return _errors.set(errors)
 
 
 def stop_recording_errors(token: Token[list[str] | None]) -> None:
     _errors.reset(token)
-    _recorded.set(None)
+    _recording.set(False)
 
 
 def is_provider_error(exc: BaseException) -> bool:
     """Whether ``exc`` was already recorded as a scripted provider/sink error."""
-    seen = _recorded.get()
-    return seen is not None and id(exc) in seen
+    return getattr(exc, _MARK, False) is True
 
 
 def _record(what: str, exc: Exception) -> None:
-    seen = _recorded.get()
-    if seen is not None:
-        seen.add(id(exc))
+    if _recording.get():
+        with contextlib.suppress(AttributeError):
+            setattr(exc, _MARK, True)
     errors, said = _errors.get(), f"{type(exc).__name__}: {exc}"
     # A policy that raised is already there, recorded by the scripted model.
     if errors is not None and not (errors and errors[-1].endswith(said)):
