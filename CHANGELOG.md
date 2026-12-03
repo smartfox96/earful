@@ -8,6 +8,11 @@ formats have versions of their own
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-03
+
+- On Python 3.10 and 3.11, an exception that Earful's scripted providers or sink raise
+  in an event-loop callback is reported once, as a harness error.
+
 ## [0.9.0] - 2026-12-03
 
 ### HTTP tools, search and recorded policies
@@ -433,7 +438,8 @@ The first release.
 - The formats `earful.ledger/1`, `earful.case/1` and `earful.bundle/1`, each with a
   JSON Schema.
 
-[Unreleased]: https://github.com/smartfox96/earful/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/smartfox96/earful/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/smartfox96/earful/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/smartfox96/earful/compare/v0.3.3...v0.9.0
 [0.3.3]: https://github.com/smartfox96/earful/compare/v0.3.1...v0.3.3
 [0.3.1]: https://github.com/smartfox96/earful/compare/v0.3.0...v0.3.1
