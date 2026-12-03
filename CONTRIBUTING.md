@@ -111,6 +111,8 @@ macOS and the other Pythons run in the full tier.
 | `tests/bundles/lk-**` | livekit |
 | `tests/shapes/livekit/**` | livekit |
 | `src/earful/core/html.py` | report |
+| `src/earful/core/checker/**` | checker |
+| `src/earful/core/outcome.py` | checker |
 | `tests/mutants.py` | breaks |
 | `tests/mutants_seconds.json` | breaks |
 | `tests/conftest.py` | core |
@@ -123,6 +125,20 @@ macOS and the other Pythons run in the full tier.
 | `NOTICE` | build |
 | `.gitignore` | build |
 | anything else | broad |
+
+| Group | Runs before a pull request merges |
+| --- | --- |
+| declared | the group of the framework the file needs: livekit, pipecat or core |
+| prose | the tests that read the pages |
+| pipecat | format, lint, types; Pipecat 1.16.0 and 1.17.0 |
+| livekit | format, lint, types; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1 |
+| its release | LiveKit, that release alone |
+| core | format, lint, types; the quickstart from the wheel; the wheel installs clean; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
+| checker | format, lint, types; the quickstart from the wheel; the wheel installs clean; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
+| report | format, lint, types; the example reports; LiveKit 1.9.1 |
+| build | format, lint, types; the wheel installs clean; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 from the wheel |
+| breaks | format, lint, types |
+| broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
 
 | Group | Runs before a pull request merges |
 | --- | --- |

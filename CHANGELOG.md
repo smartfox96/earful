@@ -8,6 +8,18 @@ formats have versions of their own
 
 ## [Unreleased]
 
+### Adapter compatibility
+
+- Added pinned support for livekit-agents 1.9.1.
+- Reproduced pipecat-ai/pipecat#5823 and kept a replayable bundle for the silent
+  reply after a reservation commits.
+- Added five shared LiveKit and Pipecat reference conversations with matching
+  verdicts, committed effects, and liveness.
+- Generated the [compatibility matrix](docs/compatibility.md) from release data
+  and capability tests.
+- Kept Pipecat framework logs quiet during programmatic `run`, `keep`, `replay`,
+  and `cross_check` calls.
+
 ### Entrypoints and realtime
 
 - **Unmodified application entrypoints (`Case(entrypoint=...)`).** Both adapters now run

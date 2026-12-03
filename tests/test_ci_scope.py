@@ -92,7 +92,8 @@ def _runs(*paths, files=None):
         ("compat/lk-1.6.5.lock.txt", (set(), {lk("1.6.5")})),
         ("compat/lk-9.9.9.lock.txt", (set(), EVERY_LK)),  # a release the table does not know
         ("src/earful/cli.py", CORE),
-        ("src/earful/core/checker/m1.py", CORE),
+        ("src/earful/core/checker/m1.py", (CORE[0] | {"bare"}, CORE[1])),
+        ("src/earful/core/outcome.py", (CORE[0] | {"bare"}, CORE[1])),
         ("tests/conftest.py", CORE),
         ("tests/test_checker.py", CORE),
         ("src/earful/scripted/clock.py", CORE),
@@ -204,6 +205,8 @@ _EXAMPLES = {
     "tests/bundles/lk-**": "tests/bundles/lk-1.5.6.b/minimal.ledger.jsonl",
     "tests/shapes/livekit/**": "tests/shapes/livekit/booking.py",
     "src/earful/core/html.py": "src/earful/core/html.py",
+    "src/earful/core/checker/**": "src/earful/core/checker/m1.py",
+    "src/earful/core/outcome.py": "src/earful/core/outcome.py",
     "tests/mutants.py": "tests/mutants.py",
     "tests/mutants_seconds.json": "tests/mutants_seconds.json",
     "tests/conftest.py": "tests/conftest.py",

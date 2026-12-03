@@ -305,6 +305,9 @@ jobs:
           scripts/ran_every_test.sh --without livekit --without pipecat --without pydantic
           .venvs/bare/bin/python -n auto
 
+      - name: Checker AST mutation coverage
+        run: .venvs/bare/bin/python scripts/mutate.py --auto-checker
+
   # The deliberate breaks of tests/mutants.py: every one in the full tier, on a change those
   # its paths can affect (scripts/mutate.py).
   control:

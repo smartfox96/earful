@@ -226,3 +226,23 @@ def test_behaviour(behaviour: conformance.Behaviour) -> None:
 
 def test_every_behaviour_has_a_scenario():
     assert list(SCENARIOS) == list(conformance.BEHAVIOURS)
+
+
+def test_pipecat_scenario_serializes_factory_cases_and_entrypoints_with_the_requested_seed():
+    from importlib.metadata import version
+
+    from shapes.pipecat.entrypoint_bot import case as entrypoint_case
+
+    from earful.pipecat import scenario
+    from earful.pipecat.cases import greeting
+
+    assert scenario.environment()["pipecat-ai"] == version("pipecat-ai")
+    for factory, mode in ((greeting, "bot"), (entrypoint_case, "entrypoint")):
+        author = scenario.Scenario.of(factory)
+        data = author.default(17)
+        rebuilt = author.build(data)
+        assert rebuilt.speeches == factory().speeches
+        events = scenario.run(data)
+        header = events[0]["data"]
+        assert header["seed"] == 17
+        assert ("substituted" in header["scenario"]) is (mode == "entrypoint")

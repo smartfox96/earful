@@ -49,6 +49,7 @@ GROUPS = {
     "livekit": ("lint", "lk oldest linux", "lk newest linux", "quickstart"),
     "its release": ("lk its linux",),
     "core": ("livekit", "pc newest linux 3.13", "wheel"),
+    "checker": ("core", "bare"),
     "report": ("lint", "lk newest linux", "report"),
     "build": (
         "lint",
@@ -100,6 +101,8 @@ RULES = (
     ("tests/bundles/lk-**", "livekit"),
     ("tests/shapes/livekit/**", "livekit"),
     ("src/earful/core/html.py", "report"),
+    ("src/earful/core/checker/**", "checker"),
+    ("src/earful/core/outcome.py", "checker"),
     ("tests/mutants.py", "breaks"),
     ("tests/mutants_seconds.json", "breaks"),
     ("tests/conftest.py", "core"),
