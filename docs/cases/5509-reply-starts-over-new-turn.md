@@ -121,7 +121,7 @@ on its own.
   `d6ea35bee2c68a8a09226b10e2aabef266a8e35fa6b535b15ebfce05af6ea552`. A replay on 1.5.6
   gives this hash. CI checks that on Linux and macOS.
 - Tests: `tests/test_historical_cases.py`, `tests/test_search_live.py`. CI runs both and
-  replays the bundle on all seven releases.
+  replays the bundle on every supported LiveKit release.
 
 ## Limits
 

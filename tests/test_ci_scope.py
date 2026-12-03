@@ -369,7 +369,10 @@ def test_what_is_left_to_the_full_tier_is_said():
 
 def test_the_table_on_the_contributing_page_is_the_one_the_scope_reads():
     page = (ROOT / "CONTRIBUTING.md").read_text()
-    assert ci_scope.table() in page
+    tables = ci_scope.table()
+    assert tables in page
+    for table in tables.rstrip().split("\n\n"):
+        assert page.count(table.splitlines()[0]) == 1
 
 
 _NEEDS = {job: {"result": "skipped", "outputs": {}} for job in ci_result.JOBS}

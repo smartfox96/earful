@@ -140,45 +140,6 @@ macOS and the other Pythons run in the full tier.
 | breaks | format, lint, types |
 | broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
 
-| Group | Runs before a pull request merges |
-| --- | --- |
-| declared | the group of the framework the file needs: livekit, pipecat or core |
-| prose | the tests that read the pages |
-| pipecat | format, lint, types; Pipecat 1.16.0 and 1.17.0 |
-| livekit | format, lint, types; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1 |
-| its release | LiveKit, that release alone |
-| core | format, lint, types; the quickstart from the wheel; the wheel installs clean; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
-| report | format, lint, types; the example reports; LiveKit 1.9.1 |
-| build | format, lint, types; the wheel installs clean; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 from the wheel |
-| breaks | format, lint, types |
-| broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
-
-| Group | Runs before a pull request merges |
-| --- | --- |
-| declared | the group of the framework the file needs: livekit, pipecat or core |
-| prose | the tests that read the pages |
-| pipecat | format, lint, types; Pipecat 1.16.0 and 1.17.0 |
-| livekit | format, lint, types; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1 |
-| its release | LiveKit, that release alone |
-| core | format, lint, types; the quickstart from the wheel; the wheel installs clean; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
-| report | format, lint, types; the example reports; LiveKit 1.9.1 |
-| build | format, lint, types; the wheel installs clean; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 from the wheel |
-| breaks | format, lint, types |
-| broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
-
-| Group | Runs before a pull request merges |
-| --- | --- |
-| declared | the group of the framework the file needs: livekit, pipecat or core |
-| prose | the tests that read the pages |
-| pipecat | format, lint, types; Pipecat 1.16.0 and 1.17.0 |
-| livekit | format, lint, types; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.0 |
-| its release | LiveKit, that release alone |
-| core | format, lint, types; the quickstart from the wheel; the wheel installs clean; LiveKit 1.5.6 and 1.9.0; Pipecat 1.17.0 |
-| report | format, lint, types; the example reports; LiveKit 1.9.0 |
-| build | format, lint, types; the wheel installs clean; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.0; Pipecat 1.17.0 from the wheel |
-| breaks | format, lint, types |
-| broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.0; Pipecat 1.17.0 |
-
 On a pull request a middle LiveKit release, which the change to its lock file runs,
 leaves out the slow tests. The deliberate breaks a change runs are those anchored in a
 changed file, those whose named tests are in a changed file, and those `tests/mutants.py`
@@ -265,7 +226,7 @@ failure repeats. The inputs differ between Hypothesis releases, and so between
 environments. The test tools are the `test` dependency group in `pyproject.toml`, which
 every environment script installs.
 
-**The README's picture and its example reports are made from the code.** The two reports
+**The README's picture and its example reports are made from the code.** The three reports
 are drawn by `scripts/site.sh`: on every pull request, to see that they still build, and
 from `main` by the `pages` workflow, which publishes them. The picture,
 `docs/img/report-booking.png`, is a screenshot of `booking.html#f1-1` (the A2 finding
@@ -328,7 +289,7 @@ Supported pipecat-ai series: 1.16, 1.17.
 2. Run `EARFUL_LOCK=write scripts/make_env.sh <version>` for LiveKit or `EARFUL_LOCK=write scripts/make_pipecat_env.sh <version>` for Pipecat.
 3. Adjust the manifest and the corresponding extra in `pyproject.toml` if the supported range changes.
 4. Run `scripts/check_all.sh --update` and review the reference ledgers with `scripts/ledger_diff.py`.
-5. Run `python3 scripts/render_compatibility.py`, refresh the CI table and README, and drop lock files and ledgers for any removed release.
+5. Run `python3 scripts/render_compatibility.py`, refresh the CI table and the walkthroughs in the README and `docs/testing.md`, and drop lock files and ledgers for any removed release.
 
 ## Adding a contract
 

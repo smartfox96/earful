@@ -1120,12 +1120,19 @@ def test_pipecat_help_shows_each_public_function_as_a_function_of_the_adapter():
     assert "source: 'str | Case | Callable[[], Case]'" in str(inspect.signature(pc.run))
 
 
-def test_the_command_writes_none_of_pipecats_debug_log():
+def test_the_command_writes_none_of_pipecats_debug_log(tmp_path, monkeypatch):
+    monkeypatch.delenv("LOGURU_LEVEL", raising=False)
+    (tmp_path / "logged_case.py").write_text(
+        "from loguru import logger\n"
+        "from earful.pipecat.cases import greeting\n"
+        'logger.debug("loading the scenario")\n'
+    )
     done = subprocess.run(
-        [sys.executable, "-m", "earful", "run", "earful.pipecat.cases:greeting"],
+        [sys.executable, "-m", "earful", "run", "logged_case:greeting"],
         capture_output=True,
         text=True,
         check=False,
+        cwd=tmp_path,
     )
     assert done.returncode == 0, done.stderr
     debug = [line for line in done.stderr.splitlines() if "DEBUG" in line]

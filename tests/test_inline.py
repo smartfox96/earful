@@ -20,7 +20,7 @@ from earful.core.search import evaluate
 from earful.livekit import scenario
 from earful.livekit.api import WorkersUnavailable, cross_check, explore, keep, replay, run
 from earful.livekit.cases import BOOKING_ACK, BOOKING_INTENT, barge_in_mid_word
-from earful.livekit.harness import Case, Delay, Fault, Intent, InvalidRun
+from earful.livekit.harness import Case, Delay, Fault, Intent, InvalidRun, run_case
 from earful.livekit.providers import UserSpeech
 from earful.livekit.scenario import INLINE, Scenario
 from earful.scripted.playbook import (
@@ -377,15 +377,19 @@ def test_a_search_does_not_fill_the_log_with_the_frameworks_own_records(caplog):
     """The framework logs a tool that raises, with its traceback, in every run."""
     import logging
 
+    def framework_records():
+        return [record for record in caplog.records if record.name.startswith("livekit")]
+
     failing = booking(CONFIRMS_ANYTHING, faults=[Fault("backend.error", 1)])
     with caplog.at_level(logging.WARNING):
-        run(failing)
-        from_one_run = [r for r in caplog.records if r.name.startswith("livekit")]
+        run_case(failing)
+        assert framework_records()
         caplog.clear()
+        run(failing)
+        assert not framework_records()
         found = explore(failing, variables=(), faults=())
         found.runner.ledger(cases.with_value(found.case, cases.Variable("llm.ttft", 1), 250_000))
-        from_a_search = [r for r in caplog.records if r.name.startswith("livekit")]
-    assert from_one_run and not from_a_search
+        assert not framework_records()
     assert found.original.failures  # the search ran the failing case all the same
     assert logging.getLogger("livekit").propagate  # and left logging as it found it
 

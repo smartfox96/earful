@@ -34,7 +34,7 @@ walks through running a greeting in pytest and inspecting its ledger from the co
 
 This LiveKit example takes ten minutes on Python 3.10 or later, with pytest installed.
 The two files below are in
-[`examples/booking`](https://github.com/smartfox96/earful/tree/main/examples/booking). The output shown is from livekit-agents 1.9.0.
+[`examples/booking`](https://github.com/smartfox96/earful/tree/main/examples/booking). The output shown is from livekit-agents 1.9.1.
 
 ```bash
 pip install "earful[livekit]"
@@ -161,7 +161,7 @@ earful = <earful.pytest_plugin.Earful object at 0x...>
 
     def test_every_timing_and_fault_near_it(earful):
 >       earful.explore(booking).assert_contracts()
-E       earful.core.checker.report.ContractFailure: booking on livekit-agents 1.9.0: 774 cases tried, 774 judged, 1 contract rule(s) broken
+E       earful.core.checker.report.ContractFailure: booking on livekit-agents 1.9.1: 774 cases tried, 774 judged, 1 contract rule(s) broken
 E       Earful built the session with scripted speech recognition, model replies, speech synthesis and silence-based turn detection. Application entry code was not run.
 E           837 run(s): 6 to find where to put things, 770 for the cases, 61 to measure the failures
 E           by contract: pass, fail, nothing to judge, evidence lost
@@ -214,7 +214,7 @@ save it:
 
 ```bash
 earful search test_booking:booking --keep A2/rule --out failures
-earful replay failures/lk-1.9.0.booking.A2-rule --expect reproduced
+earful replay failures/lk-1.9.1.booking.A2-rule --expect reproduced
 ```
 
 The kept case is the conversation as written with one fault: the first write times out
@@ -231,7 +231,7 @@ for its caller. It gives the same ledger, byte for byte, on every run.
 
 ```bash
 pytest                                                             # 2 passed
-earful replay failures/lk-1.9.0.booking.A2-rule --expect clean    # the kept failure is gone
+earful replay failures/lk-1.9.1.booking.A2-rule --expect clean    # the kept failure is gone
 ```
 
 The kept failure is now a regression test: `earful replay --expect clean` fails if the
