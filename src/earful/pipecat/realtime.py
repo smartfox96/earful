@@ -18,7 +18,7 @@ from pipecat.processors.frame_processor import FrameDirection
 
 from ..scripted.ceilings import cancel
 from ..scripted.clock import now_us
-from ..scripted.parties.model import ToolSpec, validate_tool_calls
+from ..scripted.parties.model import ToolSpec, validate_tool_calls, with_offered_tools
 from ..scripted.parties.realtime import (
     ScriptedRealtimeServer,
     ServerTimelineEvent,
@@ -76,7 +76,7 @@ class _InMemoryRealtimeWebSocket:
         self._closed = False
         self._response_task: asyncio.Task[None] | None = None
         self._output_modalities: list[str] = ["audio"]
-        self._session_tools: dict[str, ToolSpec] | None = None
+        self._session_tools: list[dict[str, Any]] | None = None
         self._session_tool_choice: Any = None
         self.turn_detection_disabled = False
         self.sent_messages: list[dict[str, Any]] = (
@@ -120,7 +120,7 @@ class _InMemoryRealtimeWebSocket:
     def trigger_response(
         self,
         *,
-        response_tools: dict[str, ToolSpec] | None = None,
+        response_tools: list[dict[str, Any]] | None = None,
         response_tool_choice: Any = None,
     ) -> None:
         if self._closed:
@@ -128,12 +128,12 @@ class _InMemoryRealtimeWebSocket:
         self._cancel_response()
         ctx_offered = seams.offered_tool_specs(self._context) if self._context is not None else None
         offered = (
-            response_tools
+            _wire_tool_specs(response_tools)
             if response_tools is not None
             else (
                 ctx_offered
                 if ctx_offered is not None
-                else (self._session_tools if self._session_tools else None)
+                else (_wire_tool_specs(self._session_tools) if self._session_tools else None)
             )
         )
         ctx_choice = seams.context_tool_choice(self._context) if self._context is not None else None
@@ -144,16 +144,26 @@ class _InMemoryRealtimeWebSocket:
                 self._session_tool_choice if self._session_tool_choice is not None else ctx_choice
             )
         )
-        resp = self._server.prepare_response(
-            validate_calls=lambda calls: validate_tool_calls(
-                calls,
-                registered=self._witness.names,
-                has_catchall="*" in self._witness.names,
-                offered=offered,
-                offer_owner="context",
-                tool_choice=tool_choice,
+        schemas = (
+            seams.openai_wire_tool_schemas(response_tools)
+            if response_tools is not None
+            else (
+                seams.openai_tool_schemas(self._context)
+                if ctx_offered is not None
+                else seams.openai_wire_tool_schemas(self._session_tools)
             )
         )
+        with with_offered_tools(schemas, tool_choice=tool_choice):
+            resp = self._server.prepare_response(
+                validate_calls=lambda calls: validate_tool_calls(
+                    calls,
+                    registered=self._witness.names,
+                    has_catchall="*" in self._witness.names,
+                    offered=offered,
+                    offer_owner="context",
+                    tool_choice=tool_choice,
+                )
+            )
         self._on_call(resp.call)
 
         async def _stream() -> None:
@@ -178,7 +188,7 @@ class _InMemoryRealtimeWebSocket:
             if isinstance(mods, list) and mods:
                 self._output_modalities = list(mods)
             if "tools" in sess:
-                self._session_tools = _wire_tool_specs(sess.get("tools"))
+                self._session_tools = sess.get("tools")
             if "tool_choice" in sess:
                 self._session_tool_choice = sess.get("tool_choice")
             audio = sess.get("audio") or {}
@@ -219,7 +229,7 @@ class _InMemoryRealtimeWebSocket:
             if isinstance(mods, list) and mods:
                 self._output_modalities = list(mods)
             resp_tools = (
-                _wire_tool_specs(resp_cfg.get("tools"))
+                resp_cfg.get("tools")
                 if isinstance(resp_cfg, dict) and "tools" in resp_cfg
                 else None
             )

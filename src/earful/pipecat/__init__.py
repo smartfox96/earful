@@ -40,6 +40,7 @@ with _importing("pipecat-ai", _pc.__version__):
         explore,
         keep,
         metamorphic,
+        record,
         replay,
         run,
     )
@@ -83,6 +84,7 @@ __all__ = [
     "keep",
     "mark_context",
     "metamorphic",
+    "record",
     "replay",
     "reply",
     "run",

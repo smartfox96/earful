@@ -15,7 +15,7 @@ from ..core import case as cases
 from ..core.checker.report import RULES
 from .commands import _check, _replay, _run, _search
 from .common import REFUSED, Refused, _scenario_path
-from .ops import _crosscheck, _diff, _init, _report
+from .ops import _crosscheck, _diff, _init, _record, _report
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -93,6 +93,13 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--ledger", type=Path, metavar="FILE", help="write the ledger here")
     sub.add_argument("--json", action="store_true", help="the report as JSON")
     allow(sub, "the run")
+
+    sub = command("record", _record, "Record live model replies in a replayable cassette.")
+    sub.add_argument("scenario", metavar="SCENARIO", help="module:function")
+    sub.add_argument("-o", "--output", type=Path, metavar="FILE", help="write the cassette here")
+    sub.add_argument("--model", default="gpt-4o-mini", metavar="MODEL", help="model to record")
+    sub.add_argument("--base-url", metavar="URL", help="OpenAI-compatible API base URL")
+    sub.add_argument("--seed", type=int, metavar="N", help="seed of the run (default 0)")
 
     sub = command(
         "search", _search, "Search a scenario for the timings and faults that break a contract."
@@ -307,7 +314,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ.setdefault("LOGURU_LEVEL", "WARNING")
     args = _parser().parse_args(argv)
     try:
-        if args.run in (_init, _run, _search, _replay, _crosscheck, _diff):
+        if args.run in (_init, _run, _record, _search, _replay, _crosscheck, _diff):
             _scenario_path()
         return int(args.run(args))
     except SystemExit as exc:

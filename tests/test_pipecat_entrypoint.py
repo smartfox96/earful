@@ -548,8 +548,7 @@ def test_worker_runner_add_workers_and_custom_vad_params():
     assert scenario["session"]["turn_end_delay_us"] == 400_000
 
 
-@pytest.mark.parametrize("key", [None, "party-4"])
-def test_http_routes_judge_unmodified_booking_retries(key):
+def _http_retry_case(key):
     import aiohttp
 
     from earful.scripted.http import HttpRoute
@@ -604,7 +603,7 @@ def test_http_routes_judge_unmodified_booking_retries(key):
         )
         await PipelineRunner(handle_sigint=runner_args.handle_sigint).run(task)
 
-    case = pc.Case(
+    return pc.Case(
         name="http-booking",
         entrypoint=entrypoint,
         speeches=[pc.UserSpeech(0.5, 1.5, "Book a table for four.")],
@@ -619,6 +618,11 @@ def test_http_routes_judge_unmodified_booking_retries(key):
         ],
         backend_mode="keyed",
     )
+
+
+@pytest.mark.parametrize("key", [None, "party-4"])
+def test_http_routes_judge_unmodified_booking_retries(key):
+    case = _http_retry_case(key)
     baseline = pc.run(case)
     assert [e["kind"] for e in baseline.events[:2]] == ["run.start", "http.requested"]
     assert baseline.events[0]["data"]["scenario"]["intents"] == [
@@ -628,3 +632,36 @@ def test_http_routes_judge_unmodified_booking_retries(key):
     assert any("http.connection_reset 2" in t.candidate.base for t in found.tried)
     assert ("A2/rule" in {str(p) for p in found.predicates()}) == (key is None)
     assert not found.errored
+
+
+def test_recording_replays_offered_tools_and_judges_an_optimistic_reply(tmp_path):
+    from dataclasses import replace
+
+    from earful.scripted.cassette import RecordedModel
+    from earful.scripted.model import Reply, ToolCall
+    from earful.scripted.parties.model import offered_tools
+    from earful.scripted.playbook import Context
+
+    case = _http_retry_case("party-4")
+    case.http[1] = replace(case.http[1], latency=3.0)
+
+    def complete(items):
+        schemas = offered_tools.get()
+        assert [one["function"]["name"] for one in schemas] == ["book"]
+        if Context.of(items).tool_results:
+            return Reply("Thank you.")
+        return Reply("Wonderful, I booked your table.", (ToolCall("book", "{}"),))
+
+    path = pc.record(
+        case,
+        tmp_path / "booking.json",
+        completer=complete,
+        claims={"booking": ("booked your table",)},
+    )
+    fallback = case.policy
+    case.policy = RecordedModel(path, fallback=fallback)
+    first = pc.explore(case, workers=0, variables=(), faults=("backend.timeout",))
+    second = pc.explore(case, workers=0, variables=(), faults=("backend.timeout",))
+    assert any(str(predicate) == "A3/rule" for predicate in first.predicates())
+    assert [t.outcome.hash for t in first.tried] == [t.outcome.hash for t in second.tried]
+    assert not first.errored

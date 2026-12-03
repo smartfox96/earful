@@ -9,6 +9,7 @@ import warnings
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import AbstractContextManager
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Generic, ParamSpec, Protocol, TypeVar
@@ -17,7 +18,9 @@ from ..core import bundle, crosscheck, diff, metamorphic, search
 from ..core.predicate import Predicate
 from ..core.shrink import nearest
 from ..core.temporal import Expectation
+from .cassette import CassetteRecorder, Claims, RecordedModel, openai_chat_completer
 from .kernel.run import REAL_CLOCK_TIMEOUT
+from .model import Reply
 from .scenario import INLINE
 
 # Named as an adapter names its own classes: help() prints these names.
@@ -117,6 +120,34 @@ class AdapterAPI(Generic[Case, RunResult]):
         if unused:
             warnings.warn(f"declared but never applied: {'; '.join(unused)}", stacklevel=2)
         return result
+
+    def record(
+        self,
+        source: str | Case | Callable[[], Case],
+        output: Path | str | None = None,
+        *,
+        model: str = "gpt-4o-mini",
+        base_url: str | None = None,
+        api_key: str | None = None,
+        completer: Callable[..., Reply] | None = None,
+        claims: Claims | None = None,
+        seed: int | None = None,
+    ) -> Path:
+        """Run with a live Chat Completions model or custom completer and save its replies."""
+        case = self.scenario.Scenario.of(source).make()
+        if isinstance(case.policy, RecordedModel):
+            if output is None:
+                output = case.policy.path
+            if claims is None:
+                claims = case.policy.claims
+        if output is None:
+            output = Path(f"{case.name}.cassette.json")
+        if completer is None:
+            completer = openai_chat_completer(model, base_url=base_url, api_key=api_key)
+        recorder = CassetteRecorder(completer, claims=claims, model_name=model)
+        with self.quiet():
+            self.run_case(replace(case, policy=recorder), seed=seeded(None, seed))
+        return recorder.save(output)
 
     def explore(
         self,

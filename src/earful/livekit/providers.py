@@ -19,6 +19,7 @@ from ..scripted.parties.model import (
     prepare_reply,
     reply_for,
     validate_tool_calls,
+    with_offered_tools,
 )
 from ..scripted.provider_errors import (
     record_errors_in,
@@ -136,7 +137,12 @@ class _ScriptedLLMStream(lk_llm.LLMStream):
         missed = unwitnessed(list(self.tools))
         if missed:
             model._errors.append(f"call {call}: the model is offered {missed} without the witness")
-        reply = reply_for(model._policy, items, model._errors, call)
+        with with_offered_tools(
+            seams.openai_tool_schemas(self.tools),
+            tool_choice=self.asked[0],
+            parallel_tool_calls=self.asked[1],
+        ):
+            reply = reply_for(model._policy, items, model._errors, call)
         model._errors += [
             f"call {call}: {wrong}"
             for wrong in validate_tool_calls(

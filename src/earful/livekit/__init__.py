@@ -37,6 +37,7 @@ with _importing("livekit-agents", _lk.__version__):
         explore,
         keep,
         metamorphic,
+        record,
         replay,
         run,
     )
@@ -83,6 +84,7 @@ __all__ = [
     "keep",
     "mark_context",
     "metamorphic",
+    "record",
     "replay",
     "reply",
     "run",
