@@ -6410,9 +6410,23 @@ MUTANTS = [
     Mutant(
         "scope: the middle LiveKit releases leave out the slow tests in the full tier",
         "scripts/ci_scope.py",
-        '    if tier == "full" or cell.framework != "lk" or',
+        '    if tier in TIERS or cell.framework != "lk" or',
         '    if cell.framework != "lk" or',
         first="middle_livekit_releases_leave_the_slow_tests_out",
+    ),
+    Mutant(
+        "scope: a release runs every macOS cell",
+        "scripts/ci_scope.py",
+        'RELEASE = tuple(item for item in FULL if "macos" not in item.split()) + MACOS_IN_A_RELEASE',
+        "RELEASE = FULL",
+        first="release_runs_the_full_tier_with_macos_on_the_edge_releases",
+    ),
+    Mutant(
+        "scope: a release runs no macOS cell",
+        "scripts/ci_scope.py",
+        'RELEASE = tuple(item for item in FULL if "macos" not in item.split()) + MACOS_IN_A_RELEASE',
+        'RELEASE = tuple(item for item in FULL if "macos" not in item.split())',
+        first="release_runs_the_full_tier_with_macos_on_the_edge_releases",
     ),
     Mutant(
         "scope: every LiveKit cell runs the examples of the pages",
@@ -6452,7 +6466,7 @@ MUTANTS = [
     Mutant(
         "scope: the full tier runs what changed",
         "scripts/ci_scope.py",
-        '    if tier == "full":\n        return plan("full", None)\n',
+        "    if tier in TIERS:\n        return plan(tier, None)\n",
         "",
         first="full_tier_runs_everything_whatever_changed",
     ),

@@ -67,15 +67,19 @@ older releases have the two defects described in `docs/cases/`.
 ## What CI runs
 
 `.github/workflows/checks.yml` holds every job. `ci.yml` and `release.yml` call it in one
-of two tiers:
+of three tiers:
 
 - The pull-request tier runs what a change's paths select, by the tables below, which
   `scripts/ci_scope.py` reads. It runs on each pull request, again when its base changes,
   and on each push to `main`. A push to `main` runs nothing when the same files passed
   as a pull request (`scripts/ci_tested.sh`).
 - The full tier runs every job: each night on `main`, on a pull request with the label
-  `full ci`, on request (`gh workflow run ci.yml --ref <branch>`), and in the release
-  workflow on the tagged commit. A failed night opens an issue.
+  `full ci`, and on request (`gh workflow run ci.yml --ref <branch>`). A failed night
+  opens an issue.
+- The release tier runs in the release workflow on the tagged commit. It is the full tier
+  with macOS only for the oldest and the newest LiveKit release and the newest Pipecat
+  release: GitHub runs few macOS jobs at a time, and a job it never starts fails the
+  release.
 
 `python3 scripts/ci_scope.py --explain <base> [<head>]` prints what a diff runs and why,
 and what it leaves to the full tier. The check `main` requires, `ci / result`, passes when
@@ -153,8 +157,8 @@ changed or added. A change to `scripts/mutate.py`, `tests/conftest.py` or anothe
 the tests share runs every break (`scripts/mutate.py --since`).
 
 A change can merge and then fail the full tier on a job its own tier left out. The night's
-issue names it, and no release can be made until it passes: the release runs the full
-tier on its own commit.
+issue names it. The release tier runs every such job but some macOS cells, so a release
+fails on it too until it is fixed.
 
 ## Rules the code keeps
 
@@ -328,10 +332,10 @@ version.
 
 ## Releasing
 
-A release is a tag. `.github/workflows/release.yml` runs the full tier of ci on the tagged
-commit, every deliberate break among it, then builds the wheel and the source distribution
-once, runs `scripts/wheel_smoke.sh` and `scripts/quickstart_check.sh` on those two files,
-publishes the same two files to PyPI, and creates the GitHub release.
+A release is a tag. `.github/workflows/release.yml` runs the release tier of ci on the
+tagged commit, every deliberate break among it, then builds the wheel and the source
+distribution once, runs `scripts/wheel_smoke.sh` and `scripts/quickstart_check.sh` on those
+two files, publishes the same two files to PyPI, and creates the GitHub release.
 
 1. In one pull request, set `version` in `pyproject.toml` and, in `CHANGELOG.md`, move
    what is under `## [Unreleased]` to a new section `## [<version>] - <date>`, with its
@@ -341,7 +345,7 @@ publishes the same two files to PyPI, and creates the GitHub release.
 
 The workflow refuses a tag that does not name the version in `pyproject.toml`, a tag on a
 commit that is not on `main`, and a version with no section in the changelog. It builds
-nothing until every job of the full tier has passed on the tagged commit. A job that
+nothing until every job of the release tier has passed on the tagged commit. A job that
 failed for a reason outside the commit can be run again from the release's run.
 
 The two files are built in one job. The job that checks them and the job that publishes

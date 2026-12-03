@@ -129,6 +129,17 @@ def test_the_full_tier_runs_every_job_and_every_cell():
     assert len(result.breaks) == len(ci_scope.mutate.MUTANTS) and result.left == []
 
 
+def test_a_release_runs_the_full_tier_with_macos_on_the_edge_releases_alone():
+    result = ci_scope.plan("release", None)
+    macos = {lk(OLDEST, "macOS"), lk(NEWEST, "macOS"), pc("3.13", "macOS", version=PC_NEWEST)}
+    on_linux = {name for name in FULL[1] if "/ macOS /" not in name}
+    assert (set(result.jobs), {cell.name for cell in result.cells}) == (FULL[0], on_linux | macos)
+    assert len(result.breaks) == len(ci_scope.mutate.MUTANTS)
+    assert set(result.left) == FULL[1] - on_linux - macos
+    explained = ci_scope.explain(result)
+    assert "\nLeft to the full tier:\n" in explained and f"  {lk(NEWEST, 'macOS')}  " in explained
+
+
 def test_a_change_that_cannot_be_read_runs_everything():
     result = ci_scope.plan("pull-request", None)
     assert (set(result.jobs), {cell.name for cell in result.cells}) == FULL
@@ -265,8 +276,8 @@ def test_every_group_a_rule_names_exists_and_stands_for_something():
 
 
 def _outputs(*paths, tier="pull-request"):
-    if tier == "full":
-        return ci_scope.github(ci_scope.plan("full", None))
+    if tier in ci_scope.TIERS:
+        return ci_scope.github(ci_scope.plan(tier, None))
     return ci_scope.github(ci_scope.plan(tier, list(paths), _read()))
 
 
@@ -278,7 +289,8 @@ def test_on_a_change_the_middle_livekit_releases_leave_the_slow_tests_out():
         middle: False,
         NEWEST: True,
     }
-    assert all(cell["slow"] for cell in json.loads(_outputs(tier="full")["livekit"]))
+    for tier in ci_scope.TIERS:
+        assert all(cell["slow"] for cell in json.loads(_outputs(tier=tier)["livekit"]))
     # A change that cannot be read runs every cell: the middle releases on Linux alone are quick.
     unread = json.loads(ci_scope.github(ci_scope.plan("pull-request", None))["livekit"])
     quick = {(cell["os"], cell["python"]) for cell in unread if not cell["slow"]}
@@ -300,7 +312,7 @@ def test_a_test_of_a_pages_examples_runs_in_one_step_of_a_cell():
         slow = re.findall(r"^@pytest\.mark\.slow\n@pytest\.mark\.walkthrough$", text, re.MULTILINE)
         assert len(slow) == len(re.findall(r"^@pytest\.mark\.walkthrough$", text, re.MULTILINE))
         marked += len(slow)
-    assert marked == 4
+    assert marked == 5
     job = CHECKS.partition("\n  livekit:\n")[2].partition("\n  pipecat:\n")[0]
     assert re.findall(r"^          -m (.+) --durations=10$", job, re.MULTILINE) == [
         '"slow and not walkthrough"',

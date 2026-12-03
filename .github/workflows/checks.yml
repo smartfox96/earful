@@ -2,12 +2,15 @@ name: checks
 
 # Every job of ci, called by ci.yml and by release.yml. The first job decides which of the
 # others run: what the changed paths select in the pull-request tier, everything in the
-# full tier (scripts/ci_scope.py). The last, "result", is the check main requires.
+# full tier, and everything but most macOS cells in the release tier (scripts/ci_scope.py).
+# The last, "result", is the check main requires.
 on:
   workflow_call:
     inputs:
       tier:
-        description: "pull-request: what the changed paths select; full: everything"
+        description: >-
+          pull-request: what the changed paths select; full: everything; release: everything,
+          macOS only for the oldest and newest LiveKit release and the newest Pipecat release
         type: string
         required: true
 
@@ -190,13 +193,14 @@ jobs:
         run: >-
           .venvs/lk-${{ matrix.cell.version }}/bin/python -m pytest -q -n auto
           -m "slow and not walkthrough" --durations=10
-      # Fewer tests than two for each processor: pytest-xdist gives each a worker of its own.
-      - name: The examples of the pages from end to end, each on a processor of its own
+      # A few long tests, which pytest-xdist hands out in pairs. With worksteal a worker that is
+      # done takes the tests still waiting on another.
+      - name: The examples of the pages from end to end, on every processor
         if: matrix.cell.slow && matrix.cell.walkthrough
         env:
           EARFUL_WORKERS: "0" # a search stays in its test's process
         run: >-
-          .venvs/lk-${{ matrix.cell.version }}/bin/python -m pytest -q -n auto
+          .venvs/lk-${{ matrix.cell.version }}/bin/python -m pytest -q -n auto --dist worksteal
           -m walkthrough --durations=10
       - name: Repeatability (every case, 100 in-process + 20 subprocess) and committed-hash check
         run: >-

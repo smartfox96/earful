@@ -126,13 +126,13 @@ run invalid, and the error names what was running.
 
 ## What CI runs for LiveKit
 
-The full tier of CI runs every cell below: each night on `main`, on request, and on the
-commit of each release. A cell runs every test, checks that each of the six reference
-scenarios gives the committed ledger byte for byte in 100 runs in one process and 20 in
-fresh processes, runs the two historical cases, and replays both kept failures. The four
-tests that run the examples of a page from end to end run in the cells on Linux with
-Python 3.13 alone. A pull
-request runs the cells its changed paths select (`CONTRIBUTING.md`, "What CI runs"): a
+The full tier of CI runs every cell below, each night on `main` and on request. A release
+runs them on its commit, macOS only for the oldest and the newest release. A cell runs
+every test, checks that each of the six reference scenarios gives the committed ledger
+byte for byte in 100 runs in one process and 20 in fresh processes, runs the two
+historical cases, and replays both kept failures. The five tests that run the examples of
+a page from end to end run in the cells on Linux with Python 3.13 alone. A pull request
+runs the cells its changed paths select (`CONTRIBUTING.md`, "What CI runs"): a
 change to the LiveKit adapter or to the core runs the oldest and the newest release on
 Linux with Python 3.13.
 
@@ -160,10 +160,10 @@ oldest jsonschema the package accepts, 4.18.0 (`scripts/make_bare_env.sh`).
 
 ## What CI runs for Pipecat
 
-The full tier runs every row below. A row builds the pinned environment without
-livekit-agents and runs every test that does not need it: the Pipecat tests and the
-tests of the core. It fails if any of those is skipped
-(`scripts/ran_every_test.sh --without livekit`). Each row also runs the seven Pipecat
+The full tier runs every row below. A release runs them on its commit, macOS only for
+the newest release. A row builds the pinned environment without livekit-agents and runs
+every test that does not need it: the Pipecat tests and the tests of the core. It fails if
+any of those is skipped (`scripts/ran_every_test.sh --without livekit`). Each row also runs the seven Pipecat
 reference cases 120 times and compares them with the committed ledgers
 (`scripts/repeat.py`), runs the historical case, and replays the kept failure. A pull request that changes the Pipecat adapter runs both
 releases on Linux with Python 3.13 from the checkout, and one that changes the core runs

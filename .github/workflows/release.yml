@@ -1,8 +1,8 @@
 name: release
 
-# A tag v<version> runs every job of ci on the tagged commit, builds the wheel and the source
-# distribution once, checks those files and publishes the same files to PyPI through a
-# trusted publisher: no token is stored here. See CONTRIBUTING.md, "Releasing".
+# A tag v<version> runs the release tier of ci on the tagged commit, builds the wheel and
+# the source distribution once, checks those files and publishes the same files to PyPI
+# through a trusted publisher: no token is stored here. See CONTRIBUTING.md, "Releasing".
 on:
   push:
     tags: ["v*"]
@@ -44,13 +44,14 @@ jobs:
       - name: The changelog has a section for the version (scripts/changelog_section.sh)
         run: scripts/changelog_section.sh "${GITHUB_REF_NAME#v}"
 
-  # The full tier of ci, on this commit: every cell and every deliberate break.
+  # The release tier of ci, on this commit: every deliberate break, and every cell but macOS
+  # beyond the oldest and newest LiveKit release and the newest Pipecat release.
   ci:
     name: ci
     needs: allowed
     uses: ./.github/workflows/checks.yml
     with:
-      tier: full
+      tier: release
     permissions:
       contents: read
       pull-requests: read
