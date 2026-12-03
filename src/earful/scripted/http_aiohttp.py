@@ -133,6 +133,22 @@ class AioResponse:
         self.release()
 
 
+def _chunk_bytes(chunk: Any) -> bytes:
+    return chunk.encode("utf-8") if isinstance(chunk, str) else bytes(chunk)
+
+
+async def _read_request_body(data: Any) -> bytes:
+    if data is None:
+        return b""
+    if isinstance(data, (bytes, bytearray, memoryview, str)):
+        return _chunk_bytes(data)
+    if hasattr(data, "__aiter__"):
+        return b"".join([_chunk_bytes(chunk) async for chunk in data])
+    if hasattr(data, "read"):
+        return _chunk_bytes(data.read())
+    return b"".join(_chunk_bytes(chunk) for chunk in data)
+
+
 def patch_aiohttp(stack: ExitStack, http: _Http, mod: Any) -> None:
     multidict = import_module("multidict")
 
@@ -149,10 +165,13 @@ def patch_aiohttp(stack: ExitStack, http: _Http, mod: Any) -> None:
                 raise ValueError("data and json parameters cannot be used at the same time")
             data = json.dumps(kw["json"])
             headers.setdefault("Content-Type", "application/json")
-        if isinstance(data, (list, tuple, dict)):
+        if isinstance(data, dict) or (
+            isinstance(data, (tuple, list))
+            and all(isinstance(pair, (list, tuple)) for pair in data)
+        ):
             data = urlencode(data, doseq=True)
             headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
-        body = data.encode() if isinstance(data, str) else bytes(data or b"")
+        body = await _read_request_body(data)
         req = _request(method, str(address), headers, body)
         try:
             status, response_headers, content = await http.dispatch(req)

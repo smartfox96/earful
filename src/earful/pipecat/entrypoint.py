@@ -105,6 +105,7 @@ async def start_entrypoint(
             output=s.output,
             default_vad_start=case.vad_start_secs,
             default_vad_stop=case.vad_stop_secs,
+            default_speech_timeout=case.user_speech_timeout,
             ledger=ledger,
             early_eou=s.faults.early_eou,
             late_eou=s.faults.late_eou,

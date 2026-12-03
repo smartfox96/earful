@@ -229,14 +229,18 @@ any of the following is invalid (`docs/ledger.md`, Validity):
 
 | Work | Reported as |
 | --- | --- |
-| `loop.run_in_executor`, `asyncio.to_thread` | `executor_calls` |
-| A `threading.Thread` started from the run, or a thread started with `_thread.start_new_thread` | `threads started` |
+| Work handed to an explicit executor with `loop.run_in_executor` | `executor_calls` |
+| A `threading.Thread` started from the run (except a daemon when `allow_daemon_threads=True`), or a thread started with `_thread.start_new_thread` | `threads started` |
 | A callback handed to the loop from another thread with `call_soon_threadsafe`, which is how a thread, a thread pool or a native library returns a result | `wake-ups from another thread` |
 | A socket, a pipe or any other descriptor the loop waits on | `file descriptors watched` |
 | A child process started through asyncio | `child processes started` |
 
-The last four are counted in one harness error, such as
+The thread, descriptor and child process counts are collected in one harness error, such as
 `work left the virtual clock (threads started: 1)`.
+
+Cases run `asyncio.to_thread` and default-executor calls inline at the current virtual instant.
+An attempted synchronous network connection or datagram records its destination and raises
+`OSError`. The recorder permits network calls within its model completer.
 
 A task that never waits, such as one that polls with `asyncio.sleep(0)`, holds the loop at
 one instant. After 1 000 loop passes at one instant the clock moves to the next timer, as
@@ -249,7 +253,7 @@ A process runs one case at a time: the clock and the `random` module are the pro
 A run started on another thread while one is in progress is refused in one line.
 
 Two things are not seen, and the run stays valid. A call that blocks the loop, such as
-`time.sleep`, `subprocess.run` or a synchronous HTTP client, takes no virtual time. A
+`time.sleep` or `subprocess.run`, takes no virtual time. A
 thread that was running before the run began is seen only when it wakes the loop: one
 that answers after the run has ended, or whose result the run polls for, is not.
 
@@ -262,6 +266,7 @@ During a run these reads return the loop's time, on the thread the run is on:
 | `time.perf_counter_ns()` | The loop's time, 1 ns later on each read at one instant |
 | `time.monotonic()`, `time.monotonic_ns()`, `loop.time()` | The loop's time |
 | `datetime.datetime.now()`, `datetime.datetime.utcnow()` | Virtual wall time derived from `time.time()` (both module lookups and direct `from datetime import datetime` bindings in loaded application modules) |
+| `datetime.date.today()` | UTC date on the virtual wall clock, including direct imports of `date` |
 | `uuid.uuid4()`, `secrets.choice()`, `secrets.token_bytes()`, `secrets.token_hex()` | Deterministic values seeded from the case's seed, so generated IDs repeat across runs |
 | A pydantic field whose `default_factory` is one of the six functions above, when its model is built by its class or by `model_construct` | As that function. If the model's validator cannot be rebuilt, the run is invalid and names the field |
 | The start and end of an OpenTelemetry span | As `time.time_ns()` |
@@ -272,7 +277,6 @@ not change a ledger.
 
 These return real time, and the run is not marked:
 
-- `date.today()`;
 - `time.localtime()`, `time.gmtime()` and `time.strftime()` called without a time, and
   `time.process_time()`, `time.thread_time()` and `time.clock_gettime()`;
 - a function taken from the `time` module before the run, as `from time import time` and

@@ -71,7 +71,15 @@ def run(
         )
         origin = WorldOrigin(ledger)
         context = RunContext(
-            ledger, on_virtual_clock, errors, backend, delays, faults, origin, asyncio.Event()
+            ledger,
+            on_virtual_clock,
+            errors,
+            backend,
+            delays,
+            faults,
+            origin,
+            asyncio.Event(),
+            allow_app_errors=case.allow_app_errors,
         )
         async with AsyncExitStack() as stack:
             stack.enter_context(active_marks())
@@ -96,7 +104,12 @@ def run(
         return result_of(result, context)
 
     result = (
-        run_virtual(execute, seed=seed)
+        run_virtual(
+            execute,
+            seed=seed,
+            inline_default_executor=True,
+            ignore_daemon_threads=case.allow_daemon_threads,
+        )
         if virtual
         else run_real(execute, timeout=REAL_CLOCK_TIMEOUT, seed=seed)
     )

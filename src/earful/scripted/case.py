@@ -88,6 +88,8 @@ class Case(Application):
     tts_synthesis_rate: float = 2.0
     context_policy: ContextPolicy = field(default_factory=ContextPolicy)
     http: list[HttpRoute] = field(default_factory=list)
+    allow_daemon_threads: bool = False
+    allow_app_errors: tuple[str, ...] = ()
 
 
 @dataclass
@@ -98,12 +100,23 @@ class DrainOptions:
     drain_timeout: float = 30.0
 
 
+def app_error_patterns(value: object) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)) or not all(
+        isinstance(item, str) and bool(item.strip()) for item in value
+    ):
+        raise ValueError("allow_app_errors must be a sequence of nonempty strings")
+    return tuple(value)
+
+
 def check_case(case: Case) -> None:
     """Reject contradictory speeches, contracts and backend declarations."""
     if not callable(case.policy):
         raise ValueError(  # noqa: TRY004 - a refused case raises ValueError
             "policy must be callable (such as a ScriptedModel or function)"
         )
+    if not isinstance(case.allow_daemon_threads, bool):
+        raise ValueError("allow_daemon_threads must be a boolean")  # noqa: TRY004
+    case.allow_app_errors = app_error_patterns(case.allow_app_errors)
     check_http_routes(case.http)
     parse_all(case.contracts)  # raises PolicyError, a ValueError, on anything undefined
     if (

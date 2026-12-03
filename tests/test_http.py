@@ -116,6 +116,9 @@ def client(request, monkeypatch):
         async def _request(self, method, url, **kw):
             raise AssertionError(f"network call to {url}")
 
+        def post(self, url, **kw):
+            return self.request("POST", url, **kw)
+
         def request(self, method, url, **kw):
             return self._request(method, url, **kw)
 
@@ -302,3 +305,28 @@ def test_unmatched_and_sync_calls_fail_without_network(client):
 def test_route_validation(kw: dict[str, Any]):
     with pytest.raises(ValueError):
         check_http_routes([HttpRoute(**{"method": "GET", "url": "/ok", **kw})])
+
+
+@pytest.mark.parametrize("client", ["aiohttp"], indirect=True)
+def test_aiohttp_posts_streamed_request_bodies_to_the_route(client):
+    import io
+
+    async def parts():
+        yield "café"
+        yield memoryview(b"!")
+
+    async def main():
+        route = HttpRoute("POST", "/append", response=lambda req: req.body)
+        with virtual_http([route], _context()):
+            async with client.ClientSession() as session:
+                for body in (
+                    parts(),
+                    io.StringIO("café!"),
+                    io.BytesIO("café!".encode()),
+                    ["café", bytearray(b"!")],
+                    iter(("café", b"!")),
+                ):
+                    reply = await session.post("http://bistro.example/append", data=body)
+                    assert await reply.read() == "café!".encode()
+
+    run_virtual(main)

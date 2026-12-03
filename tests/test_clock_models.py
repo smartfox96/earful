@@ -3,6 +3,7 @@ pydantic, and Earful alone does not: scripts/ran_every_test.sh --without pydanti
 
 import asyncio
 import time
+from datetime import date as _imported_date
 
 import pytest
 
@@ -48,3 +49,51 @@ def test_a_default_built_without_validation_reads_the_virtual_clock():
 
     assert run_virtual(main) == WALL_CLOCK_EPOCH + 3
     assert Stamped.model_fields["at"].default_factory is time.time  # as it was before the run
+
+
+def test_lazy_date_and_datetime_fields_parse_on_the_virtual_clock():
+    import datetime
+
+    real_date = datetime.date
+    real_datetime = datetime.datetime
+
+    async def main():
+        class Visit(BaseModel):
+            at: datetime.datetime
+            day: datetime.date
+
+        at = datetime.datetime.now(datetime.timezone.utc)
+        assert isinstance(at, datetime.date) and issubclass(datetime.datetime, datetime.date)
+        assert _imported_date is datetime.date and _imported_date is not real_date
+        day = _imported_date.today()
+        assert day == at.date() == real_date(2023, 11, 14)
+        visit = Visit.model_validate({"at": at.isoformat(), "day": day.isoformat()})
+        assert (visit.at, visit.day) == (at, day)
+
+    run_virtual(main)
+    assert _imported_date is datetime.date is real_date and datetime.datetime is real_datetime
+
+
+def test_first_import_of_pydantic_on_the_clock_preserves_later_date_schemas():
+    import subprocess
+    import sys
+    from textwrap import dedent
+
+    code = dedent("""
+        import datetime
+        from earful.scripted.clock import run_virtual
+        async def first():
+            from pydantic import BaseModel
+            class Visit(BaseModel):
+                day: datetime.date
+                at: datetime.datetime
+            return Visit(day=datetime.date.today(), at=datetime.datetime.now(datetime.timezone.utc))
+        visit = run_virtual(first)
+        from pydantic import BaseModel
+        class Followup(BaseModel):
+            day: datetime.date
+            at: datetime.datetime
+        later = Followup.model_validate_json(visit.model_dump_json())
+        assert later.day == datetime.date(2023, 11, 14)
+    """)
+    subprocess.run([sys.executable, "-c", code], check=True)

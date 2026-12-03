@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import heapq
 import logging
 import sys
@@ -20,6 +21,7 @@ from . import ceilings
 from .ceilings import _AutojumpSelector, finish
 from .entropy import patch_entropy
 from .guards import STARTED, alone, threads_counted
+from .socket_guard import sockets_guarded
 from .timers import (
     _HALF_TICK,
     _TICKS_PER_SECOND,
@@ -69,7 +71,9 @@ class VirtualTimeLoop(asyncio.SelectorEventLoop):
         def _check_thread(self) -> None: ...
         def _check_callback(self, callback: object, method: str) -> None: ...
 
-    def __init__(self) -> None:
+    def __init__(self, *, inline_default_executor: bool = False) -> None:
+        self._inline_default_executor = inline_default_executor
+        self._socket_escapes: list[str] = []
         self._virtual_clock = _VirtualClock()
         # Set before the base class registers the loop's own pipe as a reader.
         self._left = dict.fromkeys((_STARTED, _WOKEN, _WATCHED, _CHILDREN), 0)
@@ -122,6 +126,29 @@ class VirtualTimeLoop(asyncio.SelectorEventLoop):
     def run_in_executor(
         self, executor: Executor | None, func: Callable[[Unpack[Ts]], T], *args: Unpack[Ts]
     ) -> asyncio.Future[T]:
+        if self._inline_default_executor and executor is None:
+            fut: asyncio.Future[T] = self.create_future()
+
+            def _run_inline() -> None:
+                if fut.cancelled():
+                    return
+                try:
+                    value = func(*args)
+                except StopIteration as exc:
+                    # A Future cannot carry StopIteration across the await boundary.
+                    if not fut.cancelled():
+                        failure = RuntimeError("executor callable raised StopIteration")
+                        failure.__cause__ = exc
+                        fut.set_exception(failure)
+                except BaseException as exc:  # noqa: BLE001 - deliver the callable's exception
+                    if not fut.cancelled():
+                        fut.set_exception(exc)
+                else:
+                    if not fut.cancelled():
+                        fut.set_result(value)
+
+            self.call_soon(_run_inline, context=contextvars.copy_context())
+            return fut
         # Thread work runs in real time: counted so that a run can report it.
         self.executor_calls += 1
         return super().run_in_executor(executor, func, *args)
@@ -134,11 +161,17 @@ class VirtualTimeLoop(asyncio.SelectorEventLoop):
         with self._left_lock:
             self._left[kind] += 1
 
+    def record_escape(self, detail: str) -> None:
+        with self._left_lock:
+            if detail not in self._socket_escapes:
+                self._socket_escapes.append(detail)
+
     def left(self) -> list[str]:
         """Why a run on this loop did not stay on the virtual clock. Empty if it did."""
         with self._left_lock:
             counted = [f"{kind}: {count}" for kind, count in self._left.items() if count]
-        return [f"work left the virtual clock ({', '.join(counted)})"] if counted else []
+            details = ([", ".join(counted)] if counted else []) + self._socket_escapes
+        return [f"work left the virtual clock ({detail})" for detail in details]
 
     def call_soon_threadsafe(
         self,
@@ -388,16 +421,27 @@ def left_the_clock(loop: asyncio.AbstractEventLoop) -> list[str]:
     return loop.left() if isinstance(loop, VirtualTimeLoop) else []
 
 
-def run_virtual(main: Callable[[], Coroutine[Any, Any, T]], *, seed: int = 0) -> T:
+def run_virtual(
+    main: Callable[[], Coroutine[Any, Any, T]],
+    *,
+    seed: int = 0,
+    inline_default_executor: bool = False,
+    ignore_daemon_threads: bool = False,
+) -> T:
     """Run ``main()`` to completion on a fresh VirtualTimeLoop with the wall clock and
     deterministic entropy patched."""
     with alone():
-        loop = VirtualTimeLoop()
-        try:
-            with virtual_wall_clock(seed=seed), _logging_off_the_clock(), threads_counted():
-                return loop.run_until_complete(main())
-        finally:
-            finish(loop)
+        loop = VirtualTimeLoop(inline_default_executor=inline_default_executor)
+        with sockets_guarded(loop.record_escape):
+            try:
+                with (
+                    virtual_wall_clock(seed=seed),
+                    _logging_off_the_clock(),
+                    threads_counted(ignore_daemon=ignore_daemon_threads),
+                ):
+                    return loop.run_until_complete(main())
+            finally:
+                finish(loop)
 
 
 def run_real(

@@ -55,13 +55,13 @@ def _leaves() -> Callable[[str], None] | None:
 
 
 @contextlib.contextmanager
-def threads_counted() -> Iterator[None]:
+def threads_counted(*, ignore_daemon: bool = False) -> Iterator[None]:
     """A thread started from the loop works in real time, whether or not it wakes the loop."""
     real = threading.Thread.start
 
     def start(thread: threading.Thread) -> None:
         leaves = _leaves()
-        if leaves is not None:
+        if leaves is not None and not (ignore_daemon and thread.daemon):
             leaves(STARTED)
         real(thread)
 

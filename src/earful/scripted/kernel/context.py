@@ -27,6 +27,7 @@ class RunContext:
     declared_faults: Callable[[str], dict[int, int | None]]
     origin: WorldOrigin
     disconnected: asyncio.Event
+    allow_app_errors: tuple[str, ...] = ()
     raised: Raised = field(init=False)
     warnings: list[str] = field(default_factory=list)
     stamp_errors: int = 0
@@ -36,7 +37,7 @@ class RunContext:
     stalled_reason: str | None = None
 
     def __post_init__(self) -> None:
-        self.raised = Raised(self.ledger, self.errors)
+        self.raised = Raised(self.ledger, self.errors, allow=self.allow_app_errors)
 
 
 def record_start(

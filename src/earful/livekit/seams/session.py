@@ -7,8 +7,42 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import livekit.agents as lk
+from livekit import rtc
 from livekit.agents import job as lk_job
 from livekit.agents.types import NOT_GIVEN
+
+
+def default_executor_type() -> Any:
+    return lk.JobExecutorType.PROCESS
+
+
+def track_name(track: Any) -> str:
+    return getattr(track, "name", "") or getattr(track, "sid", "")
+
+
+def rpc_invocation(
+    method: str, payload: str, caller_identity: str, request_id: str, response_timeout: float
+) -> rtc.RpcInvocationData:
+    data = rtc.RpcInvocationData(
+        request_id=request_id,
+        caller_identity=caller_identity,
+        payload=payload,
+        response_timeout=response_timeout,
+    )
+    if hasattr(data, "method"):
+        data.method = method
+    return data
+
+
+def upgrade_session_to_realtime(session: Any, rt_model: Any, interruption: Any) -> None:
+    session._vad = None
+    session._stt = None
+    session._llm = rt_model
+    session._tts = None
+    session._opts.turn_handling["turn_detection"] = "realtime_llm"
+    session._opts.turn_handling["interruption"] = interruption
+    if hasattr(session, "_turn_detection"):
+        session._turn_detection = "realtime_llm"
 
 
 def agent_hook(agent: Any, name: str) -> Any:

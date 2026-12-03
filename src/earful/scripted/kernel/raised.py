@@ -19,7 +19,8 @@ from .pending import is_application_code, raised_in
 class Raised:
     """Records uncaught exceptions escaping application code at event-loop and hook boundaries."""
 
-    def __init__(self, ledger: Ledger, errors: list[str]) -> None:
+    def __init__(self, ledger: Ledger, errors: list[str], *, allow: Sequence[str] = ()) -> None:
+        self._allow = tuple(allow)
         self._ledger, self._errors = ledger, errors
         self._seen: dict[int, tuple[BaseException, str]] = {}
         self.tool_errors: Sequence[BaseException] = ()
@@ -38,6 +39,12 @@ class Raised:
         self._seen.setdefault(id(exc), (exc, location))
         return True
 
+    def _is_allowed(self, where: str, error: str, line: str) -> bool:
+        return any(
+            pattern == error or pattern == f"{where}:{error}" or pattern in line
+            for pattern in self._allow
+        )
+
     def flush(self) -> None:
         observations = []
         for exc, where in self._seen.values():
@@ -48,7 +55,7 @@ class Raised:
                 "application", "app.raised", where=where, error=error, message=message
             )
             line = f"the application raised {error} in {where}: {message}"
-            if line not in self._errors:
+            if not self._is_allowed(where, error, line) and line not in self._errors:
                 self._errors.append(line)
         self._seen.clear()
 

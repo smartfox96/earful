@@ -121,6 +121,8 @@ and every run calls it first.
 | `tts_synthesis_rate` | `2.0` | Synthesis throughput multiplier for pacing 20 ms voice chunks |
 | `context_policy` | `ContextPolicy()` | Declared intentional context transformations for M1 and M2 |
 | `http` | `[]` | Ordered `HttpRoute` declarations for application HTTP requests |
+| `allow_daemon_threads` | `False` | Allow passive daemon threads during a virtual run. A thread that wakes the loop still invalidates the run |
+| `allow_app_errors` | `()` | Recovered application errors to allow by exception name, `where:ExceptionName`, or diagnostic substring. Matching errors remain visible in the ledger and report |
 | `vad_min_speech` | `0.05` | How much speech the scripted VAD hears before it reports the start |
 | `vad_min_silence` | `0.5` | How much silence it hears before it reports the end |
 | `sink_can_pause` | `True` | Whether the audio output says it can pause |
@@ -133,6 +135,7 @@ and every run calls it first.
 | `drain_delay` | `5.0` | How long the run goes on after the last transcript, or after a hangup. Without a hangup the run then waits, within `drain_timeout`, until the agent is quiet (no tool running, no reply generated or played), every backend write under way has its outcome and every L1 deadline has passed. The session is then asked to finish and close |
 | `drain_timeout` | `30.0` | How long the agent has to fall quiet, and the session to close. A run that does not settle in time records `stalled` on `run.end` and fails `L1/stalled`. An L1 deadline later than it is not waited for (`run-ended`) |
 | `entrypoint` | `None` | Unmodified async `entrypoint(ctx)` callable or `module:function` reference. Runs inside an in-memory `JobContext` and `Room`, substituting providers (including `RealtimeModel`) in place. Mutually exclusive with `agent` |
+| `prewarm` | `None` | Sync or async worker initializer, supplied as a callable or `module:function`. The entrypoint can read its results from `ctx.proc.userdata` |
 | `room_name` | `'earful-room'` | Virtual room name supplied to `entrypoint(ctx)` |
 | `job_metadata` | `''` | Job metadata string supplied on `ctx.job.metadata` |
 | `participant_identity` | `'caller'` | Identity of the virtual remote participant |
@@ -166,6 +169,8 @@ LiveKit.
 | `tts_synthesis_rate` | `2.0` | Synthesis throughput multiplier for pacing 20 ms voice chunks |
 | `context_policy` | `ContextPolicy()` | Declared intentional context transformations for M1 and M2 |
 | `http` | `[]` | Ordered `HttpRoute` declarations for application HTTP requests |
+| `allow_daemon_threads` | `False` | Allow passive daemon threads during a virtual run. A thread that wakes the loop still invalidates the run |
+| `allow_app_errors` | `()` | Recovered application errors to allow by exception name, `where:ExceptionName`, or diagnostic substring. Matching errors remain visible in the ledger and report |
 | `vad_start_secs` | `0.2` | Pipecat's `VADParams.start_secs`, for the scripted VAD |
 | `vad_stop_secs` | `0.2` | Pipecat's `VADParams.stop_secs`, for the scripted VAD |
 | `tts_word_timestamps` | `False` | Whether the scripted voice sends the time each word starts |

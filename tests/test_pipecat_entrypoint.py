@@ -27,6 +27,7 @@ from pipecat.frames.frames import (
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
@@ -42,6 +43,7 @@ from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
 from pipecat.services.settings import STTSettings
 from pipecat.services.stt_service import STTService
 from pipecat.transports.base_transport import BaseTransport
+from pipecat.workers.runner import WorkerRunner
 
 import earful.pipecat as pc
 from earful.core.checker import FAIL, PASS, UNOBSERVABLE, check
@@ -495,7 +497,7 @@ async def _module_ref_bot(transport: BaseTransport, runner_args: RunnerArguments
 def test_entrypoint_accepts_module_function_string_and_runner_args_body():
     case = pc.Case(
         name="string-ref",
-        entrypoint="tests.test_pipecat_entrypoint:_module_ref_bot",
+        entrypoint=f"{__name__}:_module_ref_bot",
         runner_args_body={"tenant": "acme"},
         speeches=[pc.UserSpeech(start=0.5, end=1.5, transcript="Hello.")],
         policy=pc.ScriptedModel().otherwise(say="Hi from acme."),
@@ -688,3 +690,95 @@ def test_entrypoint_intent_names_unknown_tool():
 
     with pytest.raises(ValueError, match="intents name unknown tools.*cretae_booking"):
         pc.run_case(case())
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_entrypoint_virtualizes_llm_turn_completion(legacy):
+    from pipecat.services.llm_service import LLMService
+    from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
+    from pipecat.turns.user_turn_strategies import FilterIncompleteUserTurnStrategies
+
+    async def bot(transport, args):
+        params = (
+            LLMUserAggregatorParams(filter_incomplete_user_turns=True)
+            if legacy
+            else LLMUserAggregatorParams(
+                user_turn_strategies=FilterIncompleteUserTurnStrategies(
+                    stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.4)]
+                )
+            )
+        )
+        pair = LLMContextAggregatorPair(LLMContext(), user_params=params)
+        pipeline = Pipeline(
+            [transport.input(), pair.user(), LLMService(), transport.output(), pair.assistant()]
+        )
+        await WorkerRunner(handle_sigint=False).run(PipelineWorker(pipeline))
+
+    case = pc.Case(
+        "filtered",
+        entrypoint=bot,
+        speeches=[pc.UserSpeech(0.5, 1.5, "Hello.")],
+        policy=pc.ScriptedModel().otherwise(say="Welcome."),
+    )
+    result = pc.run(case)
+    assert result.report.valid and result.report.outcome("L1") == PASS
+    assert (
+        result.events[0]["data"]["scenario"]["substituted"]["turn_completion"]
+        == "LLMTurnCompletionUserTurnStopStrategy"
+    )
+
+
+@pytest.mark.parametrize("second", ["LLMService", "TTSService", "alias"])
+def test_entrypoint_refuses_a_second_distinct_service(second):
+    from pipecat.services.llm_service import LLMService
+
+    from earful.core.search import CaseRefused
+
+    async def bot(transport, args):
+        llm = LLMService()
+        tts = CartesiaTTSService(
+            api_key="unused", settings=CartesiaTTSService.Settings(voice="host")
+        )
+
+        class Observer(FrameProcessor):
+            @property
+            def processors(self):
+                return [llm, tts]
+
+            async def process_frame(self, frame, direction):
+                await super().process_frame(frame, direction)
+                await self.push_frame(frame, direction)
+
+        extra = {
+            "alias": Observer,
+            "LLMService": LLMService,
+            "TTSService": lambda: CartesiaTTSService(
+                api_key="unused", settings=CartesiaTTSService.Settings(voice="host")
+            ),
+        }[second]()
+        pair = LLMContextAggregatorPair(LLMContext())
+        pipeline = Pipeline(
+            [transport.input(), pair.user(), llm, tts, extra, transport.output(), pair.assistant()]
+        )
+        await WorkerRunner(handle_sigint=False).run(PipelineWorker(pipeline))
+
+    case = pc.Case(
+        "service references",
+        entrypoint=bot,
+        speeches=[pc.UserSpeech(0.5, 1.5, "Hello.")],
+        policy=pc.ScriptedModel().otherwise(say="Welcome."),
+    )
+    if second == "alias":
+        assert pc.run(case).report.outcome("L1") == PASS
+    else:
+        with pytest.raises(CaseRefused, match=f"entrypoint pipeline contains a second {second}"):
+            pc.run(case)
+
+
+def test_pipecat_case_clock_allowances_round_trip_and_default_to_strict():
+    from test_clock import assert_case_clock_settings
+
+    from earful.pipecat import scenario
+    from earful.pipecat.cases import reserve_table
+
+    assert_case_clock_settings(scenario, reserve_table)

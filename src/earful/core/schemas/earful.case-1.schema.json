@@ -177,6 +177,16 @@
       "type": "object",
       "description": "Timing and provider settings, by name. Which names exist is the adapter's business; every time is integer microseconds.",
       "properties": {
+        "allow_daemon_threads": {
+          "type": "boolean"
+        },
+        "allow_app_errors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "tts_synthesis_rate": {
           "type": "number",
           "exclusiveMinimum": 0
