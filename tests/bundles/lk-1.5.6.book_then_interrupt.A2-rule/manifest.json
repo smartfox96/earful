@@ -53,7 +53,7 @@
     "distinct_hashes": 1,
     "repeats": 3
   },
-  "scenario_digest": "48215f8dd64a99c9eff384171fbc1a3a52128bea5aa770146b79c5384d6e4101",
+  "scenario_digest": "4cfc341797e757dbf25931db4bd79b45a1a106c9a5942ed9b17743ba8c4fd864",
   "schema": "earful.bundle/1",
   "schema_minor": 1,
   "windows": [

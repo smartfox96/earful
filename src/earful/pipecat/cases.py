@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+from dataclasses import replace
+from typing import Any
+
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import Frame
@@ -22,6 +26,7 @@ from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from ..core.backend import effect
+from ..core.context_policy import ContextPolicy
 from ..scripted.case import Delay, Intent
 from ..scripted.playbook import ScriptedModel, tool_succeeded
 from ..scripted.reference_cases import BOOKING_INTENT, REFERENCES
@@ -43,7 +48,7 @@ RESERVATION_INTENT = "reserve-table-1"
 
 
 def _offer_reservations(
-    llm: LLMService, *, intent: str, cancel_on_interruption: bool
+    llm: LLMService[Any], *, intent: str, cancel_on_interruption: bool
 ) -> LLMContext:
     async def create_reservation(params: FunctionCallParams) -> None:
         receipt = await effect(intent, dict(params.arguments))
@@ -126,6 +131,31 @@ def barge_in_mid_word() -> Case:
 
 def book_then_interrupt() -> Case:
     return _reference("book_then_interrupt")
+
+
+def realtime_book_then_interrupt() -> Case:
+    """Judge the interrupted booking with Pipecat's OpenAI Realtime service."""
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.pipeline.worker import PipelineWorker
+    from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+    from pipecat.workers.runner import WorkerRunner
+
+    async def run_bot(transport: Any) -> None:
+        llm = OpenAIRealtimeLLMService(api_key=os.environ["OPENAI_API_KEY"])
+        context = _offer_reservations(llm, intent=BOOKING_INTENT, cancel_on_interruption=True)
+        pair = LLMContextAggregatorPair(context)
+        pipeline = Pipeline(
+            [transport.input(), pair.user(), llm, transport.output(), pair.assistant()]
+        )
+        await WorkerRunner(handle_sigint=False).run(PipelineWorker(pipeline))
+
+    return replace(
+        book_then_interrupt(),
+        name="realtime_book_then_interrupt",
+        bot=None,
+        entrypoint=run_bot,
+        context_policy=ContextPolicy(allow_synthetic_turns=True),
+    )
 
 
 class _PassesOn(FrameProcessor):

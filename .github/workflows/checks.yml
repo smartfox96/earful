@@ -202,10 +202,11 @@ jobs:
         run: >-
           .venvs/lk-${{ matrix.cell.version }}/bin/python scripts/repeat.py
           --check tests/golden --out evidence
-      - name: Historical cases (#3702, #5509)
+      - name: Historical cases (#3702, #5509, #6569)
         run: |
           .venvs/lk-${{ matrix.cell.version }}/bin/python scripts/spike_3702.py evidence
           .venvs/lk-${{ matrix.cell.version }}/bin/python scripts/spike_5509.py evidence
+          .venvs/lk-${{ matrix.cell.version }}/bin/python scripts/spike_6569.py evidence
       - name: Reduced historical cases, replayed
         run: |
           for kept in tests/bundles/lk-*/; do

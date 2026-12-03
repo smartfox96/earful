@@ -762,7 +762,7 @@ def test_a_search_asked_for_a_fault_or_a_variable_there_is_not_is_told_which_the
         "['backend.error', 'backend.timeout', 'backend.drop', "
         "'stt.trailing_interim', 'stt.revise', 'llm.stall', 'llm.cancelled_stream', "
         "'llm.tool_only', 'tts.drop_word_events', 'tts.burst', 'tts.stall', "
-        "'tts.reconnect_delay', 'turn.early_eou', 'turn.late_eou', "
+        "'tts.reconnect_delay', 'http.connection_reset', 'turn.early_eou', 'turn.late_eou', "
         "'user.mid_speech_hangup', 'client.duplicate_write', "
         "'session.close_with_write_pending']\n"
     )

@@ -1164,9 +1164,10 @@ class Earful:
         workers=None,
         variables=None,
         faults=None,
+        fault_profile=None,
         pairs=False,
         profiles=0,
-    random=0,
+        random=0,
         speeches=None,
         moments=None,
         words=True,
@@ -1175,6 +1176,8 @@ class Earful:
         delay_limit_us=None,
         wait_us=None,
         stretch_us=None,
+        expect=(),
+        metamorphic=False,
     ): ...
     def keep(self, found, rule, directory=None, *, repeats=3): ...
     def replay(self, directory, *, repeats=3): ...

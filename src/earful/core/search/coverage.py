@@ -241,19 +241,13 @@ class Exploration:
             if predicate in self.original.failures:
                 example = self.case
                 what = "the original case only" if not breaking else "nothing: it breaks as written"
-            else:
-                shrunk = self.shrunk.get(predicate)
-                nearest = min(
-                    breaking,
-                    key=lambda t: (
-                        shrunk is None
-                        or t.candidate.case is not shrunk.case
-                        or not t.candidate.base.startswith("random, minimized:"),
-                        distance(t),
-                    ),
-                )
-                if measure and not measured and shrunk is not None:
+            elif (shrunk := self.shrunk.get(predicate)) is not None:
+                example = shrunk.case
+                what = "random, minimized: " + "; ".join(shrunk.differences)
+                if not measured:
                     measured = list(shrunk.windows)
+            else:
+                nearest = min(breaking, key=distance)
                 example, what = nearest.candidate.case, self._what(nearest.candidate)
             with self.runner.counting("examples"):
                 ledger = self.runner.ledger(example)

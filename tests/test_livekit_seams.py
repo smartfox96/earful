@@ -141,6 +141,10 @@ def test_option_normalization_tool_specs_and_usage_seams():
     assert "check_hours" in specs
     assert specs["check_hours"].properties == frozenset({"day", "tz"})
     assert specs["check_hours"].required == frozenset({"day"})
+    (schema,) = seams.openai_tool_schemas([check_hours])
+    assert schema["type"] == "function"
+    assert schema["function"]["name"] == "check_hours"
+    assert schema["function"]["parameters"]["required"] == ["day"]
 
     usage = seams.completion_usage(12, 7)
     assert usage.prompt_tokens == 12

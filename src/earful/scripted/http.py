@@ -84,7 +84,9 @@ def _pattern(url: str) -> re.Pattern[str]:
     parts = _PARAMETER.split(url)
     return re.compile(
         "".join(
-            f"(?P<{part}>[^/]+)" if i % 2 else translate(part).removesuffix(r"\Z")
+            f"(?P<{part}>[^/]+)"
+            if i % 2
+            else translate(part).removesuffix(r"\Z").removesuffix(r"\z")
             for i, part in enumerate(parts)
         )
     )
@@ -233,16 +235,18 @@ class _Http:
             )
             return _response(route.error_status, error)
         if body is None:
-            body = {
-                **(req.json_body if isinstance(req.json_body, dict) else {}),
-                "receipt": receipt,
-            }
+            values = req.json_body if isinstance(req.json_body, dict) else {}
+            body = {"receipt": receipt, **values}
         return _response(route.status, body(req, receipt) if callable(body) else body)
 
     async def _write(self, route: HttpRoute, req: HttpRequest, latency: float) -> str:
         assert route.intent is not None
-        key = route.key(req) if route.key else req.headers.get((route.key_header or "").lower())
-        payload = (route.payload or _payload)(req)
+        key = None
+        if route.key is not None:
+            key = route.key(req)
+        elif route.key_header is not None:
+            key = req.headers.get(route.key_header.lower())
+        payload = _payload(req) if route.payload is None else route.payload(req)
         return await self.context.backend.write(route.intent, payload, key=key, latency=latency)
 
     async def _detached(self, route: HttpRoute, req: HttpRequest, latency: float) -> None:

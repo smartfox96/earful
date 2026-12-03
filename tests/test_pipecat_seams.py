@@ -215,6 +215,10 @@ def test_offered_tool_specs_tool_choice_and_token_usage_seams():
     assert specs["lookup"].properties == frozenset({"query"})
     assert specs["lookup"].required == frozenset({"query"})
     assert seams.context_tool_choice(ctx_with_tools) == "required"
+    (schema,) = seams.openai_tool_schemas(ctx_with_tools)
+    assert schema == {"type": "function", "function": fn_schema.to_default_dict()}
+    wire = {"type": "function", **fn_schema.to_default_dict()}
+    assert seams.openai_wire_tool_schemas([wire]) == [schema]
 
     usage = seams.token_usage(10, 5)
     assert usage.prompt_tokens == 10

@@ -510,7 +510,7 @@ MUTANTS = [
     Mutant(
         "case: intents may name an unknown tool",
         "src/earful/scripted/case.py",
-        "unknown = sorted({name for intent in intents for name in intent.tools} - tools)",
+        "unknown = sorted(named - tools)",
         "unknown = []",
         first="test_shape",
     ),
@@ -2094,15 +2094,15 @@ MUTANTS = [
     Mutant(
         "search: profiles are not seeded",
         "src/earful/core/search/placer.py",
-        "        rng = random.Random(f\"{case['seed']}:{number}\")\n",
-        "        rng = random.Random()\n",
+        "        rng = Random(f\"{case['seed']}:{number}\")\n",
+        "        rng = Random()\n",
         first="test_profiles_redraw_every_delay_from_the_seed_and_move_speeches_under_each",
     ),
     Mutant(
         "search: profiles ignore the case's seed",
         "src/earful/core/search/placer.py",
-        "        rng = random.Random(f\"{case['seed']}:{number}\")\n",
-        '        rng = random.Random(f"{number}")\n',
+        "        rng = Random(f\"{case['seed']}:{number}\")\n",
+        '        rng = Random(f"{number}")\n',
         first="test_profiles_redraw_every_delay_from_the_seed_and_move_speeches_under_each",
     ),
     Mutant(
@@ -7246,8 +7246,9 @@ MUTANTS = [
     Mutant(
         "pipecat: context tool_choice is not passed to validate_tool_calls",
         "src/earful/pipecat/providers.py",
+        '            offer_owner="context",\n'
         "            tool_choice=seams.context_tool_choice(context),\n",
-        "            tool_choice=None,\n",
+        '            offer_owner="context",\n            tool_choice=None,\n',
         first="test_behaviour",
     ),
     Mutant(

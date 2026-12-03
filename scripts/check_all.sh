@@ -74,6 +74,7 @@ check() {
   "$py" -m pytest -q -p no:cacheprovider | tail -1
   "$py" scripts/repeat.py --check "$GOLDEN" | grep -E '"(case|distinct_hashes|identical|matches_committed)"'
   "$py" scripts/spike_3702.py | grep -E '"(durable_reservations_for_one_intent|verdict_[a-z_]+)"'
+  "$py" scripts/spike_6569.py | grep -E '"(durable_reservations_for_one_intent|distinct_hashes)"'
   "$py" scripts/spike_5509.py | grep -E '"verdict_[a-z_]+"'
   for kept in "$BUNDLES"/lk-*/; do
     "$py" -m earful replay "$kept" --json | grep -E '"(predicate|reproduced|repeatable|identical_to_recorded|scenario_code_changed)"'
@@ -88,15 +89,16 @@ if [ "${1:-}" = "--update" ]; then
     echo "=== updating reference ledgers: pipecat-ai $version"
     ".venvs/pc-$version/bin/python" scripts/repeat.py --update "$GOLDEN" | grep -E '"(case|identical)"'
   done
-  # The reference bundles are made on the oldest release, which has both known defects.
+  # The reference bundles are made on the oldest release, which has all three known LiveKit defects.
   echo "=== updating reference bundles: livekit-agents $oldest_lk"
   rm -rf "$BUNDLES"
-  # The search exits 1 when a rule breaks, which is what these two are kept for.
+  # The search exits 1 when a rule breaks, which is what these cases are kept for.
   keep() {
     "$1" -m earful search "$2" --faults none --keep "$3" --out "$BUNDLES" --json || [ $? -eq 1 ]
   }
   keep ".venvs/lk-$oldest_lk/bin/python" earful.livekit.cases:book_then_interrupt "A2/rule" | grep -E '"(directory|distinct_hashes)"'
   keep ".venvs/lk-$oldest_lk/bin/python" earful.livekit.cases:speak_over_new_turn "L2/rule b" | grep -E '"(directory|distinct_hashes)"'
+  keep ".venvs/lk-$oldest_lk/bin/python" earful.livekit.cases:realtime_book_then_interrupt "A2/rule" | grep -E '"(directory|distinct_hashes)"'
   echo "=== updating reference bundles: pipecat-ai $oldest_pc"
   keep ".venvs/pc-$oldest_pc/bin/python" earful.pipecat.cases:cough_during_tool_call \
     "L1/milestone 3" | grep -E '"(directory|distinct_hashes)"'

@@ -8,6 +8,17 @@ formats have versions of their own
 
 ## [Unreleased]
 
+### HTTP tools, search and recorded policies
+
+- Run unmodified `httpx.AsyncClient` and `aiohttp.ClientSession` calls against
+  declared routes with scripted writes, idempotency keys and connection resets.
+- Sample seeded multi-fault and timing combinations with `earful search --random`
+  and reduce eligible failures to a replayable example.
+- Record Chat Completions replies with `earful record` and replay them offline with
+  `RecordedModel`, claim annotations and a policy fallback.
+- Keep a bundle for the lost realtime tool result from livekit/agents#6569 and judge
+  the same interrupted booking on LiveKit and Pipecat.
+
 ### Adapter compatibility
 
 - Reproduced pipecat-ai/pipecat#5823 and kept a replayable bundle for the silent

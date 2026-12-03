@@ -131,15 +131,17 @@ def test_an_agent_with_a_provider_of_its_own_is_refused(provider):
 @pytest.mark.parametrize(
     ("option", "value"),
     [
-        ("use_tts_aligned_transcript", True),
-        ("mcp_servers", [object()]),
-        ("tool_handling", {"async_options": {}}),
-        ("expressive", True),
+        (name, value)
+        for name, value in (
+            ("use_tts_aligned_transcript", True),
+            ("mcp_servers", [object()]),
+            ("tool_handling", {"async_options": {}}),
+            ("expressive", True),
+        )
+        if name in options.agent_options()
     ],
 )
 def test_an_agent_option_earful_does_not_model_is_refused(option, value):
-    if option not in options.agent_options():
-        pytest.skip(f"livekit-agents {lk.__version__} has no Agent option {option}")
     case = _case(agent=lambda: lk.Agent(instructions="t", **{option: value}))
     with pytest.raises(ValueError, match=f"^Agent sets its own {option}"):
         run_case(case)

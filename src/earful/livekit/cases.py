@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import livekit.agents as lk
 
 from ..core.backend import effect
 from ..scripted.reference_cases import BOOKING_ACK, BOOKING_INTENT, LONG_REPLY, REFERENCES
+from . import seams
 from .harness import Case
 from .providers import Reply, UserSpeech
 
@@ -22,6 +24,7 @@ __all__ = [
     "book_then_interrupt",
     "greeting",
     "hangs_up",
+    "realtime_book_then_interrupt",
     "reserve_table",
     "speak_over_new_turn",
 ]
@@ -103,6 +106,46 @@ def hangs_up() -> Case:
 def book_then_interrupt() -> Case:
     """livekit/agents#3702: the user interrupts while the agent acknowledges a booking."""
     return _reference("book_then_interrupt")
+
+
+class _BookingRealtimeModel(lk.llm.RealtimeModel):
+    def __init__(self) -> None:
+        super().__init__(
+            capabilities=seams.realtime_capabilities(
+                message_truncation=True,
+                turn_detection=True,
+                user_transcription=True,
+                auto_tool_reply_generation=False,
+                audio_output=True,
+                manual_function_calls=False,
+            )
+        )
+
+    @property
+    def model(self) -> str:
+        return "gpt-realtime"
+
+    def session(self, **kwargs: Any) -> Any:
+        raise AssertionError("the realtime session must be substituted")
+
+    async def aclose(self) -> None:
+        pass
+
+
+def realtime_book_then_interrupt() -> Case:
+    """An interrupted realtime reply carries a completed booking's tool result."""
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        session: lk.AgentSession[Any] = lk.AgentSession(llm=_BookingRealtimeModel())
+        await session.start(_booking_agent(), room=ctx.room)
+
+    return replace(
+        book_then_interrupt(),
+        name="realtime_book_then_interrupt",
+        agent=None,
+        entrypoint=entrypoint,
+    )
 
 
 def _slow_menu_policy(items: list[dict[str, Any]]) -> Reply:
