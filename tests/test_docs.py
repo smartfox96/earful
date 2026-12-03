@@ -346,6 +346,20 @@ def test_the_releases_with_each_known_defect_are_the_same_everywhere_they_are_li
         (shown,) = re.findall(rf"^\| \[livekit/agents#{issue}\].*$", README, re.MULTILINE)
         assert shown.endswith(f"| {', '.join(present)} | {', '.join(repaired)} |")
 
+    script = (ROOT / "scripts/spike_5823.py").read_text()
+    fixed = re.search(r"^FIXED_IN: .* = (None|\([\d, ]+\))$", script, re.MULTILINE)
+    assert fixed is not None
+    boundary = ast.literal_eval(fixed[1])
+    pinned = SUPPORT["pipecat-ai"].tested
+    broken, clean = [], []
+    for release in pinned:
+        repaired = boundary is not None and tuple(map(int, release.split("."))) >= boundary
+        (clean if repaired else broken).append(release)
+        state = "repaired" if repaired else "present"
+        assert f"`compat/pc-{release}.lock.txt` | {state} |" in _section("pipecat-ai")
+    (shown,) = re.findall(r"^\| \[pipecat-ai/pipecat#5823\].*$", README, re.MULTILINE)
+    assert shown.endswith(f"| {', '.join(broken) or 'none'} | {', '.join(clean) or 'none'} |")
+
 
 def test_each_case_page_quotes_the_hash_its_bundle_records():
     for page in sorted((ROOT / "docs" / "cases").glob("*.md")):
@@ -923,12 +937,16 @@ def test_command_blocks_use_the_installed_cli_and_declared_environments():
         for program, *args in commands(str(page)):
             if Path(program).name == "earful":
                 parser.parse_args(args)
-                if program.startswith(".venvs/lk-"):
-                    assert program.split("/")[1][3:] in SUPPORT["livekit-agents"].tested
-            elif program == "scripts/make_env.sh":
+                for prefix, releases in (("lk", ci_scope.LIVEKIT), ("pc", ci_scope.PIPECAT)):
+                    if program.startswith(f".venvs/{prefix}-"):
+                        assert program.split("/")[1][3:] in releases
+            elif program in {"scripts/make_env.sh", "scripts/make_pipecat_env.sh"}:
+                releases = (
+                    ci_scope.LIVEKIT if program == "scripts/make_env.sh" else ci_scope.PIPECAT
+                )
                 assert len(args) <= 2
                 if args:
-                    as_of = ci_scope.LIVEKIT[args[0]]
+                    as_of = releases[args[0]]
                     assert len(args) == 1 or as_of == args[1]
             elif program == "pip":
                 assert args in (["install", "earful[livekit]"], ["install", "earful[pipecat]"])

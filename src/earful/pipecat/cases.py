@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import Frame
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
@@ -20,7 +22,7 @@ from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from ..core.backend import effect
-from ..scripted.case import Intent
+from ..scripted.case import Delay, Intent
 from ..scripted.playbook import ScriptedModel, tool_succeeded, user_said
 from ..scripted.world import UserSpeech
 from .harness import Case
@@ -49,13 +51,52 @@ def greeting() -> Case:
 RESERVATION_INTENT = "reserve-table-1"
 
 
-def _takes_reservations(llm: LLMService) -> LLMContext:
+def _register_reservations(llm: LLMService, *, cancel_on_interruption: bool) -> None:
     async def create_reservation(params: FunctionCallParams) -> None:
         receipt = await effect(RESERVATION_INTENT, dict(params.arguments))
         await params.result_callback(f"Reservation {receipt} confirmed.")
 
-    llm.register_function("create_reservation", create_reservation)
+    llm.register_function(
+        "create_reservation", create_reservation, cancel_on_interruption=cancel_on_interruption
+    )
+
+
+def _takes_reservations(llm: LLMService) -> LLMContext:
+    _register_reservations(llm, cancel_on_interruption=True)
     return LLMContext()
+
+
+def cough_during_tool_call(*, cancel_on_interruption: bool = True) -> Case:
+    """A reservation commits while an empty speech turn interrupts the tool call."""
+
+    def offer_reservations(llm: LLMService) -> LLMContext:
+        _register_reservations(llm, cancel_on_interruption=cancel_on_interruption)
+        return LLMContext(
+            tools=ToolsSchema(
+                standard_tools=[
+                    FunctionSchema(
+                        name="create_reservation",
+                        description="Book a table for the party.",
+                        properties={"party_size": {"type": "integer"}},
+                        required=["party_size"],
+                    )
+                ]
+            )
+        )
+
+    return Case(
+        name="cough_during_tool_call",
+        bot=offer_reservations,
+        speeches=[
+            UserSpeech(start=0.5, end=2.5, transcript="A table for six tonight, please."),
+            UserSpeech(start=4.0, end=4.4, transcript="", expects_reply=False),
+        ],
+        policy=ScriptedModel()
+        .when(tool_succeeded(), say="Your table is booked.", claims=[RESERVATION_INTENT])
+        .otherwise(say="", call=("create_reservation", {"party_size": 6})),
+        intents=[Intent(RESERVATION_INTENT, tools=("create_reservation",))],
+        delays=[Delay("backend.latency", 1, 3.0)],
+    )
 
 
 def reserve_table() -> Case:

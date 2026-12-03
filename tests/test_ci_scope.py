@@ -85,6 +85,8 @@ def _runs(*paths, files=None):
         ("skills/earful/SKILL.md", LIVEKIT_),  # Markdown that tests/test_examples.py runs
         ("tests/golden/lk-1.8.13.greeting.ledger.normalized.jsonl", LIVEKIT_),
         ("tests/bundles/lk-1.5.6.book_then_interrupt.A2-rule/manifest.json", LIVEKIT_),
+        ("tests/bundles/pc-1.16.0.cough_during_tool_call.L1-milestone-3", PIPECAT_),
+        ("tests/bundles/pc-1.16.0.cough_during_tool_call.L1-milestone-3/manifest.json", PIPECAT_),
         ("tests/test_golden.py", LIVEKIT_),
         ("tests/breaks.py", LIVEKIT_),
         ("compat/lk-1.6.5.lock.txt", (set(), {lk("1.6.5")})),
@@ -198,7 +200,8 @@ _EXAMPLES = {
     "examples/booking/**": "examples/booking/test_booking.py",
     "skills/**": "skills/earful/SKILL.md",
     "tests/golden/lk-*": "tests/golden/lk-1.5.6.x.jsonl",
-    "tests/bundles/**": "tests/bundles/b/minimal.ledger.jsonl",
+    "tests/bundles/pc-**": "tests/bundles/pc-1.16.0.b/minimal.ledger.jsonl",
+    "tests/bundles/lk-**": "tests/bundles/lk-1.5.6.b/minimal.ledger.jsonl",
     "tests/shapes/livekit/**": "tests/shapes/livekit/booking.py",
     "src/earful/core/html.py": "src/earful/core/html.py",
     "tests/mutants.py": "tests/mutants.py",

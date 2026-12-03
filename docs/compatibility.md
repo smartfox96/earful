@@ -52,10 +52,10 @@ single-threaded scheduling, so the release canary excludes 2.0 and later.
 Supported pipecat-ai series: 1.16, 1.17. The table gives the release and resolution date
 used by `scripts/make_pipecat_env.sh`.
 
-| pipecat-ai | Dependencies as of | Lock file |
-| --- | --- | --- |
-| 1.16.0 | 2026-11-18 | `compat/pc-1.16.0.lock.txt` |
-| 1.17.0 | 2026-11-24 | `compat/pc-1.17.0.lock.txt` |
+| pipecat-ai | Dependencies as of | Lock file | #5823 |
+| --- | --- | --- | --- |
+| 1.16.0 | 2026-11-18 | `compat/pc-1.16.0.lock.txt` | present |
+| 1.17.0 | 2026-11-24 | `compat/pc-1.17.0.lock.txt` | present |
 
 `pip install "earful[pipecat]"` accepts pipecat-ai from 1.16 up to, and not
 including, 1.18, on Python 3.11 or later. pipecat-ai does not support Python 3.10, and

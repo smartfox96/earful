@@ -4745,6 +4745,20 @@ MUTANTS = [
         first="slower_than_pipecat_waits_is_judged",
     ),
     Mutant(
+        "pipecat: a programmatic run prints what the framework logs",
+        "src/earful/scripted/api.py",
+        "        with self.quiet():\n            if data is None:\n",
+        "        with contextlib.nullcontext():\n            if data is None:\n",
+        first="pipecat_search_is_quiet",
+    ),
+    Mutant(
+        "ci: a kept Pipecat case runs in the LiveKit cells",
+        "scripts/ci_scope.py",
+        '    ("tests/bundles/pc-**", "pipecat"),',
+        '    ("tests/bundles/pc-**", "livekit"),',
+        first="changed_path_runs_what_its_rule_selects",
+    ),
+    Mutant(
         "pipecat: a search prints what the framework logs",
         "src/earful/pipecat/api.py",
         '    logger.disable("pipecat")\n',

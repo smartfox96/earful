@@ -1,0 +1,48 @@
+{
+  "contracts": {},
+  "delays": [
+    {
+      "nth": 1,
+      "of": "backend.latency",
+      "us": 3000000
+    }
+  ],
+  "faults": [],
+  "hangup_us": null,
+  "scenario": "earful.pipecat.cases:cough_during_tool_call",
+  "schema": "earful.case/1",
+  "schema_minor": 0,
+  "seed": 0,
+  "settings": {
+    "backend_mode": "plain",
+    "drain_delay_us": 5000000,
+    "drain_timeout_us": 30000000,
+    "seconds_per_letter_us": 60000,
+    "tts_ttfb_us": 200000,
+    "tts_word_timestamps": false,
+    "user_speech_timeout_us": 600000,
+    "user_turn_stop_timeout_us": 5000000,
+    "vad_start_us": 200000,
+    "vad_stop_us": 200000
+  },
+  "speeches": [
+    {
+      "backchannel": false,
+      "end_us": 2500000,
+      "expects_reply": null,
+      "retires": [],
+      "start_us": 500000,
+      "stt_delay_us": 200000,
+      "transcript": "A table for six tonight, please."
+    },
+    {
+      "backchannel": false,
+      "end_us": 4400000,
+      "expects_reply": false,
+      "retires": [],
+      "start_us": 4000000,
+      "stt_delay_us": 200000,
+      "transcript": ""
+    }
+  ]
+}

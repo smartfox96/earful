@@ -16,6 +16,7 @@ PC_RELEASES=()
 while IFS= read -r entry; do RELEASES+=("$entry"); done <<<"$lk_list"
 while IFS= read -r entry; do PC_RELEASES+=("$entry"); done <<<"$pc_list"
 read -r oldest_lk _ <<<"${RELEASES[0]}"
+read -r oldest_pc _ <<<"${PC_RELEASES[0]}"
 read -r newest_lk _ <<<"${RELEASES[${#RELEASES[@]}-1]}"
 shared=$(( cores / ${#RELEASES[@]} ))
 export EARFUL_WORKERS="${EARFUL_WORKERS:-$(( shared > 1 ? shared : 1 ))}"
@@ -74,7 +75,7 @@ check() {
   "$py" scripts/repeat.py --check "$GOLDEN" | grep -E '"(case|distinct_hashes|identical|matches_committed)"'
   "$py" scripts/spike_3702.py | grep -E '"(durable_reservations_for_one_intent|verdict_[a-z_]+)"'
   "$py" scripts/spike_5509.py | grep -E '"verdict_[a-z_]+"'
-  for kept in "$BUNDLES"/*/; do
+  for kept in "$BUNDLES"/lk-*/; do
     "$py" -m earful replay "$kept" --json | grep -E '"(predicate|reproduced|repeatable|identical_to_recorded|scenario_code_changed)"'
   done
 }
@@ -92,10 +93,13 @@ if [ "${1:-}" = "--update" ]; then
   rm -rf "$BUNDLES"
   # The search exits 1 when a rule breaks, which is what these two are kept for.
   keep() {
-    ".venvs/lk-$oldest_lk/bin/python" -m earful search "$1" --faults none --no-windows --keep "$2" --out "$BUNDLES" --json || [ $? -eq 1 ]
+    "$1" -m earful search "$2" --faults none --keep "$3" --out "$BUNDLES" --json || [ $? -eq 1 ]
   }
-  keep earful.livekit.cases:book_then_interrupt "A2/rule" | grep -E '"(directory|distinct_hashes)"'
-  keep earful.livekit.cases:speak_over_new_turn "L2/rule b" | grep -E '"(directory|distinct_hashes)"'
+  keep ".venvs/lk-$oldest_lk/bin/python" earful.livekit.cases:book_then_interrupt "A2/rule" | grep -E '"(directory|distinct_hashes)"'
+  keep ".venvs/lk-$oldest_lk/bin/python" earful.livekit.cases:speak_over_new_turn "L2/rule b" | grep -E '"(directory|distinct_hashes)"'
+  echo "=== updating reference bundles: pipecat-ai $oldest_pc"
+  keep ".venvs/pc-$oldest_pc/bin/python" earful.pipecat.cases:cough_during_tool_call \
+    "L1/milestone 3" | grep -E '"(directory|distinct_hashes)"'
 fi
 
 for entry in "${PC_RELEASES[@]}"; do
@@ -104,6 +108,10 @@ for entry in "${PC_RELEASES[@]}"; do
   echo "=== pipecat-ai $version"
   scripts/ran_every_test.sh --without livekit "$py"
   "$py" scripts/repeat.py --check "$GOLDEN" | grep -E '"(case|distinct_hashes|identical|matches_committed)"'
+  "$py" scripts/spike_5823.py
+  for kept in "$BUNDLES"/pc-*/; do
+    "$py" -m earful replay "$kept" --expect reproduced
+  done
 done
 side_by_side check
 

@@ -1073,18 +1073,26 @@ def test_pipecat_a_voice_slower_than_pipecat_waits_is_judged():
     assert result.events[-1]["data"]["framework_warnings"] == 1
 
 
-def test_pipecat_search_is_quiet():
-    logged = []
-    sink = logger.add(lambda message: logged.append(message.record["name"]), level="DEBUG")
+def test_pipecat_search_is_quiet(tmp_path, capsys):
+    from earful.pipecat.cases import cough_during_tool_call
+    from earful.pipecat.harness import run_case
+
+    source = "earful.pipecat.cases:cough_during_tool_call"
+    sink = logger.add(sys.stderr, level="DEBUG")
     try:
-        pc.explore(greeting, variables=("llm.ttft",), faults=(), words=False)
-        during = [name for name in logged if name.startswith("pipecat")]
-        logged.clear()
-        pc.run(greeting)
-        after = [name for name in logged if name.startswith("pipecat")]
+        pc.run(source)
+        assert "DEBUG" not in capsys.readouterr().err
+        found = pc.explore(source, variables=(), faults=(), words=False, workers=0)
+        assert "DEBUG" not in capsys.readouterr().err
+        kept = pc.keep(found, "L1/milestone 3", tmp_path / "kept")
+        assert "DEBUG" not in capsys.readouterr().err
+        assert pc.replay(kept, repeats=1).reproduced
+        assert "DEBUG" not in capsys.readouterr().err
+
+        run_case(cough_during_tool_call())
+        assert "DEBUG" in capsys.readouterr().err
     finally:
         logger.remove(sink)
-    assert not during and after
 
 
 def test_pipecat_adapter_warns_once_when_it_is_imported_on_an_untested_release(imported_on):

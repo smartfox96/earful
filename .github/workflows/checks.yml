@@ -208,7 +208,7 @@ jobs:
           .venvs/lk-${{ matrix.cell.version }}/bin/python scripts/spike_5509.py evidence
       - name: Reduced historical cases, replayed
         run: |
-          for kept in tests/bundles/*/; do
+          for kept in tests/bundles/lk-*/; do
             .venvs/lk-${{ matrix.cell.version }}/bin/earful replay "$kept"
           done
       - name: Negative control (real clock must change the hash)
@@ -270,6 +270,13 @@ jobs:
         run: >-
           .venvs/pc-${{ matrix.cell.version }}/bin/python scripts/repeat.py
           --check tests/golden --out evidence
+      - name: Historical cases (#5823)
+        run: .venvs/pc-${{ matrix.cell.version }}/bin/python scripts/spike_5823.py evidence
+      - name: Reduced historical cases, replayed
+        run: |
+          for kept in tests/bundles/pc-*/; do
+            .venvs/pc-${{ matrix.cell.version }}/bin/earful replay "$kept"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-pc-${{ matrix.cell.version }}-${{ matrix.cell.os }}-py${{ matrix.cell.python }}-${{ matrix.cell.from }}

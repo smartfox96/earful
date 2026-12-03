@@ -10,6 +10,7 @@ out="$(cd "$out" && pwd)"
 manifest=src/earful/scripted/releases.py
 newest="$(python3 "$manifest" --newest livekit-agents)"
 oldest="$(python3 "$manifest" --oldest livekit-agents)"
+oldest_pc="$(python3 "$manifest" --oldest pipecat-ai)"
 release="${newest%% *}"
 bin="$PWD/.venvs/lk-$release/bin"
 [ -x "$bin/earful" ] || scripts/make_env.sh
@@ -23,6 +24,8 @@ status=0
 [ "$status" -eq 1 ] || { echo "the search of examples/booking exited $status, not 1" >&2; exit 1; }
 "$bin/earful" report "$work/lk-$release.booking.A2-rule" -o "$out/booking.html" >/dev/null
 "$bin/earful" report "tests/bundles/lk-${oldest%% *}.book_then_interrupt.A2-rule" -o "$out/livekit-3702.html" >/dev/null
+"$bin/earful" report "tests/bundles/pc-${oldest_pc%% *}.cough_during_tool_call.L1-milestone-3" \
+  -o "$out/pipecat-5823.html" >/dev/null
 
 cat >"$out/index.html" <<'HTML'
 <!doctype html>
@@ -44,6 +47,8 @@ verdict of each contract, and every event. Select a verdict to see the events it
   first write commits after its caller has stopped waiting, and the retry commits a second.</li>
   <li><a href="livekit-3702.html">A tool result lost on interruption</a>: a known defect of
   livekit-agents 1.5.6, reduced to a small case and kept.</li>
+  <li><a href="pipecat-5823.html">A cough silences a tool reply</a>. The write commits once,
+  and the caller hears no confirmation.</li>
 </ul>
 <p><a href="https://github.com/smartfox96/earful">github.com/smartfox96/earful</a></p>
 </html>

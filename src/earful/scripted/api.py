@@ -108,10 +108,11 @@ class AdapterAPI(Generic[Case, RunResult]):
         ``InvalidRun`` if the run is not valid evidence, ``ValueError`` if either is refused."""
         found = self.scenario.Scenario.of(source)
         same_scenario(found.reference, data)
-        if data is None:
-            result = self.run_case(found.make(), seed=seeded(None, seed))
-        else:
-            result = self.run_case(found.build(data), seed=seeded(data, seed))
+        with self.quiet():
+            if data is None:
+                result = self.run_case(found.make(), seed=seeded(None, seed))
+            else:
+                result = self.run_case(found.build(data), seed=seeded(data, seed))
         unused = result.events[-1]["data"].get("unapplied", [])
         if unused:
             warnings.warn(f"declared but never applied: {'; '.join(unused)}", stacklevel=2)
@@ -275,7 +276,8 @@ class AdapterAPI(Generic[Case, RunResult]):
             return made, seeded(data, seed)
 
         scripted, with_seed = built()
-        virtual = self.run_case(scripted, seed=with_seed).events
+        with self.quiet():
+            virtual = self.run_case(scripted, seed=with_seed).events
         tol = crosscheck.Tolerance() if tolerance is None else tolerance
         real: list[list[dict[str, Any]]] = []
         comparisons: list[crosscheck.Comparison] = []
@@ -283,7 +285,10 @@ class AdapterAPI(Generic[Case, RunResult]):
         for _ in range(runs):
             scripted, with_seed = built()
             try:
-                result = self.run_case(scripted, seed=with_seed, virtual=False, require_valid=False)
+                with self.quiet():
+                    result = self.run_case(
+                        scripted, seed=with_seed, virtual=False, require_valid=False
+                    )
             except asyncio.TimeoutError:
                 real.append([])
                 comparisons.append(
@@ -320,16 +325,17 @@ class AdapterAPI(Generic[Case, RunResult]):
             raise ValueError(f"the search found no case that breaks {predicate}")
         author = self.scenario.default(reference, found.case["seed"])
         directory = Path(directory)
-        bundle.capture(
-            directory,
-            nearest(author, breaking),
-            found.runner,
-            predicate,
-            author=author,
-            repeats=repeats,
-            environment=self.scenario.environment(),
-            scenario_digest=self.scenario.fingerprint(reference),
-        )
+        with self.quiet():
+            bundle.capture(
+                directory,
+                nearest(author, breaking),
+                found.runner,
+                predicate,
+                author=author,
+                repeats=repeats,
+                environment=self.scenario.environment(),
+                scenario_digest=self.scenario.fingerprint(reference),
+            )
         return bundle.load(directory)
 
     def metamorphic(
@@ -405,6 +411,7 @@ class AdapterAPI(Generic[Case, RunResult]):
         if its contract passes in every run. It imports and runs the bundle's scenario: replay
         only bundles you trust."""
         kept = directory if isinstance(directory, bundle.Bundle) else bundle.load(Path(directory))
-        return bundle.replay(
-            kept, self.scenario.run, repeats=repeats, fingerprint=self.scenario.fingerprint
-        )
+        with self.quiet():
+            return bundle.replay(
+                kept, self.scenario.run, repeats=repeats, fingerprint=self.scenario.fingerprint
+            )
