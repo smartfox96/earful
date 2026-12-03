@@ -22,7 +22,7 @@ environment it builds on Python 3.13 holds anything else.
 | 1.8.12 | 2026-11-14 | `compat/lk-1.8.12.lock.txt` | repaired | repaired |
 | 1.8.13 | 2026-11-20 | `compat/lk-1.8.13.lock.txt` | repaired | repaired |
 | 1.9.0 | 2026-11-26 | `compat/lk-1.9.0.lock.txt` | repaired | repaired |
-| 1.9.1 | 2026-12-03 | `compat/lk-1.9.1.lock.txt` | repaired | repaired |
+| 1.9.1 | 2026-12-02 | `compat/lk-1.9.1.lock.txt` | repaired | repaired |
 
 The last two columns say whether the release has the two known defects Earful reproduces
 (`docs/cases/`). A search of your own agent on an affected release can meet them.

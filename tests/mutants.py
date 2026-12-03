@@ -2851,6 +2851,13 @@ MUTANTS = [
         first="policy_that_raises_is_recorded_once",
     ),
     Mutant(
+        "providers: what a scripted provider raised is also blamed on the application",
+        "src/earful/scripted/provider_errors.py",
+        "            setattr(exc, _MARK, True)\n",
+        "            pass\n",
+        first="known_outside_the_context or exception_inside_the_sink",
+    ),
+    Mutant(
         "harness: what a scripted provider raises is recorded nowhere",
         "src/earful/livekit/ports.py",
         "    errors_token = record_errors_in(harness_errors)\n",

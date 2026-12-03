@@ -1,6 +1,7 @@
 """The clocked sink on its own: sample accounting, validity counters, pause semantics."""
 
 import asyncio
+import contextvars
 from array import array
 
 import pytest
@@ -15,6 +16,7 @@ from earful.livekit.harness import run_case
 from earful.livekit.providers import record_errors_in, stop_recording_errors
 from earful.livekit.sink import ClockedSink
 from earful.scripted.clock import now_us, run_virtual
+from earful.scripted.provider_errors import is_provider_error, scripted_call
 from earful.scripted.voice import StampTable, encode
 
 RATE = 24000
@@ -146,6 +148,19 @@ def test_an_exception_inside_the_sink_makes_the_run_invalid(monkeypatch, broken)
     monkeypatch.setattr(ClockedSink, broken, _a_bug)
     result = run_case(CASES["barge_in_mid_word"](), require_valid=False)
     assert result.invalid == [f"harness error: {_RECORDED[0]}"]
+
+
+def test_a_sink_error_is_known_outside_the_context_that_raised_it():
+    errors = []
+    token = record_errors_in(errors)
+    try:
+        with pytest.raises(KeyError) as raised:
+            scripted_call("output")(_a_bug)()
+    finally:
+        stop_recording_errors(token)
+    assert errors == _RECORDED
+    # Python 3.10 and 3.11 run the loop's exception handler in an unrelated context.
+    assert contextvars.Context().run(is_provider_error, raised.value)
 
 
 @pytest.mark.parametrize("command", ["flush", "clear_buffer", "pause", "resume"])
