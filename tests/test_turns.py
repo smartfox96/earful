@@ -1,6 +1,5 @@
 """Relative turns calibrate against the replies a particular policy actually produces."""
 
-import importlib
 import json
 from dataclasses import dataclass, replace
 
@@ -69,30 +68,20 @@ def test_relative_turn_separates_vad_segments_after_unsorted_speeches():
     assert case.speeches is speeches
 
 
-@pytest.fixture(params=["livekit", "pipecat"])
-def adapter(request):
-    pytest.importorskip(request.param if request.param == "pipecat" else "livekit.agents")
-    return importlib.import_module(f"earful.{request.param}")
-
-
-def _examples(adapter):
-    return importlib.import_module(adapter.__name__ + ".cases")
-
-
 def times(events, kind):
     return [e["t_us"] for e in events if e["kind"] == kind]
 
 
-def test_turn_without_an_opening_greeting_and_undeclared_retirement(adapter):
-    case = _examples(adapter).greeting()
+def check_turn_without_an_opening_greeting_and_undeclared_retirement(adapter, cases):
+    case = cases.greeting()
     with pytest.raises(ValueError, match="Turn 0 sets barge_in"):
         adapter.run(replace(case, speeches=[Turn("Wait", barge_in=0.3)]))
     with pytest.raises(ValueError, match="retires undeclared intents"):
         adapter.run(replace(case, speeches=[Turn("Stop", retires=("unknown",))]))
 
 
-def test_sequential_turn_follows_a_tool_result_and_barge_in_offsets_playout(adapter):
-    case = _examples(adapter).reserve_table()
+def check_sequential_turn_follows_a_tool_result_and_barge_in_offsets_playout(adapter, cases):
+    case = cases.reserve_table()
     fixed = case.speeches[0]
     case.speeches = [fixed, UserSpeech.after_reply("Thank you", gap=0.3)]
     data = adapter.Scenario.of(case).default()
@@ -102,7 +91,7 @@ def test_sequential_turn_follows_a_tool_result_and_barge_in_offsets_playout(adap
     assert (
         data["speeches"][1]["start_us"] == max(times(prefix, "playout.finished")) - origin + 300000
     )
-    case = _examples(adapter).barge_in_mid_word()
+    case = cases.barge_in_mid_word()
     case.speeches = [case.speeches[0], Turn("Stop.", barge_in=0.3, duration=1.2)]
     run = adapter.run_case(case)
     first = times(run.events, "playout.started")[0]
@@ -112,9 +101,9 @@ def test_sequential_turn_follows_a_tool_result_and_barge_in_offsets_playout(adap
     assert isinstance(case.speeches[-1], Turn)
 
 
-def test_record_calibrates_against_each_live_reply_once(adapter, earful, tmp_path):
+def check_record_calibrates_against_each_live_reply_once(adapter, cases, earful, tmp_path):
     path = tmp_path / "chat.json"
-    case = _examples(adapter).greeting()
+    case = cases.greeting()
     turns = [Turn("Hello"), Turn("Can you repeat that?")]
     case.speeches = turns
     case.policy = adapter.RecordedModel(path)
