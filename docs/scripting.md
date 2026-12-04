@@ -102,6 +102,8 @@ correction that is meant to start a new write, such as a changed party size, is 
 with `contracts={"A1": {"reissue_allowed": ["book-table"]}}` on the case, and the intent
 allowed two effects with `Intent("book-table", authorized=2)`.
 
+A relative `Turn("Actually, cancel.", barge_in=0.4, retires=("refund",))` takes the floor during a reply and retires a declared refund intent.
+
 ## A reply the user cut short
 
 After an interruption the framework shows the model the reply as far as it was heard,

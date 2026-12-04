@@ -7,6 +7,7 @@ last column links to where the term is explained.
 
 | Term | Meaning | Explained in |
 | --- | --- | --- |
+| `Turn` | User speech placed relative to the preceding reply or activity | [`api.md`](api.md#turn) |
 | scenario | One test conversation: its code, which is the agent and the scripted model, and the data it runs with by default. Named `module:function` when a function at the top level of a module returns it | [`testing.md`](testing.md#6-where-a-scenario-lives) |
 | case | A scenario's data: the speeches, the hangup, the delays, the faults, the settings, the contract policy values and the seed. As a file it is an `earful.case/1` document. In Python, a `Case` object holds the code and the data together | [`search.md`](search.md#1-a-case-is-data-earfulcase1) |
 | as written | The scenario with its author's values, before a search or a reduction changes anything. Also called the case as given | [`search.md`](search.md#5-the-shrinker) |

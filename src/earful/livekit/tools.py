@@ -16,6 +16,7 @@ from livekit.agents import llm as lk_llm
 from ..core.backend import Arguments, Effect, current_tool
 from ..core.ledger import Ledger, json_value, without_addresses
 from ..scripted.ceilings import cancel
+from ..scripted.discovery import observe
 from . import seams
 
 _CONTEXT_PARAM = "earful_run_context"
@@ -296,6 +297,8 @@ def witness_tool(tool: Any) -> Any:
     """A recording copy of a framework function tool; any other tool is returned as is."""
     if not isinstance(tool, (lk_llm.FunctionTool, lk_llm.RawFunctionTool)):
         return tool
+    if collect := observe.get():
+        collect(tool)
     if seams.is_witnessed(tool):
         return tool
     # The constructor ``function_tool`` uses, so the copy keeps the tool's info on every release.

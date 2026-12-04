@@ -1,10 +1,10 @@
 {
   "clock": "virtual",
   "environment": {
-    "earful": "0.9.1",
+    "earful": "1.0.0",
     "livekit": "1.1.5",
     "livekit-agents": "1.5.6",
-    "packages": "34f52b17a6315b41b2457e4236237cdfbe804a703441b9ca71cb8e2be82fb814",
+    "packages": "9e8876586bc903c11aa11ef04d4c3f9eb3fb7b0a5255314e11c41b205457e198",
     "platform": "Darwin-arm64",
     "python": "3.13.12"
   },

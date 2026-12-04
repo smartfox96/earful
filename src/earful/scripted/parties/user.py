@@ -5,7 +5,39 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass
 
-from ...core.timebase import to_us
+from ...core.timebase import seconds, to_us
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One user turn placed relative to the agent's preceding activity or speech."""
+
+    transcript: str
+    gap: float = 0.8
+    duration: float | None = None
+    barge_in: float | None = None
+    stt_delay: float = 0.2
+    expects_reply: bool | None = None
+    backchannel: bool = False
+    retires: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        self.check()
+
+    def check(self) -> None:
+        check_transcript(self)
+        seconds("gap", self.gap)
+        seconds("stt_delay", self.stt_delay)
+        if self.duration is not None and seconds("duration", self.duration) == 0:
+            raise ValueError("turn duration must be positive")
+        if self.barge_in is not None:
+            seconds("barge_in", self.barge_in)
+
+    @property
+    def resolved_duration(self) -> float:
+        if self.duration is not None:
+            return float(self.duration)
+        return max(0.8, round(max(1, len(self.transcript.split())) * 0.35, 2))
 
 
 @dataclass(frozen=True)
@@ -19,6 +51,24 @@ class UserSpeech:
     expects_reply: bool | None = None  # None: true for a non-empty, non-backchannel turn
     backchannel: bool = False  # acknowledging, not taking the floor
     retires: tuple[str, ...] = ()  # intents this turn corrects or cancels
+
+    @classmethod
+    def after_reply(
+        cls,
+        transcript: str,
+        *,
+        gap: float = 0.8,
+        duration: float | None = None,
+        barge_in: float | None = None,
+        stt_delay: float = 0.2,
+        expects_reply: bool | None = None,
+        backchannel: bool = False,
+        retires: tuple[str, ...] = (),
+    ) -> Turn:
+        """Place this speech after the previous reply, or during its playout."""
+        return Turn(
+            transcript, gap, duration, barge_in, stt_delay, expects_reply, backchannel, retires
+        )
 
     @property
     def start_us(self) -> int:
@@ -37,6 +87,17 @@ class UserSpeech:
         if self.expects_reply is not None:
             return self.expects_reply
         return bool(self.transcript) and not self.backchannel
+
+
+def check_transcript(speech: Turn | UserSpeech) -> None:
+    if not isinstance(speech.transcript, str):
+        raise ValueError("speech transcript must be a string")  # noqa: TRY004
+    if speech.expects_reply and not speech.transcript.strip():
+        raise ValueError("expects_reply requires a speech with a transcript")
+    if not isinstance(speech.retires, (list, tuple)) or not all(
+        isinstance(name, str) for name in speech.retires
+    ):
+        raise ValueError("retires must be a sequence of intent names")
 
 
 def _check_speeches(speeches: list[UserSpeech]) -> list[UserSpeech]:

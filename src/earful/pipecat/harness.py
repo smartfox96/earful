@@ -7,6 +7,7 @@ import pipecat
 from ..scripted.kernel.run import run
 from ..scripted.releases import framework_info
 from ..scripted.result import RunResult
+from ..scripted.turns import resolve_turns
 from .case import Case
 from .clock import wait_for_of_python_3_12
 from .ports import build
@@ -43,6 +44,7 @@ def run_case(
     case: Case, seed: int = 0, *, virtual: bool = True, require_valid: bool = True
 ) -> RunResult:
     """Run a fresh pipeline and raise InvalidRun if its ledger cannot be judged."""
+    case = resolve_turns(case, seed, lambda c, n: run_case(c, n, require_valid=False).events)
     with wait_for_of_python_3_12():
         return run(
             case,

@@ -69,12 +69,12 @@ class Scenario(ScenarioBase[Case]):
         return _copied(case)
 
     @classmethod
-    def _run_case(cls, case: Case, seed: int) -> list[dict[str, Any]]:
+    def run_events(cls, case: Case, seed: int) -> list[dict[str, Any]]:
         return run_case(case, seed=seed, require_valid=False).ledger.events
 
 
 def describe(case: Case, scenario: str, seed: int = 0) -> dict[str, Any]:
-    return shared.describe(case, scenario, seed, _TIMES, _PLAIN)
+    return shared.describe(case, scenario, seed, _TIMES, _PLAIN, Scenario.run_events)
 
 
 def default(scenario: str, seed: int = 0) -> dict[str, Any]:

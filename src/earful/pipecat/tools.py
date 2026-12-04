@@ -14,6 +14,7 @@ from pipecat.services.llm_service import FunctionCallParams
 
 from ..core.backend import Effect, current_tool
 from ..core.ledger import Ledger, json_value, without_addresses
+from ..scripted.discovery import observe
 from . import seams
 
 
@@ -147,6 +148,8 @@ def witness_service_tools(
             item.handler = witness.wrap(item.handler)
             witnessed.append(item.handler)
     names = {name or "*" for name in functions if name not in cancel}
+    if collect := observe.get():
+        collect(names, advertised)
     witness.names = names
     witness.seen_names.update(names)
     return names

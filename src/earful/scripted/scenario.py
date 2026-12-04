@@ -21,6 +21,7 @@ from ..core.search import CaseRefused
 from ..core.timebase import seconds, to_seconds, to_us
 from .case import Case, Delay, Fault, check_case
 from .releases import SUPPORT, quiet_worker
+from .turns import resolve_turns
 from .world import UserSpeech
 
 if TYPE_CHECKING:
@@ -101,6 +102,30 @@ def reference_of(make: Callable[[], Any]) -> str | None:
         return None
 
 
+def seeded(data: dict[str, Any] | None, seed: int | None) -> int:
+    """The seed of a run: ``seed``, or the case's own when a case is given."""
+    if data is None:
+        return 0 if seed is None else seed
+    if seed is not None and seed != data["seed"]:
+        raise ValueError(
+            f"the case holds seed {data['seed']} and seed={seed} was asked for; leave the seed "
+            "out to run the case as it was found, or change the case"
+        )
+    return int(data["seed"])
+
+
+def same_scenario(reference: str | None, data: dict[str, Any] | None) -> None:
+    """Raise ``ValueError`` if ``data`` is a case made for another scenario than ``reference``."""
+    if data is not None and not isinstance(data, dict):
+        raise ValueError("not an earful.case/1 document: expected an object")
+    if data is None or reference is None or data.get("scenario") in (None, INLINE, reference):
+        return
+    raise ValueError(
+        f"the case was made for the scenario {data['scenario']!r}, and {reference!r} was given; "
+        "run it with the scenario it names"
+    )
+
+
 def importable(reference: str | None, to: str) -> str:
     """``reference``, or ``ValueError`` for a scenario built inline. ``to`` says what needs it."""
     if reference is None or reference == INLINE:
@@ -162,15 +187,17 @@ def _check_settings(
 
 
 def describe(
-    case: Case,
+    case: CaseT,
     scenario: str,
     seed: int,
     times: dict[str, str],
     plain: dict[str, tuple[str, type]],
+    prefix_run: Callable[[CaseT, int], list[dict[str, Any]]],
 ) -> dict[str, Any]:
     """The data of ``case``, as earful.case/1, naming ``scenario`` as its code."""
+    case = resolve_turns(case, seed, prefix_run, scenario)
     check_case(case)
-    ordered = sorted(case.speeches, key=lambda s: s.start)
+    ordered = sorted(case.timed_speeches, key=lambda s: s.start)
     data: dict[str, Any] = {
         "schema": case_format.SCHEMA,
         "schema_minor": case_format.SCHEMA_MINOR,
@@ -313,7 +340,7 @@ class ScenarioBase(Generic[CaseT]):
         raise NotImplementedError
 
     @classmethod
-    def _run_case(cls, case: CaseT, seed: int) -> list[dict[str, Any]]:
+    def run_events(cls, case: CaseT, seed: int) -> list[dict[str, Any]]:
         raise NotImplementedError
 
     @classmethod
@@ -341,7 +368,7 @@ class ScenarioBase(Generic[CaseT]):
 
     def default(self, seed: int = 0) -> dict[str, Any]:
         """The scenario as its author wrote it, as earful.case/1."""
-        return describe(self.make(), self.name, seed, self._times, self._plain)
+        return describe(self.make(), self.name, seed, self._times, self._plain, self.run_events)
 
     def build(self, data: dict[str, Any]) -> CaseT:
         """The ``Case`` that ``data`` describes, with this scenario's code."""
@@ -349,4 +376,4 @@ class ScenarioBase(Generic[CaseT]):
 
     def run(self, data: dict[str, Any]) -> list[dict[str, Any]]:
         """Run the case ``data`` describes, in this process, and return its ledger."""
-        return self._run_case(self.build(data), data["seed"])
+        return self.run_events(self.build(data), data["seed"])

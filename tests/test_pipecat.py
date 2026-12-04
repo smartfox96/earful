@@ -639,6 +639,16 @@ def test_pipecat_a_bot_that_speaks_first_greets_before_the_user_says_anything(tm
     assert kinds.index("llm.response") < kinds.index("user.vad_start")
     assert kinds.index("playout.started") < kinds.index("user.vad_start")
 
+    case = module.greets()
+    case.speeches = [pc.Turn("Wait.", barge_in=0.3, duration=1.0)]
+    interrupted = pc.run_case(case)
+    start = next(e["t_us"] for e in interrupted.events if e["kind"] == "playout.started")
+    origin = next(e["t_us"] for e in interrupted.events if e["kind"] == "user.origin")
+    assert (
+        interrupted.events[0]["data"]["scenario"]["speeches"][0]["start_us"]
+        == start - origin + 300000
+    )
+
 
 class _Chimes(FrameProcessor):
     """Plays a chime of its own as the pipeline starts, as hold music would."""

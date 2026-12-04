@@ -118,7 +118,7 @@ async def _start_entrypoint_body(
             ledger,
             case.policy,
             harness_errors,
-            case.speeches,
+            case.timed_speeches,
             world_origin,
             faults=kit.faults,
             seconds_per_letter=case.seconds_per_letter,

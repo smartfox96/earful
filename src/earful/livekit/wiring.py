@@ -74,7 +74,7 @@ def build_kit(case: Case, context: RunContext, stack: AsyncExitStack) -> Session
     ledger, harness_errors, world_origin = context.ledger, context.errors, context.origin
     vad = ScriptedVAD(
         ledger,
-        case.speeches,
+        case.timed_speeches,
         world_origin,
         min_speech_duration=case.vad_min_speech,
         min_silence_duration=case.vad_min_silence,
@@ -83,7 +83,7 @@ def build_kit(case: Case, context: RunContext, stack: AsyncExitStack) -> Session
     )
     stt = ScriptedSTT(
         ledger,
-        case.speeches,
+        case.timed_speeches,
         world_origin,
         trailing_interim=faults.trailing_interim,
         revise=faults.revise,
@@ -112,7 +112,7 @@ def build_kit(case: Case, context: RunContext, stack: AsyncExitStack) -> Session
         stall=faults.tts_stall,
         reconnect_delay=faults.reconnect_delay,
     )
-    microphone = Microphone(case.speeches, world_origin)
+    microphone = Microphone(case.timed_speeches, world_origin)
     sink = case.sink(ledger, tts.table, can_pause=case.sink_can_pause)
     seams.set_supplied_finalizer(sink, tts.finalize_supplied)
     sync = TranscriptSynchronizer(next_in_chain_audio=sink, next_in_chain_text=NullTextOutput())

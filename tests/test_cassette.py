@@ -135,7 +135,7 @@ def test_live_completer_uses_actual_tool_schema_and_stream_timings(monkeypatch):
 
 
 def test_cli_roundtrip_replaces_the_case_policy_and_inherits_output(tmp_path, monkeypatch, capsys):
-    from earful.scripted import api
+    from earful.scripted import turns
 
     path = tmp_path / "booking.json"
     case = Case("booking", policy=RecordedModel(path, claims={"booking": ["booked"]}))
@@ -148,7 +148,7 @@ def test_cli_roundtrip_replaces_the_case_policy_and_inherits_output(tmp_path, mo
         assert (model, base_url, api_key) == ("alternate", "https://mock.example/v1", None)
         return lambda _: Reply("Booked.")
 
-    monkeypatch.setattr(api, "openai_chat_completer", completer)
+    monkeypatch.setattr(turns, "openai_chat_completer", completer)
     adapter = AdapterAPI(
         SimpleNamespace(Scenario=SimpleNamespace(of=lambda _: SimpleNamespace(make=lambda: case))),
         run_case,

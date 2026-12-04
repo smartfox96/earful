@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import re
+from pathlib import Path
 from typing import Any
 
 import jsonschema
@@ -12,6 +13,8 @@ from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.services.llm_service import LLMService
 
+from ..scripted.discovery import dry_boot
+from ..scripted.playbook import ScriptedModel
 from ..scripted.scaffold import (
     Scaffold,
     effects_lines,
@@ -21,8 +24,9 @@ from ..scripted.scaffold import (
     select_writes,
     tests_lines,
 )
+from ..scripted.scaffold_target import FileTarget, entrypoint_kind
 from . import seams
-from .case import bot_context
+from .case import Case, bot_context
 
 _REFERENCE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -83,6 +87,13 @@ def _functions(bot: Any, needs: list[inspect.Parameter]) -> dict[str, dict[str, 
         ) from exc
     found: dict[str, dict[str, Any] | None] = {}
     tools = seams.advertised_tools(context)
+    _schemas(found, tools)
+    for name in seams.declared_functions(reader):
+        found.setdefault(name, None)
+    return dict(sorted(found.items()))
+
+
+def _schemas(found: dict[str, dict[str, Any] | None], tools: Any) -> None:
     for schema in tools.standard_tools if isinstance(tools, ToolsSchema) else []:
         if isinstance(schema, FunctionSchema):
             found[schema.name] = {
@@ -90,9 +101,6 @@ def _functions(bot: Any, needs: list[inspect.Parameter]) -> dict[str, dict[str, 
                 "properties": schema.properties,
                 "required": schema.required,
             }
-    for name in seams.declared_functions(reader):
-        found.setdefault(name, None)
-    return dict(sorted(found.items()))
 
 
 def _call(functions: dict[str, dict[str, Any] | None]) -> tuple[str, dict[str, Any]]:
@@ -117,25 +125,62 @@ def _call(functions: dict[str, dict[str, Any] | None]) -> tuple[str, dict[str, A
     raise refused[0]
 
 
-def scaffold(reference: str, *, writes: tuple[str, ...] = ()) -> Scaffold:
+def scaffold(
+    reference: str | FileTarget, *, writes: tuple[str, ...] = (), directory: Path = Path(".")
+) -> Scaffold:
     """The first test of the bot ``reference`` names, as ``module:function``. Raises
     ``ValueError`` for a reference that does not name a bot function."""
-    module, name, bot = _resolve(reference)
-    needs = _needs(bot)
-    functions = _functions(bot, needs)
-    names = list(functions)
+    file = reference if isinstance(reference, FileTarget) else FileTarget.read(reference)
+    if file is None:
+        module, name, bot = _resolve(str(reference))
+        imports = [f"from {module} import {name}"]
+    else:
+        name, bot = file.name, file.target
+        imports = file.imports(directory)
+        if inspect.isclass(bot) or not callable(bot):
+            raise ValueError(f"{name} is not a function")
+    entry = entrypoint_kind(bot) == "pipecat-ai"
+    needs: list[inspect.Parameter] = []
+    if entry:
+        from .harness import run_case
+
+        functions: dict[str, dict[str, Any] | None] = {}
+
+        def collect(registered: set[str], advertised: Any) -> None:
+            for n in registered - {"*"}:
+                functions.setdefault(n, None)
+            _schemas(functions, advertised)
+
+        dry_boot(
+            Case(
+                name="init",
+                entrypoint=bot,
+                policy=ScriptedModel().otherwise(say="Ok."),
+                drain_delay=0.1,
+                drain_timeout=2.0,
+                allow_daemon_threads=True,
+            ),
+            run_case,
+            collect,
+            writes=bool(writes),
+        )
+    else:
+        needs = _needs(bot)
+        functions = _functions(bot, needs)
+    names = sorted(functions)
     selected = select_writes(writes, names)
     called, arguments = _call({n: functions[n] for n in selected}) if selected else ("", {})
     scenario = f"{name}_scenario"
-    uses = ["Case", "Effect", "ScriptedModel", "UserSpeech"] if selected else None
+    speech = "Turn" if entry else "UserSpeech"
+    uses = ["Case", "Effect", "ScriptedModel", speech] if selected else None
     lines = [
         f'"""A first Earful test of {name}, written by `earful init`. Edit what is marked."""',
         "",
-        f"from earful.pipecat import {', '.join(uses or ['Case', 'ScriptedModel', 'UserSpeech'])}",
+        f"from earful.pipecat import {', '.join(uses or ['Case', 'ScriptedModel', speech])}",
     ]
     if selected:
         lines += ["from earful.pipecat import tool_failed, tool_succeeded, user_said"]
-    lines += ["", f"from {module} import {name}", ""]
+    lines += ["", *imports, ""]
     if selected:
         block = model_lines(called, arguments, noun="function", owner="your bot")
         if functions[called] is None:
@@ -168,14 +213,15 @@ def scaffold(reference: str, *, writes: tuple[str, ...] = ()) -> Scaffold:
         f"def {scenario}() -> Case:",
         "    return Case(",
         f"        name={literal(name)},",
-        f"        bot={'bot' if needs else name},",
+        f"        entrypoint={name}," if entry else f"        bot={'bot' if needs else name},",
     ]
     if selected:
         lines += effects_lines(selected, noun="function", owner="the bot")
     lines += [
-        "        # What the user says, in seconds from the start.",
         "        speeches=[",
-        '            UserSpeech(start=0.5, end=2.5, transcript="Please help me with this."),',
+        '            Turn("Please help me with this."),'
+        if speech == "Turn"
+        else '            UserSpeech(start=0.5, end=2.5, transcript="Please help me with this."),',
         "        ],",
         "        policy=model,",
         "    )",

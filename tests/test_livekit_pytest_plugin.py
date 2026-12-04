@@ -274,3 +274,54 @@ def test_receipt(earful):
     result.assert_outcomes(failed=1)
     (page,) = (pytester.path / ".earful").rglob("*expect-no-write.html")
     assert 'id="c-expect"' in page.read_text() and "Custom expectations" in page.read_text()
+
+
+def test_failed_comparisons_save_the_case_and_both_diff_ledgers(pytester):
+    pytester.makepyfile(
+        test_comparisons="""
+from dataclasses import replace
+from earful.livekit import ScriptedModel, UserSpeech
+from earful.livekit.cases import barge_in_mid_word, greeting
+
+def test_noise(earful):
+    case = barge_in_mid_word()
+    case.speeches = [UserSpeech(0.5, 2.5, "Tell me about the menu.")]
+    case.sink_can_pause = True
+    report = earful.metamorphic(case, relations=("noise-invariance",), max_runs=40)
+    assert report.passed
+
+def test_different(earful):
+    a = greeting()
+    b = replace(a, policy=ScriptedModel().otherwise(say="Goodbye."))
+    result = earful.diff(a, b, aspects=("spoken",), max_runs=1)
+    assert not result.diverged
+"""
+    )
+    run = pytester.runpytest_inprocess("-p", "no:cacheprovider", "-p", "no:asyncio")
+    run.assert_outcomes(failed=2)
+    out = pytester.path / ".earful"
+    (noise,) = out.glob("*/metamorphic-1.*.noise-invariance.case.json")
+    stem = noise.name.removesuffix(".case.json")
+    assert noise.with_name(stem + ".html").is_file()
+    assert validate(read_jsonl(noise.with_name(stem + ".ledger.jsonl"))) == []
+    (diff,) = out.glob("*/diff-1.case.json")
+    for side in ("a", "b"):
+        assert diff.with_name(f"diff-1.{side}.html").is_file()
+        assert validate(read_jsonl(diff.with_name(f"diff-1.{side}.ledger.jsonl"))) == []
+
+
+def test_fixture_cross_checks_concrete_turn_times_without_changing_the_case(earful):
+    from earful.livekit import Turn
+    from earful.livekit.cases import greeting
+
+    case = greeting()
+    turns = [Turn("Hello", gap=0.1, duration=0.4)]
+    case.speeches = turns
+    case.drain_delay = 0.1
+    case.seconds_per_letter = 0.01
+    result = earful.cross_check(case, runs=1)
+    assert (
+        result.virtual[0]["data"]["scenario"]["speeches"]
+        == result.real[0][0]["data"]["scenario"]["speeches"]
+    )
+    assert case.speeches is turns

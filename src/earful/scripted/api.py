@@ -9,7 +9,6 @@ import warnings
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import AbstractContextManager
-from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Generic, ParamSpec, Protocol, TypeVar
@@ -19,10 +18,13 @@ from ..core.predicate import Predicate
 from ..core.search.random_search import check_samples
 from ..core.shrink import nearest
 from ..core.temporal import Expectation
-from .cassette import CassetteRecorder, Claims, RecordedModel, openai_chat_completer
+from .case import Case as ScriptedCase
+from .cassette import Claims
 from .kernel.run import REAL_CLOCK_TIMEOUT
 from .model import Reply
-from .scenario import INLINE
+from .scenario import same_scenario, seeded
+from .turns import record_case
+from .world import Turn
 
 # Named as an adapter names its own classes: help() prints these names.
 Case = TypeVar("Case")
@@ -50,30 +52,6 @@ class WorkersUnavailable(RuntimeError):
 
 def _run_for_scenario(fn: search.Run, ref: str, data: dict[str, Any]) -> list[dict[str, Any]]:
     return fn({**data, "scenario": ref})
-
-
-def seeded(data: dict[str, Any] | None, seed: int | None) -> int:
-    """The seed of a run: ``seed``, or the case's own when a case is given."""
-    if data is None:
-        return 0 if seed is None else seed
-    if seed is not None and seed != data["seed"]:
-        raise ValueError(
-            f"the case holds seed {data['seed']} and seed={seed} was asked for; leave the seed "
-            "out to run the case as it was found, or change the case"
-        )
-    return int(data["seed"])
-
-
-def same_scenario(reference: str | None, data: dict[str, Any] | None) -> None:
-    """Raise ``ValueError`` if ``data`` is a case made for another scenario than ``reference``."""
-    if data is not None and not isinstance(data, dict):
-        raise ValueError("not an earful.case/1 document: expected an object")
-    if data is None or reference is None or data.get("scenario") in (None, INLINE, reference):
-        return
-    raise ValueError(
-        f"the case was made for the scenario {data['scenario']!r}, and {reference!r} was given; "
-        "run it with the scenario it names"
-    )
 
 
 def function(method: Callable[P, R], module: str) -> Callable[P, R]:
@@ -140,19 +118,18 @@ class AdapterAPI(Generic[Case, RunResult]):
     ) -> Path:
         """Run with a live Chat Completions model or custom completer and save its replies."""
         case = self.scenario.Scenario.of(source).make()
-        if isinstance(case.policy, RecordedModel):
-            if output is None:
-                output = case.policy.path
-            if claims is None:
-                claims = case.policy.claims
-        if output is None:
-            output = Path(f"{case.name}.cassette.json")
-        if completer is None:
-            completer = openai_chat_completer(model, base_url=base_url, api_key=api_key)
-        recorder = CassetteRecorder(completer, claims=claims, model_name=model)
         with self.quiet():
-            self.run_case(replace(case, policy=recorder), seed=seeded(None, seed))
-        return recorder.save(output)
+            return record_case(
+                case,
+                self.run_case,
+                seeded(None, seed),
+                output,
+                model,
+                base_url,
+                api_key,
+                completer,
+                claims,
+            )
 
     def explore(
         self,
@@ -319,6 +296,13 @@ class AdapterAPI(Generic[Case, RunResult]):
 
         scripted, with_seed = built()
         with self.quiet():
+            if (
+                data is None
+                and isinstance(scripted, ScriptedCase)
+                and any(isinstance(s, Turn) for s in scripted.speeches)
+            ):
+                data = self.scenario.describe(scripted, found.name, with_seed)
+                scripted = found.build(data)
             virtual = self.run_case(scripted, seed=with_seed).events
         tol = crosscheck.Tolerance() if tolerance is None else tolerance
         real: list[list[dict[str, Any]]] = []

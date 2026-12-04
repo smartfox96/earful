@@ -1,13 +1,13 @@
 ---
 name: earful
-description: Write and debug Earful tests for a voice agent built on LiveKit Agents or Pipecat (Python). Use when asked to test a voice agent's timing, interruptions, tool calls or bookings, to write a test with ScriptedModel, Case or effect(), or to read an Earful failure. Earful is new; do not guess its API, use what is written here.
+description: Write and debug Earful tests for a voice agent built on LiveKit Agents or Pipecat (Python). Use when asked to test a voice agent's timing, interruptions, tool calls or bookings, to write a test with ScriptedModel, Case or effect(), or to read an Earful failure. Scaffold an existing entrypoint, record its replies, and search for a reproducible failure.
 ---
 
 # Earful tests for a voice agent
 
 Earful runs the real framework on a virtual clock against a scripted user, model, voice
 and backend, checks seven contracts on what happened, and searches nearby timings and
-backend faults for a run that breaks one. A run uses no network, API key or audio device.
+backend faults for a run that breaks one. Scripted runs and cassette replay need no network, API key or audio device.
 On LiveKit it runs the real `AgentSession`; on Pipecat, the bot's pipeline. A Pipecat bot
 is written as the LiveKit agent is, with the differences in "A Pipecat bot" below.
 
@@ -47,6 +47,46 @@ def test_as_written(earful):
 def test_every_timing_and_fault_near_it(earful):
     earful.explore(refund).assert_contracts()
 ```
+
+For an existing worker, run `earful init agent.py:entrypoint -o test_refund.py`.
+Pass the application's startup hook with `prewarm=` if it prepares job data.
+This example allows the named cleanup error and permits daemon threads used by the app.
+Choose those options from observed startup and shutdown behavior.
+
+```python
+from earful.livekit import Case, HttpRoute, RecordedModel, Turn
+from agent import entrypoint, prewarm
+
+
+def refund():
+    return Case(
+        name="refund",
+        entrypoint=entrypoint,
+        prewarm=prewarm,
+        allow_app_errors=("cleanup already complete",),
+        allow_daemon_threads=True,
+        http=[HttpRoute("POST", "/refunds", intent="refund", response={"accepted": True})],
+        speeches=[
+            Turn("Refund order A1, please."),
+            Turn("Wait, cancel that refund.", barge_in=0.4, retires=("refund",)),
+        ],
+        policy=RecordedModel("refund.cassette.json"),
+    )
+
+
+def test_refund(earful):
+    earful.explore(refund, preset="quick").assert_contracts()
+```
+
+```bash
+earful record test_refund:refund
+earful search test_refund:refund --quick
+pytest --earful-preset=quick
+```
+
+Recording calibrates each sequential `Turn` against the preceding live reply.
+Each distinct model context is sent once during the recording. Use `barge_in=0.4`
+when the conversation calls for an interruption.
 
 Run it with `pytest`. `earful` is a pytest fixture the package installs. Without pytest,
 `from earful.livekit import run, explore` are the same calls.
@@ -109,6 +149,10 @@ know the application makes. The generated retry test then requires A2, A3 and L1
 key; with `Case(backend_mode="keyed")` the backend then honours it.
 
 ## A Pipecat bot
+
+Start from a running pipeline with `earful init path/to/07-function-calling.py:run_bot`.
+The generated case takes the coroutine as `entrypoint=` and uses `Turn` for the caller.
+For a synchronous bot that receives the model service, use the factory form below.
 
 Install: `pip install "earful[pipecat]"`, on Python 3.11 or later.
 
@@ -205,7 +249,7 @@ Guide: https://github.com/smartfox96/earful/blob/main/docs/pipecat.md
 | L2 | The agent is audible while the user holds the floor |
 
 A failing test writes each run's ledger and an HTML report under `.earful/`, and the
-failure output says where. Open the report to see the timeline. A search failure also
+failure output says where. A failed metamorphic relation saves its case and ledger. A divergent diff saves the shared input and a ledger and report for each implementation. Open the report to see the timeline. A search failure also
 names what was changed to reach it, such as `backend.timeout 1`: the first backend write
 timed out for its caller. The fix belongs in the agent, unless the scenario declared
 something untrue. `assert_contracts(allow=["L2/rule b"])` lets one named rule break.

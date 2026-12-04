@@ -18,6 +18,7 @@ from ..scripted.clock import (
 from ..scripted.kernel.run import RunContext, run
 from ..scripted.releases import framework_info
 from ..scripted.result import RunResult as ScriptedResult
+from ..scripted.turns import resolve_turns
 from .case import Case, RunResult
 from .ports import build
 
@@ -40,6 +41,7 @@ def run_case(
     if the run is not valid evidence, unless ``require_valid`` is false. ``virtual=False``
     runs on the real clock as a negative control: such a run is never valid."""
 
+    case = resolve_turns(case, seed, lambda c, n: run_case(c, n, require_valid=False).events)
     return run(
         case,
         seed,
