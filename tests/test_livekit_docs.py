@@ -215,7 +215,19 @@ def test_the_signatures_on_the_api_page_are_those_of_the_code():
         checked.add(where)
     functions = {"run", "run_case", "explore", "cross_check", "keep", "replay", "reply", "effect"}
     assert functions | {"check", "ScriptedModel.when", "RunResult.assert_contracts"} <= checked
-    assert {f"Earful.{name}" for name in ("run", "explore", "keep", "replay")} <= checked
+    assert {
+        f"Earful.{name}"
+        for name in (
+            "run",
+            "explore",
+            "keep",
+            "replay",
+            "record",
+            "metamorphic",
+            "diff",
+            "cross_check",
+        )
+    } <= checked
 
 
 def _documented():

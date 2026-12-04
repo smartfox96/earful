@@ -89,6 +89,16 @@ The CLI and fixture select the adapter from the case. The same scenario works wi
 A case object or local factory can also run in the test process. Worker searches and
 saved bundles need an importable factory such as `test_greeting:greeting`.
 
+Write `speeches=[Turn("Hello."), UserSpeech.after_reply("What happens next?")]`
+to let the agent finish each reply. Both forms accept `gap=`, `duration=` and
+`barge_in=`. For example, `Turn("Wait.", barge_in=0.4)` starts 0.4 seconds into
+the reply. For an opening interruption the agent must speak first. If a later turn
+gets no spoken reply, Earful waits for the previous activity to settle.
+
+During `earful record`, Earful runs each prefix with the live recording policy to
+measure its playout. The recording reuses replies to contexts it has already seen.
+Replay and search can use the saved cassette offline.
+
 ## A first test of your bot
 
 `earful init` writes a first test from the functions your bot registers. Name the

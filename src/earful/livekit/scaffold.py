@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import inspect
 import re
+from pathlib import Path
 from typing import Any
 
 import jsonschema
@@ -14,6 +15,8 @@ import pydantic
 from livekit.agents import llm as lk_llm
 
 from ..core.search import CaseRefused
+from ..scripted.discovery import dry_boot
+from ..scripted.env import VirtualEnv
 from ..scripted.playbook import ScriptedModel
 from ..scripted.scaffold import (
     Scaffold,
@@ -25,6 +28,7 @@ from ..scripted.scaffold import (
     snake,
     tests_lines,
 )
+from ..scripted.scaffold_target import FileTarget, entrypoint_kind
 from .case import Case
 from .config import _session_kwargs
 from .options import agent_refusal
@@ -44,6 +48,8 @@ def _resolve(reference: str) -> tuple[str, str, Any]:
         target = getattr(importlib.import_module(module), name)
     except (ImportError, AttributeError) as exc:
         raise ValueError(f"no agent {reference!r}: {exc}") from exc
+    if entrypoint_kind(target) == "livekit-agents":
+        return module, name, target
     if not (inspect.isclass(target) and issubclass(target, lk.Agent)):
         raise ValueError(
             f"{reference} is not a class of agent (a subclass of livekit.agents.Agent). "
@@ -70,7 +76,7 @@ def _given(needs: list[inspect.Parameter]) -> tuple[list[Any], dict[str, Any]]:
     return positional, named
 
 
-def _tools(agent: type[lk.Agent], needs: list[inspect.Parameter]) -> list[Any]:
+def _tools(agent: type[lk.Agent], needs: list[inspect.Parameter]) -> tuple[list[Any], bool]:
     """The agent's tools, read from one built as the test will build it, and why if it cannot be."""
     build: Any = agent
     positional, named = _given(needs)
@@ -87,12 +93,13 @@ def _tools(agent: type[lk.Agent], needs: list[inspect.Parameter]) -> list[Any]:
     loop = asyncio.new_event_loop()
     try:
         session = lk.AgentSession(loop=loop, **_session_kwargs(case))
-        if reason := agent_refusal(instance, session):
+        wrapper = agent_refusal(instance, session) is not None
+        if wrapper and (reason := agent_refusal(instance, session, entrypoint=True)):
             raise ValueError(reason)
     finally:
         loop.close()
     tools = sorted((t for t in found if isinstance(t, _TOOLS)), key=lambda t: t.info.name)
-    return tools
+    return tools, wrapper
 
 
 def _arguments(tool: Any) -> dict[str, Any]:
@@ -140,32 +147,79 @@ def _call(tools: list[Any]) -> tuple[str, dict[str, Any]]:
 
 
 def scaffold(
-    reference: str, *, scripted_turns: bool = True, writes: tuple[str, ...] = ()
+    reference: str | FileTarget,
+    *,
+    scripted_turns: bool = True,
+    writes: tuple[str, ...] = (),
+    directory: Path = Path("."),
 ) -> Scaffold:
     """The first test of the agent ``reference`` names, as ``module:Class``. Raises
     ``ValueError`` for a reference that does not name a class of agent."""
-    module, name, agent = _resolve(reference)
+    file = reference if isinstance(reference, FileTarget) else FileTarget.read(reference)
+    if file is None:
+        module, name, agent = _resolve(str(reference))
+        imports = [f"from {module} import {name}"]
+    else:
+        name, agent = file.name, file.target
+        imports = file.imports(directory)
+        if (
+            not (inspect.isclass(agent) and issubclass(agent, lk.Agent))
+            and entrypoint_kind(agent) != "livekit-agents"
+        ):
+            raise ValueError(f"{name} must be a LiveKit Agent subclass or entrypoint")
+    entry = inspect.iscoroutinefunction(agent)
     if scripted_turns is not True:
         raise CaseRefused(
             "Earful builds its own LiveKit session and cannot verify the application's "
             "turn detector. Pass --scripted-turns for silence-based turn detection."
         )
-    needs = _needs(agent)
-    offered = _tools(agent, needs)
+    needs: list[inspect.Parameter] = []
+    wrapper = False
+    if entry:
+        from .harness import run_case
+
+        discovered: dict[str, Any] = {}
+
+        def collect(tool: Any) -> None:
+            discovered[tool.info.name] = tool
+
+        dry_boot(
+            Case(
+                name="init",
+                entrypoint=agent,
+                policy=ScriptedModel().otherwise(say="Ok."),
+                drain_delay=0.1,
+                drain_timeout=2.0,
+                allow_daemon_threads=True,
+            ),
+            run_case,
+            collect,
+            writes=bool(writes),
+        )
+        offered = [discovered[n] for n in sorted(discovered)]
+    else:
+        needs = _needs(agent)
+        with VirtualEnv():
+            offered, wrapper = _tools(agent, needs)
     names = [tool.info.name for tool in offered]
     selected = select_writes(writes, names)
     tools = [tool for tool in offered if tool.info.name in selected]
     called, arguments = _call(tools) if tools else ("", {})
     scenario = snake(name)
-    uses = ["Case", "Effect", "ScriptedModel", "UserSpeech"] if tools else None
+    if entry and scenario == name:
+        scenario += "_scenario"
+    speech = "Turn" if entry or wrapper else "UserSpeech"
+    uses = ["Case", "Effect", "ScriptedModel", speech] if tools else None
     lines = [
         f'"""A first Earful test of {name}, written by `earful init`. Edit what is marked."""',
         "",
-        f"from earful.livekit import {', '.join(uses or ['Case', 'ScriptedModel', 'UserSpeech'])}",
+        f"from earful.livekit import {', '.join(uses or ['Case', 'ScriptedModel', speech])}",
     ]
     if tools:
         lines += ["from earful.livekit import tool_failed, tool_succeeded, user_said"]
-    lines += ["", f"from {module} import {name}", ""]
+    if wrapper:
+        lines += ["from livekit.agents import AgentSession"]
+    lines += ["", *imports, ""]
 
     if tools:
         lines += model_lines(called, arguments)
@@ -190,19 +244,33 @@ def scaffold(
             "",
         ]
 
+    if wrapper:
+        lines += [
+            "async def _entrypoint(ctx):",
+            "    session = AgentSession()",
+            f"    await session.start(agent={'build' if needs else name}(), room=ctx.room)",
+            "",
+            "",
+        ]
     lines += [
         f"def {scenario}() -> Case:",
         "    return Case(",
         f"        name={literal(scenario)},",
-        f"        agent={'build' if needs else name},",
-        "        scripted_turns=True,",
     ]
+    if entry or wrapper:
+        lines.append(f"        entrypoint={'_entrypoint' if wrapper else name},")
+    else:
+        lines += [
+            f"        agent={'build' if needs else name},",
+            "        scripted_turns=True,",
+        ]
     if tools:
         lines += effects_lines(selected)
     lines += [
-        "        # What the user says, in seconds from the start.",
         "        speeches=[",
-        '            UserSpeech(start=0.5, end=2.5, transcript="Please help me with this."),',
+        '            Turn("Please help me with this."),'
+        if speech == "Turn"
+        else '            UserSpeech(start=0.5, end=2.5, transcript="Please help me with this."),',
         "        ],",
         "        policy=model,",
         "    )",

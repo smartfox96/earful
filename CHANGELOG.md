@@ -8,6 +8,33 @@ formats have versions of their own
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-04
+
+- Write sequential user turns with `Turn` or `UserSpeech.after_reply`. Set `barge_in`
+  to interrupt a reply during playout. Recording measures each live reply on the virtual
+  clock and reuses it when calibrating later turns.
+- Generate tests from LiveKit and Pipecat entrypoint functions, including Python files
+  with hyphenated names. LiveKit agent classes with their own providers get a session wrapper.
+- The pytest fixture supports `record`, `metamorphic`, `diff`, `cross_check` and search
+  presets. Failing tests save expectation and metamorphic evidence under `.earful/` and
+  save both ledgers and reports for a divergent diff.
+- `earful.bundle/1` minor version 3 freezes and replays failures of `expect/<name>`
+  and `METAMORPHIC/<relation>`. HTML timelines render `http.requested`,
+  `provider.fault_injected`, `realtime.truncated`, `memory.committed`, `app.raised`,
+  `app.config_changed` and `user.transcript_interim`. They also show stalled `run.end`
+  events and expectation verdicts.
+- Use `--quick`, `preset="quick"` or `--earful-preset=quick` for a smaller search schedule.
+  Differential search uses timing boundaries from both implementations and supports
+  seeded random sampling and parallel workers.
+- The virtual clock guards synchronous network sockets, runs `asyncio.to_thread` inline
+  and supplies the UTC date to `date.today()`. Virtual datetimes support Pydantic schemas.
+  Scripted aiohttp routes accept async-iterable bodies. Cases can allow daemon threads
+  and named application errors.
+- LiveKit entrypoints support `prewarm=`, the process executor type, `is_fake_job()`,
+  track publishing and the RPC registration decorator. An agent-level realtime model
+  selects the realtime harness. Pipecat 1.17 `LLMTurnCompletionUserTurnStopStrategy`
+  runs on scripted endpointing. Pipelines with a secondary LLM or TTS are refused.
+
 ## [0.9.1] - 2026-12-03
 
 - On Python 3.10 and 3.11, an exception that Earful's scripted providers or sink raise
@@ -438,7 +465,8 @@ The first release.
 - The formats `earful.ledger/1`, `earful.case/1` and `earful.bundle/1`, each with a
   JSON Schema.
 
-[Unreleased]: https://github.com/smartfox96/earful/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/smartfox96/earful/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/smartfox96/earful/compare/v0.9.1...v1.0.0
 [0.9.1]: https://github.com/smartfox96/earful/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/smartfox96/earful/compare/v0.3.3...v0.9.0
 [0.3.3]: https://github.com/smartfox96/earful/compare/v0.3.1...v0.3.3

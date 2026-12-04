@@ -289,3 +289,70 @@ def test_in_a_repository_with_no_list_of_what_to_leave_out_init_writes_one(here,
     out = init(capsys, "scaffolded:Greeter")[1]
     assert "ignored    .earful/ (.gitignore written)" in out.splitlines()
     assert (here / ".gitignore").read_text() == ".earful/\n"
+
+
+@pytest.mark.parametrize(
+    "filename,reference", [("application.py", "application"), ("my-agent.py", "my-agent.py")]
+)
+def test_init_entrypoint_discovers_the_write_and_runs(
+    here, capsys, monkeypatch, filename, reference
+):
+    monkeypatch.syspath_prepend(str(here))
+    (here / filename).write_text(
+        "from livekit import agents as lk\nfrom scaffolded import SupportAgent\n"
+        "async def entrypoint(ctx: lk.JobContext):\n"
+        "    await lk.AgentSession().start(agent=SupportAgent(), room=ctx.room)\n"
+    )
+    code, _, err = init(
+        capsys, reference + ":entrypoint", "--write", "issue_refund", "-o", "generated.py"
+    )
+    assert code == OK, err
+    result = written(here / "generated.py")
+    scenario = result.entrypoint_scenario()
+    from earful.livekit import Turn
+
+    assert isinstance(scenario.speeches[0], Turn)
+    assert scenario.entrypoint == result.entrypoint
+    assert result.CALL == ("issue_refund", {"order": "example", "amount": 1})
+    run(scenario).assert_contracts(require=result.REQUIRED)
+
+
+def test_init_wraps_an_agent_with_its_own_provider(here, capsys, monkeypatch):
+    monkeypatch.syspath_prepend(str(here))
+    (here / "owned.py").write_text(
+        "from livekit import agents as lk\nclass Assistant(lk.Agent):\n"
+        "    def __init__(self):\n"
+        "        super().__init__(instructions='Help.', llm='openai/gpt-4o-mini')\n"
+    )
+    status, _, err = init(capsys, "owned.py:Assistant")
+    assert status == OK, err
+    module = written(here / "test_assistant.py")
+    assert module.assistant().entrypoint is module._entrypoint
+    run(module.assistant).assert_contracts(require=module.REQUIRED)
+
+
+def test_relative_opening_turn_can_wait_for_or_interrupt_the_greeting():
+    from livekit import agents as lk
+
+    from earful.livekit import Case, ScriptedModel, Turn
+
+    async def entry(ctx):
+        session = lk.AgentSession()
+        await session.start(agent=lk.Agent(instructions="Greet."), room=ctx.room)
+        await session.generate_reply(instructions="Welcome the caller.")
+
+    case = Case(
+        "opening",
+        entrypoint=entry,
+        policy=ScriptedModel().otherwise(say="Welcome to our restaurant."),
+    )
+    prefix = run(case).events
+    origin = next(e["t_us"] for e in prefix if e["kind"] == "user.origin")
+    for kind, turn, offset in [
+        ("playout.started", Turn("Wait.", barge_in=0.3), 300000),
+        ("playout.finished", Turn("Hello."), 800000),
+    ]:
+        anchor = next(e["t_us"] for e in prefix if e["kind"] == kind)
+        case.speeches = [turn]
+        events = run(case).events
+        assert events[0]["data"]["scenario"]["speeches"][0]["start_us"] == anchor - origin + offset

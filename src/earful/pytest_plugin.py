@@ -19,6 +19,9 @@ from .core import bundle, html
 from .core.ledger import write_jsonl
 
 if TYPE_CHECKING:
+    from .core.crosscheck import CrossCheck, Tolerance
+    from .core.diff import DiffResult
+    from .core.metamorphic import MetamorphicReport
     from .core.predicate import Predicate
     from .core.search import Exploration, Plan
     from .core.temporal import Expectation
@@ -93,6 +96,12 @@ class Earful:
         self.spread = spread  # this test run already uses the processors (pytest-xdist)
         self.runs: list[LiveKitResult | PipecatResult] = []
         self.searches: list[Exploration] = []
+        self.metamorphics: list[
+            tuple[str, LiveKitScenario | PipecatScenario, MetamorphicReport]
+        ] = []
+        self.diffs: list[
+            tuple[LiveKitScenario | PipecatScenario, LiveKitScenario | PipecatScenario, DiffResult]
+        ] = []
 
     def run(
         self, scenario: Source, *, data: dict[str, Any] | None = None, seed: int | None = None
@@ -161,13 +170,122 @@ class Earful:
             "stretch_us": stretch_us,
         }
         options.update({name: value for name, value in given.items() if value is not None})
+        workers = self._search_workers(workers)
+        found = adapter.explore(source, workers=workers, **options)
+        self.searches.append(found)
+        return found
+
+    def record(
+        self,
+        scenario: Source,
+        output: Path | str | None = None,
+        *,
+        model: str = "gpt-4o-mini",
+        base_url: str | None = None,
+        api_key: str | None = None,
+        completer: Any = None,
+        claims: Any = None,
+        seed: int | None = None,
+    ) -> Path:
+        """Record the scenario's model replies to a cassette."""
+        adapter, source = _adapters.select(scenario)
+        return adapter.record(
+            source,
+            output,
+            model=model,
+            base_url=base_url,
+            api_key=api_key,
+            completer=completer,
+            claims=claims,
+            seed=seed,
+        )
+
+    def metamorphic(
+        self,
+        scenario: Source,
+        *,
+        data: dict[str, Any] | None = None,
+        seed: int | None = None,
+        relations: Iterable[str] = ("noise-invariance", "retry-idempotency"),
+        shrink: bool = True,
+        max_runs: int | None = None,
+        wait_us: int = 1000000,
+    ) -> MetamorphicReport:
+        """Check the scenario's behavior under each requested transformation."""
+        adapter, source = _adapters.select(scenario)
+        report = adapter.metamorphic(
+            source,
+            data=data,
+            seed=seed,
+            relations=relations,
+            shrink=shrink,
+            max_runs=max_runs,
+            wait_us=wait_us,
+        )
+        self.metamorphics.append((source.name, source, report))
+        return report
+
+    def diff(
+        self,
+        scenario_a: Source,
+        scenario_b: Source,
+        *,
+        data: dict[str, Any] | None = None,
+        seed: int | None = None,
+        aspects: Sequence[str] = ("effects",),
+        variables: Iterable[str] | None = None,
+        faults: Iterable[str] | None = (),
+        fault_profile: str | None = None,
+        max_runs: int | None = None,
+        shrink: bool = True,
+        random: int = 0,
+        workers: int | None = None,
+    ) -> DiffResult:
+        """Search two scenarios for a difference under identical inputs."""
+        adapter_a, a = _adapters.select(scenario_a)
+        adapter_b, b = _adapters.select(scenario_b)
+        if adapter_a is not adapter_b:
+            raise ValueError(
+                "in-process diff requires both scenarios to use the same framework adapter"
+            )
+        workers = self._search_workers(workers)
+        options = {"variables": variables} if variables is not None else {}
+        result = adapter_a.diff(
+            a,
+            b,
+            data=data,
+            seed=seed,
+            aspects=aspects,
+            faults=faults,
+            fault_profile=fault_profile,
+            max_runs=max_runs,
+            shrink=shrink,
+            random=random,
+            workers=workers,
+            **options,
+        )
+        self.diffs.append((a, b, result))
+        return result
+
+    def cross_check(
+        self,
+        scenario: Source,
+        *,
+        data: dict[str, Any] | None = None,
+        seed: int | None = None,
+        runs: int = 3,
+        tolerance: Tolerance | None = None,
+    ) -> CrossCheck:
+        """Compare virtual-clock evidence to runs on the real clock."""
+        adapter, source = _adapters.select(scenario)
+        return adapter.cross_check(source, data=data, seed=seed, runs=runs, tolerance=tolerance)
+
+    def _search_workers(self, workers: int | None) -> int | None:
         if workers is None:
             workers = self.workers  # what the command line says
         if workers is None and self.spread:
             workers = 0  # pytest-xdist already runs a test on each processor
-        found = adapter.explore(source, workers=workers, **options)
-        self.searches.append(found)
-        return found
+        return workers
 
     def keep(
         self,
@@ -209,6 +327,12 @@ class Earful:
             lines.append(f"    ledger  {_shown(ledger)}")
             lines.append(f"    report  {_shown(report)}")
 
+        def save_case(name: str, example: dict[str, Any]) -> None:
+            saved = self.directory / f"{name}.case.json"
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_text(json.dumps(example, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            lines.append(f"    case    {_shown(saved)}")
+
         for number, result in enumerate(self.runs, 1):
             broke = ", ".join(result.report.broken()) or (
                 "nothing" if result.report.valid else "not valid evidence"
@@ -223,14 +347,29 @@ class Earful:
             case = header.get("case", "case")
             for one in found.breaks():
                 name = f"search-{number}.{_slug(case)}.{_slug(str(one.predicate))}"
-                saved = self.directory / f"{name}.case.json"
-                saved.parent.mkdir(parents=True, exist_ok=True)
-                saved.write_text(json.dumps(one.example, indent=2, sort_keys=True) + "\n")
                 lines.append(f"search {number} ({case}) breaks {one.predicate}: {one.what}")
-                lines.append(f"    case    {_shown(saved)}")
+                save_case(name, one.example)
                 ledger = found.runner.ledger(one.example)
                 if ledger is not None:
                     write(name, ledger, expect=found.runner.expect)
+        for number, (reference, scenario, report) in enumerate(self.metamorphics, 1):
+            for finding in report.failures:
+                example = finding.minimal or finding.case
+                if example is not None:
+                    events = scenario.run(example)
+                    case = events[0]["data"].get("case", reference)
+                    name = f"metamorphic-{number}.{_slug(case)}.{_slug(finding.relation)}"
+                    lines.append(f"metamorphic {number} ({case}) breaks {finding.relation}")
+                    save_case(name, example)
+                    write(name, events)
+        for number, (a, b, compared) in enumerate(self.diffs, 1):
+            example = compared.minimal_case or compared.found_case
+            if compared.diverged and example is not None:
+                name = f"diff-{number}"
+                lines.append(f"diff {number} diverged on {', '.join(compared.aspects)}")
+                save_case(name, example)
+                write(name + ".a", a.run(example))
+                write(name + ".b", b.run({**example, "scenario": b.name}))
         return lines
 
 

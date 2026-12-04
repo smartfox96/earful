@@ -155,10 +155,14 @@ def _sets(option: str, value: Any) -> bool:
     return option in ("stt", "vad", "llm", "tts", "tool_handling") or bool(value)
 
 
-def agent_refusal(agent: lk.Agent, session: lk.AgentSession[Any]) -> str | None:
+def agent_refusal(
+    agent: lk.Agent, session: lk.AgentSession[Any], *, entrypoint: bool = False
+) -> str | None:
     """Why the run cannot model ``agent`` on ``session``, or None."""
     name = type(agent).__name__
     for option, why in AGENT_REFUSED.items():
+        if entrypoint and option in ("stt", "vad", "llm", "tts"):
+            continue
         if option not in agent_options():
             continue
         value = seams.agent_option(agent, option)
@@ -166,6 +170,8 @@ def agent_refusal(agent: lk.Agent, session: lk.AgentSession[Any]) -> str | None:
             if option == "llm" and (reason := realtime_provider_refusal(value)):
                 return f"{name} sets its own llm: {reason}"
             return f"{name} sets its own {option}, which {why}"
+    if entrypoint:
+        return None
     held: Mapping[str, Any] = session.options.turn_handling
     for group, value in seams.turn_handling(agent).items():
         if group == "turn_detection":

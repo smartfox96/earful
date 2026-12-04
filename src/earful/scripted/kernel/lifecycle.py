@@ -73,7 +73,7 @@ class _Ending:
         if not declared:
             return None
         nth, offset_us = next(iter(declared.items()))
-        ordered = sorted(self.case.speeches, key=lambda s: s.start_us)
+        ordered = sorted(self.case.timed_speeches, key=lambda s: s.start_us)
         if not 1 <= nth <= len(ordered):
             return None
         speech = ordered[nth - 1]

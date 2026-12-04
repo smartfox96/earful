@@ -15,6 +15,7 @@ from .. import _adapters
 from .._diff_worker import diff_environments
 from ..core import bundle, crosscheck, diff, html, schema, timeline
 from ..core.ledger import write_jsonl
+from ..scripted.scaffold_target import FileTarget, entrypoint_kind
 from .common import BROKEN, NO_VERDICT, OK, Refused, _case, _ledger, _running, _scenario
 
 
@@ -234,15 +235,21 @@ def _named(reference: str) -> Any:
 
 def _init(args: argparse.Namespace) -> int:
     # A livekit-agents agent is a class; a Pipecat bot is the function that sets it up.
-    module, separator, _ = args.agent.partition(":")
-    if separator and not all(
-        part.isidentifier() and not keyword.iskeyword(part) for part in module.split(".")
-    ):
-        raise Refused(f"{module!r} is not a Python module name; use an importable dotted name")
-    if separator and keyword.iskeyword(args.agent.partition(":")[2]):
-        raise Refused("the object name is a Python keyword and cannot appear in an import")
-    named = _named(args.agent)
+    file = FileTarget.read(args.agent)
+    if file is not None:
+        named = file.target
+    else:
+        module, separator, _ = args.agent.partition(":")
+        if separator and not all(
+            part.isidentifier() and not keyword.iskeyword(part) for part in module.split(".")
+        ):
+            raise Refused(f"{module!r} is not a Python module name; use an importable dotted name")
+        if separator and keyword.iskeyword(args.agent.partition(":")[2]):
+            raise Refused("the object name is a Python keyword and cannot appear in an import")
+        named = _named(args.agent)
     bot = named is not None and not inspect.isclass(named) and callable(named)
+    if entrypoint_kind(named) == "livekit-agents":
+        bot = False
     try:
         framework = "pipecat-ai" if bot else "livekit-agents"
         scaffold = _adapters.by_framework(framework).ports.scaffold
@@ -264,7 +271,9 @@ def _init(args: argparse.Namespace) -> int:
 
     if bot and args.scripted_turns:
         raise Refused("--scripted-turns applies to LiveKit agent classes")
-    made = scaffold(args.agent, writes=tuple(args.write))
+    made = scaffold(
+        file or args.agent, writes=tuple(args.write), directory=Path(args.output or ".").parent
+    )
     target: Path = args.output or Path(made.filename)
     if target.exists():
         raise Refused(f"{target} is already there; move it, or name another file with -o")

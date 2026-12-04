@@ -252,6 +252,45 @@ idempotency key your service honours to make that retry safe.
 [`docs/testing.md`](https://github.com/smartfox96/earful/blob/main/docs/testing.md) covers
 the rest.
 
+## Testing an existing entrypoint without refactoring
+
+Start with the function your worker already runs. For a Pipecat pipeline, use its
+file and coroutine name, such as `earful init bot.py:run_bot`.
+
+```bash
+earful init agent:entrypoint -o test_refund.py
+```
+
+In the generated file, describe the conversation and the service your refund tool calls.
+The second turn interrupts the reply 0.4 seconds into playout.
+
+```python
+from earful.livekit import Case, HttpRoute, RecordedModel, Turn
+from agent import entrypoint
+
+
+def refund():
+    return Case(
+        name="refund",
+        entrypoint=entrypoint,
+        http=[HttpRoute("POST", "/refunds", intent="refund", response={"accepted": True})],
+        speeches=[
+            Turn("Refund order A1, please."),
+            Turn("Wait, cancel that refund.", barge_in=0.4, retires=("refund",)),
+        ],
+        policy=RecordedModel("refund.cassette.json"),
+    )
+```
+
+Point the generated tests at `refund`. Record the replies once with your model
+credentials. The quick search then runs locally against the cassette.
+
+```bash
+earful record test_refund:refund
+earful search test_refund:refund --quick
+pytest --earful-preset=quick
+```
+
 ## With a coding assistant
 
 Earful is new, so an assistant such as Claude Code or Cursor has not seen its API and

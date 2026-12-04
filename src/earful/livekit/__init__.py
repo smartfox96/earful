@@ -50,7 +50,7 @@ with _importing("livekit-agents", _lk.__version__):
         run,
     )
     from .harness import Case, Delay, Fault, Intent, InvalidRun, RunResult, run_case
-    from .providers import Claim, Policy, Reply, ToolCall, UserSpeech
+    from .providers import Claim, Policy, Reply, ToolCall, Turn, UserSpeech
     from .scenario import Scenario
     from .sink import ClockedSink
     from .tools import effect_tool, witnessed
@@ -89,6 +89,7 @@ __all__ = [
     "Tolerance",
     "ToolCall",
     "ToolResult",
+    "Turn",
     "UntestedRelease",
     "UserSpeech",
     "WorkersUnavailable",

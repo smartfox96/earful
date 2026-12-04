@@ -55,6 +55,8 @@ def _call_entrypoint(
     ]
     has_varargs = any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params)
     if not has_varargs and len(positional) == 1:
+        if positional[0].name == "runner_args":
+            return entry_fn(runner_args)
         return entry_fn(transport)
     return entry_fn(transport, runner_args)
 
@@ -126,7 +128,7 @@ async def start_entrypoint(
                 ledger,
                 case.policy,
                 errors,
-                case.speeches,
+                case.timed_speeches,
                 run.origin,
                 faults=s.faults,
                 sample_rate=SAMPLE_RATE,

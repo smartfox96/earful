@@ -68,28 +68,23 @@ a defect of the framework, of the application or of the test is decided by a per
   refused before the run.
 - Audio repeated on its way to the output. A word that reaches the output with more audio
   than it was synthesized with makes the run invalid.
-- `earful init` writes a test for a livekit-agents agent class or a Pipecat bot function,
-  and reads the functions a Pipecat bot registers by calling it with `None` for each
-  argument after the model service. A bot that cannot be called so is refused.
+- `earful init` reads LiveKit agent classes, Pipecat bot factories and both frameworks'
+  async entrypoints from module names or Python file paths. Agents with their own providers
+  run through a generated entrypoint. Required factory arguments receive `None`.
+  Entrypoints that use application metadata or startup HTTP may need those inputs in the test.
 
 ## The virtual clock
 
-A run that leaves the clock is invalid: a thread, `asyncio.to_thread`, a socket or a pipe
-the loop waits on, a child process. So an agent whose tools reach a real service cannot
-be run as it is. The tool is declared an effect, or the agent is handed a stand-in.
+During a case, `asyncio.to_thread` runs inline. Synchronous IPv4 and IPv6 socket calls
+that attempt network I/O are blocked and recorded as clock escapes. Declare application
+HTTP routes or stand in for the service. Other work that leaves the clock, including
+child processes, makes the run invalid. A case may explicitly allow daemon threads.
 
-During a virtual run, `datetime.datetime.now()`, `datetime.datetime.utcnow()`,
-`uuid.uuid4()`, and `secrets` (`choice`, `token_bytes`, `token_hex`) are virtualized from
-the virtual clock and seed, so application timestamps and generated identifiers repeat
-deterministically.
-
-Some things are not seen, and the run stays valid:
-
-- A call that blocks the loop, such as `time.sleep` or a synchronous HTTP client. It
-  takes no virtual time.
-- `date.today()`, and a clock function taken from the `time` module before the run.
-  They return real time, so code that measures a wait with one sees no time pass.
-- A thread that was running before the run began, until it wakes the loop.
+`datetime.datetime.now()`, `datetime.datetime.utcnow()` and `datetime.date.today()`
+read virtual time, with the date taken in UTC. UUIDs and supported functions in
+`secrets` use the run seed. A blocking call such as `time.sleep` consumes wall time
+without advancing the virtual clock. Clock functions captured before the run may
+read real time. An existing thread becomes visible when it wakes the loop.
 
 On Python 3.11 a Pipecat run uses `asyncio.wait_for` as Python 3.12 has it. A Pipecat bot
 deployed on 3.11 uses the one from `wait_for2`, which pipecat-ai installs there, and tasks

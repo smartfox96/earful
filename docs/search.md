@@ -63,6 +63,8 @@ The Pipecat adapter shares `seconds_per_letter_us`, `tts_ttfb_us`, `drain_delay_
 `user_speech_timeout_us` and `user_turn_stop_timeout_us`. Its voice accepts
 `tts_word_timestamps` as a boolean. [Pipecat scenarios](pipecat.md)
 
+When a scenario contains relative turns, Earful resolves their start and end times on the virtual clock before scheduling candidates. Workers and saved bundles receive the concrete speech times.
+
 ### Variables
 
 Every time in a case is a **variable**: something that can be moved on its own.

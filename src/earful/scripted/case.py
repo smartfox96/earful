@@ -7,7 +7,7 @@ import itertools
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, get_args
+from typing import Any, cast, get_args
 
 from ..core import case_rules as rules
 from ..core.backend import BackendMode, Effect
@@ -17,7 +17,7 @@ from ..core.context_policy import ContextPolicy
 from ..core.timebase import seconds, to_us
 from .http import HttpRoute, check_http_routes
 from .model import Policy
-from .world import UserSpeech
+from .parties.user import Turn, UserSpeech, check_transcript
 
 
 class InvalidRun(RuntimeError):
@@ -72,7 +72,7 @@ class Application:
 class Case(Application):
     """The scripted inputs shared by every adapter."""
 
-    speeches: list[UserSpeech] = field(default_factory=list)
+    speeches: list[UserSpeech | Turn] = field(default_factory=list)
     policy: Policy = field(default=None)  # type: ignore[assignment]
     intents: list[Intent] = field(default_factory=list)
     # Tool name -> the durable write a call of that tool makes, in place of its body.
@@ -90,6 +90,11 @@ class Case(Application):
     http: list[HttpRoute] = field(default_factory=list)
     allow_daemon_threads: bool = False
     allow_app_errors: tuple[str, ...] = ()
+
+    @property
+    def timed_speeches(self) -> list[UserSpeech]:
+        """The concrete inputs after the adapter resolves relative turns."""
+        return cast("list[UserSpeech]", self.speeches)
 
 
 @dataclass
@@ -127,16 +132,12 @@ def check_case(case: Case) -> None:
     ):
         raise ValueError("tts_synthesis_rate must be a finite positive number")
     for speech in case.speeches:
+        if isinstance(speech, Turn):
+            speech.check()
+            continue
         for name in ("start", "end", "stt_delay"):
             seconds(name, getattr(speech, name))
-        if not isinstance(speech.transcript, str):
-            raise ValueError("speech transcript must be a string")  # noqa: TRY004
-        if speech.expects_reply and not speech.transcript.strip():
-            raise ValueError("expects_reply requires a speech with a transcript")
-        if not isinstance(speech.retires, (list, tuple)) or not all(
-            isinstance(name, str) for name in speech.retires
-        ):
-            raise ValueError("retires must be a sequence of intent names")
+        check_transcript(speech)
     for intent in case.intents:
         if not isinstance(intent.intent, str) or not intent.intent:
             raise ValueError("intent must be a nonempty name")
@@ -146,7 +147,7 @@ def check_case(case: Case) -> None:
             raise ValueError("intent tools must be a sequence of tool names")
         if type(intent.authorized) is not int or intent.authorized < 0:
             raise ValueError("authorized must be a nonnegative integer")
-    ordered = sorted(case.speeches, key=lambda s: s.start)
+    ordered = sorted((s for s in case.speeches if isinstance(s, UserSpeech)), key=lambda s: s.start)
     for speech in ordered:
         if rules.empty_speech(speech.start_us, speech.end_us):
             raise ValueError(
@@ -207,7 +208,7 @@ def check_case(case: Case) -> None:
             )
         late = [
             speech.start
-            for speech in case.speeches
+            for speech in ordered
             if rules.after_hangup(speech.end_us, to_us(case.hangup))
         ]
         if late:
@@ -230,7 +231,7 @@ def check_intent_tools(case: Case, tools: set[str]) -> None:
 def declared_intents(
     explicit: list[Intent],
     effects: dict[str, Effect],
-    speeches: list[UserSpeech],
+    speeches: Sequence[UserSpeech | Turn],
     contracts: dict[str, dict[str, Any]],
     http: Sequence[HttpRoute] = (),
 ) -> list[Intent]:
@@ -252,6 +253,8 @@ def declared_intents(
     for speech in speeches:
         undeclared = sorted(set(speech.retires) - intents.keys())
         if undeclared:
+            if isinstance(speech, Turn):
+                raise ValueError(f"turn retires undeclared intents {undeclared}")
             raise ValueError(f"speech at {speech.start} s retires undeclared intents {undeclared}")
     return list(intents.values())
 

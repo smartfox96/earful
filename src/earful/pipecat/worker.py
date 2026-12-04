@@ -111,7 +111,7 @@ def build_scripted(
     left = context.disconnected
     user = ScriptedUser(
         ledger,
-        case.speeches,
+        case.timed_speeches,
         origin,
         left,
         start_secs=case.vad_start_secs,
@@ -121,7 +121,7 @@ def build_scripted(
     )
     stt = ScriptedSTT(
         ledger,
-        case.speeches,
+        case.timed_speeches,
         origin,
         left,
         trailing_interim=faults.trailing_interim,

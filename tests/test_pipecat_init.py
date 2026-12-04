@@ -129,3 +129,35 @@ def test_a_coroutine_entrypoint_and_an_illegal_module_name_leave_no_output(
         status, _, err = init(capsys, target)
         assert status == REFUSED and reason in err
         assert not list(here.iterdir())
+
+
+@pytest.mark.parametrize(
+    "filename,reference",
+    [("app_bot.py", "app_bot"), ("07-function-calling.py", "07-function-calling")],
+)
+def test_init_pipeline_entrypoint_discovers_the_function_schema(
+    here, capsys, monkeypatch, filename, reference
+):
+    monkeypatch.syspath_prepend(str(here))
+    (here / filename).write_text(
+        "from scaffolded_bots import booking_bot\n"
+        "from pipecat.services.llm_service import LLMService\n"
+        "from pipecat.processors.aggregators.llm_response_universal import (\n"
+        "    LLMContextAggregatorPair)\n"
+        "from pipecat.pipeline.pipeline import Pipeline\n"
+        "from pipecat.pipeline.worker import PipelineWorker\n"
+        "from pipecat.workers.runner import WorkerRunner\n"
+        "async def run_bot(transport, runner_args):\n"
+        "    model = LLMService()\n"
+        "    pair = LLMContextAggregatorPair(booking_bot(model))\n"
+        "    pipeline = Pipeline([transport.input(), pair.user(), model,\n"
+        "                         transport.output(), pair.assistant()])\n"
+        "    await WorkerRunner(handle_sigint=False).run(PipelineWorker(pipeline))\n"
+    )
+    code, _, err = init(capsys, reference + ":run_bot", "--write", "create_reservation")
+    assert code == OK, err
+    module = written(here / "test_run_bot.py")
+    assert module.CALL == ("create_reservation", {"party_size": 1})
+    case = module.run_bot_scenario()
+    assert case.entrypoint is module.run_bot and isinstance(case.speeches[0], pc.Turn)
+    pc.run(case).assert_contracts(require=module.REQUIRED)

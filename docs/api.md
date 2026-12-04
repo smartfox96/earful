@@ -52,6 +52,7 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `Tolerance` | yes | yes | yes |
 | `ToolCall` | | yes | yes |
 | `ToolResult` | | yes | yes |
+| `Turn` | yes | yes | yes |
 | `UntestedRelease` | yes | yes | yes |
 | `UserSpeech` | | yes | yes |
 | `Verdict` | yes | | |
@@ -107,7 +108,7 @@ and every run calls it first.
 | --- | --- | --- |
 | `name` | required | Names the case in the ledger and in messages |
 | `agent` | `None` | Builds the agent under test. Called with no arguments, once for each run: an agent class, or a function that returns an agent. Mutually exclusive with `entrypoint` |
-| `speeches` | `[]` | The scripted user, a list of `UserSpeech` |
+| `speeches` | `[]` | The scripted user, a list of `UserSpeech` or `Turn` |
 | `policy` | `None` | The scripted model: a `ScriptedModel`, or any `Policy` (required to be callable at run time) |
 | `intents` | `[]` | `Intent` declarations. Needed for an intent no effect or HTTP route declares, or to authorize more than one effect |
 | `effects` | `{}` | Tool name to the `Effect` a call of that tool makes in place of its body |
@@ -155,7 +156,7 @@ LiveKit.
 | --- | --- | --- |
 | `name` | required | Names the case in the ledger and in messages |
 | `bot` | `None` | The application. Called once for each run with Earful's model service: it registers its function handlers there and returns the `LLMContext` the bot starts with. Mutually exclusive with `entrypoint` |
-| `speeches` | `[]` | The scripted user |
+| `speeches` | `[]` | A list of `UserSpeech` or `Turn` |
 | `policy` | `None` | The scripted model (required to be callable at run time) |
 | `intents` | `[]` | `Intent` declarations |
 | `effects` | `{}` | Function name to the `Effect` a call of that function makes in its place |
@@ -186,7 +187,7 @@ LiveKit.
 ### `UserSpeech`
 
 One scripted user utterance. `start` and `end` count from the origin, the first audio
-frame the scripted providers receive.
+frame the scripted providers receive. `UserSpeech.after_reply(...)` returns a `Turn` with the same arguments as its constructor.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -197,6 +198,21 @@ frame the scripted providers receive.
 | `expects_reply` | `None` | Whether the turn is owed a response (L1). `None` means yes for a speech with a transcript that is not a backchannel |
 | `backchannel` | `False` | The user acknowledges and does not take the floor |
 | `retires` | `()` | The intents this turn corrects or cancels (A1) |
+
+### `Turn`
+
+Place a user utterance relative to the preceding conversation on the virtual clock.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `transcript` | required | Words the recognizer delivers, or an empty string for noise |
+| `gap` | `0.8` | Seconds after the previous activity settles |
+| `duration` | `None` | Seconds of speech. Earful estimates 0.35 seconds per word with a minimum of 0.8 seconds |
+| `barge_in` | `None` | Seconds from the start of the preceding reply's playout, including an opening greeting |
+| `stt_delay` | `0.2` | Seconds from the end of speech to the final transcript |
+| `expects_reply` | `None` | Whether the agent owes a response, as on `UserSpeech` |
+| `backchannel` | `False` | The speaker acknowledges the agent and lets it keep the floor |
+| `retires` | `()` | Intent names this turn corrects or cancels |
 
 ### `Intent`
 
@@ -1030,9 +1046,11 @@ prints.
 
 ### `earful init`
 
-`earful init AGENT` writes a first test for a livekit-agents agent, named as
-`module:Class`, or for a Pipecat bot, named as `module:function`: the function that
-registers the bot's functions on its model service and returns its `LLMContext`.
+`earful init AGENT` reads a LiveKit agent class, a synchronous Pipecat bot factory,
+or either framework's async entrypoint. Name the object as `module:target` or
+`path/to/file.py:target`. Filenames may contain hyphens. Earful starts an entrypoint
+on the virtual clock to discover its tools. For a LiveKit agent that supplies its own
+providers, the generated test wraps the class in an `entrypoint=` session.
 
 | Option | Meaning |
 | --- | --- |
@@ -1209,6 +1227,15 @@ class Earful:
         metamorphic=False,
         preset=None,
     ): ...
+    def record(self, scenario, output=None, *, model="gpt-4o-mini", base_url=None,
+               api_key=None, completer=None, claims=None, seed=None): ...
+    def metamorphic(self, scenario, *, data=None, seed=None,
+                    relations=("noise-invariance", "retry-idempotency"),
+                    shrink=True, max_runs=None, wait_us=1000000): ...
+    def diff(self, scenario_a, scenario_b, *, data=None, seed=None, aspects=("effects",),
+             variables=None, faults=(), fault_profile=None, max_runs=None, shrink=True,
+             random=0, workers=None): ...
+    def cross_check(self, scenario, *, data=None, seed=None, runs=3, tolerance=None): ...
     def keep(self, found, rule, directory=None, *, repeats=3): ...
     def replay(self, directory, *, repeats=3): ...
 ```
@@ -1218,4 +1245,6 @@ Each takes what the adapter's function of that name takes and returns what it re
 it uses the number `--earful-workers` gives, or the adapter's default, and searches in the
 test's process when pytest-xdist has spread the test run over the processors. `keep`
 without a directory writes the bundle under the test's evidence directory. When the test fails, the fixture writes the ledger and the report of each run
-and of each broken rule's example there.
+and of each broken rule's example there. A failed metamorphic check writes the reduced
+case (or the first failing case) with its ledger and report. A diverging diff writes the
+shared case and separate ledgers and reports for the two implementations.

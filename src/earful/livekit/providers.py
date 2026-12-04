@@ -27,7 +27,7 @@ from ..scripted.provider_errors import (
     stop_recording_errors,
 )
 from ..scripted.voice import StampTable, letters
-from ..scripted.world import UserSpeech, WorldOrigin, vad_segments
+from ..scripted.world import Turn, UserSpeech, WorldOrigin, vad_segments
 from . import seams
 from .memory import EXTRA, Handles, Memory, node_agent, serving
 from .seams import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions, summarize_item
@@ -236,6 +236,7 @@ __all__ = [
     "ScriptedLLM",
     "StampTable",
     "ToolCall",
+    "Turn",
     "UserSpeech",
     "WorldOrigin",
     "_unserved",

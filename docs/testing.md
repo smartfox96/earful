@@ -87,6 +87,16 @@ For a three-second availability lookup, pass
 `contracts={"L1": {"tool_wait_us": {"look_up_availability": 3_000_000}}}` to `Case`.
 The allowance starts at the tool's finish check and applies only in a round that called it.
 
+Write `speeches=[Turn("Hello."), UserSpeech.after_reply("What happens next?")]`
+to let the agent finish each reply. Both forms accept `gap=`, `duration=` and
+`barge_in=`. For example, `Turn("Wait.", barge_in=0.4)` starts 0.4 seconds into
+the reply. For an opening interruption the agent must speak first. If a later turn
+gets no spoken reply, Earful waits for the previous activity to settle.
+
+During `earful record`, Earful runs each prefix with the live recording policy to
+measure its playout. The recording reuses replies to contexts it has already seen.
+Replay and search can use the saved cassette offline.
+
 ## 2. The model
 
 The model is scripted. A reply depends only on the context the framework shows the
@@ -515,7 +525,7 @@ earful report failures/lk-1.9.1.booking.A3-rule -o report.html
 
 | Command | Does |
 | --- | --- |
-| `earful init AGENT` | Writes a first conversation test requiring L1. Use an importable `module:Class` for LiveKit, or `module:function` for Pipecat. Setup lists the tools it can see. Declare durable writes by name with `--write TOOL` (repeatable) to generate a write and retry test requiring A2, A3 and L1. Required constructor or bot arguments receive `None`; setup refuses a factory that cannot run this way. Use `-o FILE` to choose the destination. |
+| `earful init AGENT` | Writes a first conversation test requiring L1. Pass a class, factory or async entrypoint as `module:name` or `path/to/file.py:name`. Setup lists the tools it can see. Declare durable writes by name with `--write TOOL` (repeatable) to generate a write and retry test requiring A2, A3 and L1. Required constructor or bot arguments receive `None`; setup refuses a factory that cannot run this way. Use `-o FILE` to choose the destination. |
 | `earful check LEDGER...` | Prints the verdicts for recorded ledgers. `--measures` adds what each verdict measured, `--json` prints one report per line |
 | `earful run SCENARIO` | Runs a scenario once and prints its verdicts. `--case FILE` runs a saved case, `--ledger FILE` writes the ledger |
 | `earful search SCENARIO` | Searches a scenario, in one worker process per processor unless `--workers` says otherwise. Where worker processes cannot be started, as in some sandboxes and containers, it says so and searches in its own process; with `--workers N` given it refuses. `--keep CONTRACT/RULE --out DIR` writes a bundle for a rule that broke, in a directory of `DIR` named after the framework release, the scenario's function and the rule: `lk-1.8.12.booking.A3-rule` on livekit-agents, `pc-1.16.0.booking.A3-rule` on pipecat-ai. `--variables`, `--faults`, `--fault-profile` (`backend`, `providers`, `lifecycle`, `all`), `--metamorphic`, `--pairs`, `--profiles`, `--no-words` and `--no-windows` narrow or widen the search. It prints how many cases it is about to run on standard error, and `--max-runs N` stops it after N runs: a search cut short is incomplete and exits 3 unless a rule broke. With `--no-windows` a rule that breaks only at single instants counts as broken, and the output names the rules that were not measured |

@@ -704,7 +704,7 @@ def test_each_table_of_fields_on_the_api_page_is_the_class_as_the_code_defines_i
             default = "required" if default is None else _FACTORIES.get(default, default)
             assert said[name] == default, f"{heading}: {name}"
         tables += 1
-    assert tables == 13
+    assert tables == 14
 
 
 def test_each_table_of_attributes_on_the_api_page_names_what_the_class_has():

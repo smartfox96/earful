@@ -40,7 +40,7 @@ with _importing("pipecat-ai", _pc.__version__):
         user_said,
     )
     from ..scripted.releases import UntestedRelease
-    from ..scripted.world import UserSpeech
+    from ..scripted.world import Turn, UserSpeech
     from .api import (
         WorkersUnavailable,
         cross_check,
@@ -90,6 +90,7 @@ __all__ = [
     "Tolerance",
     "ToolCall",
     "ToolResult",
+    "Turn",
     "UntestedRelease",
     "UserSpeech",
     "WorkersUnavailable",

@@ -26,6 +26,7 @@ from .scripted.cassette import CassetteRecorder, RecordedModel
 from .scripted.http import HttpRequest, HttpRoute
 from .scripted.playbook import NoRule
 from .scripted.releases import UntestedRelease
+from .scripted.world import Turn
 
 
 def metamorphic(source: Any, run: Any = None, **kwargs: Any) -> MetamorphicReport:
@@ -66,6 +67,7 @@ __all__ = [
     "Replay",
     "Report",
     "Tolerance",
+    "Turn",
     "UntestedRelease",
     "Verdict",
     "__version__",

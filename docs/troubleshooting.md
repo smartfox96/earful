@@ -631,8 +631,9 @@ earful: CannotBeBuilt() raised RuntimeError: no configuration. `earful init` bui
 ```
 
 `earful init` builds the agent to read its tools, with `None` for each argument its
-constructor requires. If that raises, it reads the tools from the class and says so in
-its output. The last message is for a constructor that requires no argument and raises.
+constructor requires. A constructor that raises needs suitable setup in your test.
+For an application that builds its own agent, pass its async entrypoint to `earful init`.
+Use `path/to/my-agent.py:entrypoint` when the filename contains a hyphen.
 
 ```text
 earful: `earful init` cannot write a call of the tool 'redeem': it has no value for the argument 'voucher.code' that the tool accepts (String should match pattern '^[A-Z]{3}-[0-9]{4}$')
