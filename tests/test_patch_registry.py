@@ -52,6 +52,10 @@ EXEMPT = {
     ("scripted/provider_errors.py", "_record"): "marks an exception a scripted party raised, "
     "for the loop's handler, which runs in another context and may run after the run",
     ("scripted/scaffold_target.py", "read"): "a module loaded stays loaded, as an import does",
+    (
+        "scripted/scenario.py",
+        "_isolated_init",
+    ): "gives a fresh spawned worker the parent's import path",
     ("pytest_plugin.py", "earful"): "pytest gives a plugin the item's stash to keep state in",
     ("pytest_plugin.py", "pytest_runtest_makereport"): "pytest gives the hook the report to fill",
 }

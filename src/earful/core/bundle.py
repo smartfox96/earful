@@ -111,6 +111,7 @@ def capture(
     environment: dict[str, str] | None = None,
     scenario_digest: str = "",
     expect: Sequence[Expectation] = (),
+    confirm: Run | None = None,
 ) -> dict[str, Any]:
     """Reduce a failing ``case``, write the bundle to ``directory`` and return its manifest."""
     check_bundle_predicate(predicate)
@@ -138,17 +139,31 @@ def capture(
             shrunk = shrink(case, runner, predicate, author=author, max_runs=max_runs)
         found_events = runner.ledger(case)
     not_kept = "a case that does not repeat is not kept as a bundle"
-    if found_events is None or ledger_hash(found_events) != runner.outcome(case).hash:
-        raise ValueError(
-            f"the case as found did not give the ledger that broke {predicate} when it was "
-            f"run again; {not_kept}"
-        )
-    if (relation or exp is not None) and any(
-        ledger_hash(runner.run(case)) != ledger_hash(found_events) for _ in range(repeats)
-    ):
-        raise ValueError(f"the original case did not repeat; {not_kept}")
-    runs = [runner.run(shrunk.case) for _ in range(repeats)]
-    reduced = runner.outcome(shrunk.case).hash  # of the run the reduction judged
+    reduced: str | None
+    if confirm is not None:
+        found_events = confirm(case)
+        if not check(found_events).valid:
+            raise ValueError(
+                f"the case as found was not valid evidence in a fresh process; {not_kept}"
+            )
+        if (relation or exp is not None) and any(
+            ledger_hash(confirm(case)) != ledger_hash(found_events) for _ in range(repeats - 1)
+        ):
+            raise ValueError(f"the original case did not repeat; {not_kept}")
+        runs = [confirm(shrunk.case) for _ in range(repeats)]
+        reduced = ledger_hash(runs[0])
+    else:
+        if found_events is None or ledger_hash(found_events) != runner.outcome(case).hash:
+            raise ValueError(
+                f"the case as found did not give the ledger that broke {predicate} when it was "
+                f"run again; {not_kept}"
+            )
+        if (relation or exp is not None) and any(
+            ledger_hash(runner.run(case)) != ledger_hash(found_events) for _ in range(repeats)
+        ):
+            raise ValueError(f"the original case did not repeat; {not_kept}")
+        runs = [runner.run(shrunk.case) for _ in range(repeats)]
+        reduced = runner.outcome(shrunk.case).hash  # of the run the reduction judged
     same = sum(ledger_hash(events) == reduced for events in runs)
     if same != repeats:
         raise ValueError(
@@ -156,6 +171,12 @@ def capture(
             f"{repeats} runs made after the reduction; {not_kept}"
         )
     minimal_events = runs[0]
+    if confirm is not None and not relation and exp is None:
+        report = check(minimal_events)
+        if not report.valid or predicate not in failures(report):
+            raise ValueError(
+                f"the reduced case did not break {predicate} in a fresh process; {not_kept}"
+            )
     header = minimal_events[0]["data"]
     minor = 2 if header["framework"].get("support") == "untested" else 1
     if relation:

@@ -2322,3 +2322,73 @@ def test_quick_preset_places_exact_boundaries_and_keeps_single_faults():
     assert explicit.offsets_us == (15,)
     with pytest.raises(ValueError, match="unknown preset"):
         explore(author, lambda _: pytest.fail("ran before validation"), preset="shortest")
+
+
+def test_confirm_failures_keeps_real_failures_and_clears_process_state_artifacts():
+    from earful.core.search import confirm_failures
+
+    calls = [0]
+
+    def polluted(case):
+        calls[0] += 1
+        # Simulate run #1 passing and later in-process runs failing due to stale state.
+        return answers(lambda _: calls[0] > 1)(case)
+
+    found = explore(a_case(BOOK, WINDOW), polluted, variables=("speech.position",), words=False)
+    assert A2 in found.predicates()
+
+    # In a fresh process every case passes: the spurious failure is cleared.
+    fresh_calls = []
+
+    def fresh_passing(case):
+        fresh_calls.append(case)
+        return answers(lambda _: False)(case)
+
+    confirm_failures(found, fresh_passing)
+    assert fresh_calls and A2 not in found.predicates()
+    assert found.runner.by_purpose["confirm"] == len(fresh_calls)
+
+    # A real failure still fails in a fresh process and keeps its fresh ledger.
+    real = explore(
+        a_case(BOOK, WINDOW), answers(INTERRUPTS), variables=("speech.position",), words=False
+    )
+    assert A2 in real.predicates()
+    confirmed_cases = []
+
+    def fresh_failing(case):
+        confirmed_cases.append(case)
+        return answers(INTERRUPTS)(case)
+
+    confirm_failures(real, fresh_failing)
+    assert confirmed_cases and A2 in real.predicates()
+
+
+def test_capture_with_fresh_process_confirmation_records_and_checks_fresh_ledgers(tmp_path):
+    # Warm runner fails on shrinking; fresh confirm runner reproduces consistently.
+    confirmed = []
+
+    def confirm_failing(case):
+        confirmed.append(case)
+        return answers(INTERRUPTS)(case)
+
+    manifest = bundle.capture(
+        tmp_path / "ok",
+        a_case(BOOK, WINDOW),
+        answers(INTERRUPTS),
+        A2,
+        repeats=2,
+        confirm=confirm_failing,
+    )
+    assert len(confirmed) == 3  # 1 original + 2 minimal repeats
+    assert manifest["replay"] == {"repeats": 2, "distinct_hashes": 1}
+
+    # If the reduced case passes in a fresh process, capture refuses to keep it.
+    with pytest.raises(ValueError, match="did not break A2/rule in a fresh process"):
+        bundle.capture(
+            tmp_path / "spurious",
+            a_case(BOOK, WINDOW),
+            answers(INTERRUPTS),
+            A2,
+            repeats=2,
+            confirm=answers(lambda _: False),
+        )

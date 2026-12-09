@@ -33,6 +33,7 @@ def _end(end: str, unjudged: str | None) -> str:
 _PURPOSES = {
     "read": "to find where to put things",
     "cases": "for the cases",
+    "confirm": "to confirm failures in a fresh process",
     "measure": "to measure the failures",
     "examples": "to read an example of each",
     "other": "for other reads",

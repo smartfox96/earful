@@ -744,6 +744,14 @@ Read `result.events` directly to check requests and writes in a failing run.
 For example, select records whose `kind` is `http.requested`, then compare their
 tool ordinals with `effect.requested` and `effect.committed`.
 
+**Process isolation during search, keep and replay.** During a search, worker processes are
+reused across candidates for speed. Before a search reports a failure on an importable
+scenario, Earful confirms the failing case in a fresh spawned process so that cross-run
+process state (such as a module-level `aiohttp.ClientSession` bound to an earlier event loop
+or per-process entropy drawn at import) does not produce a false failure. Kept bundles
+(`keep`, `--keep`) and replays (`replay`) likewise confirm each run in a fresh spawned
+process unless `EARFUL_WORKERS=0` (or `workers=0` on `explore`) is set.
+
 ### Recording and replaying model replies
 
 Use `earful record SCENARIO` to record one conversation with the live model and then run it offline with a

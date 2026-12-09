@@ -142,7 +142,7 @@ def explore(
             raise ValueError(f"{name} is a number of microseconds, at least {least}; got {value!r}")
     runner = Runner(run, expect=expect)
     runner.purpose = "read"
-    events = runner.ledger(case)
+    events = runner.ledgers([case], each)[0]
     original = runner.outcome(case)
     if events is None:
         raise ValueError(f"the case as given cannot be searched: {original.reason}")

@@ -138,6 +138,13 @@ class Runner:
         """Whether the outcome of ``case`` is known, so that asking for it runs nothing."""
         return cases.canonical(case) in self._seen
 
+    def record(self, case: cases.Case, outcome: Outcome, events: list[Event] | None) -> None:
+        """Store a confirmed outcome and ledger for ``case`` under the current purpose."""
+        key = cases.canonical(case)
+        self._seen[key] = outcome
+        self._ledgers[key] = events
+        self._counted()
+
     def many(self, wanted: list[cases.Case], each: Each = map) -> list[Outcome]:
         keys = [cases.canonical(case) for case in wanted]
         todo = {key: case for key, case in zip(keys, wanted) if key not in self._seen}

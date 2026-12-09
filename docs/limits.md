@@ -97,6 +97,15 @@ and every read that is not.
 A run that deadlocks with nothing scheduled is ended after 60 real seconds. A run whose
 code blocks the thread is not ended.
 
+**Process reuse vs fresh processes.** A search reuses worker processes across bulk candidates
+and confirms every reported failure, kept bundle and replay run in a fresh spawned process
+when the scenario is importable (unless `EARFUL_WORKERS=0` or `workers=0` is set). Application
+code that creates an `aiohttp.ClientSession` once at import binds it to the first run's event
+loop and can fail subsequent runs in the same process; construct HTTP sessions inside the run
+or entrypoint (or use LiveKit's `http_context.http_session()`). Application code that draws
+entropy once at import and once per run through the same source only matches run-for-run in a
+fresh process.
+
 ## Tools and side effects
 
 - A1, A2 and A3 see a write only if it reaches Earful's backend, through `effect` or a

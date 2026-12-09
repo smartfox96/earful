@@ -1,6 +1,7 @@
 """The boundary scheduler: put each moment a scenario controls just before, at and just
 after every moment the system under test changes state, and check each run."""
 
+from .confirm import confirm_failures
 from .coverage import Break, Exploration, NotJudged, Plan, Tried, Unread
 from .faults import Faulted, faulted_versions
 from .placer import (
@@ -67,6 +68,7 @@ __all__ = [
     "attempt",
     "candidates",
     "check_arguments",
+    "confirm_failures",
     "default_workers",
     "delay_handles",
     "evaluate",

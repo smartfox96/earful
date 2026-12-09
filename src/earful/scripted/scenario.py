@@ -10,6 +10,7 @@ import math
 import multiprocessing
 import platform
 import re
+import sys
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -308,6 +309,61 @@ def pool(workers: int | None = None) -> ProcessPoolExecutor:
         mp_context=multiprocessing.get_context("spawn"),
         initializer=quiet_worker,
     )
+
+
+def _isolated_init(paths: tuple[str, ...]) -> None:
+    """Initialise a fresh spawned process with the parent's import path and quiet warnings."""
+    quiet_worker()
+    for entry in reversed(paths):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
+
+
+def run_isolated(
+    run_in_worker: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    data: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Run ``data`` once in its own fresh spawned Python process, so module-level state
+    (such as an aiohttp ClientSession or per-process entropy) starts clean."""
+    ctx = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(
+        max_workers=1,
+        mp_context=ctx,
+        initializer=_isolated_init,
+        initargs=(tuple(sys.path),),
+    ) as one:
+        return one.submit(run_in_worker, data).result()
+
+
+def is_unchanged_import(reference: str | None) -> bool:
+    """Whether ``reference`` currently resolves to the top-level function it names (False if
+    inline or monkeypatched in this process to a local function)."""
+    if not reference or reference == INLINE:
+        return False
+    try:
+        return reference_of(resolve(reference)) == reference
+    except ValueError:
+        return False
+
+
+def isolated_runner(
+    reference: str | None,
+    run_in_worker: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    fallback: Callable[[dict[str, Any]], list[dict[str, Any]]],
+) -> Callable[[dict[str, Any]], list[dict[str, Any]]] | None:
+    """A runner that executes each case in a fresh spawned process, or None when the scenario
+    cannot run cleanly in another process."""
+    if not is_unchanged_import(reference):
+        return None
+    from concurrent.futures.process import BrokenProcessPool
+
+    def run_one(data: dict[str, Any]) -> list[dict[str, Any]]:
+        try:
+            return run_isolated(run_in_worker, data)
+        except (OSError, NotImplementedError, BrokenProcessPool):
+            return fallback(data)
+
+    return run_one
 
 
 def environment(versions: dict[str, str]) -> dict[str, str]:

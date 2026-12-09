@@ -167,3 +167,28 @@ def test_a1_cannot_judge_an_http_write_tied_with_a_retirement_only_for_an_unorde
         verdicts = a1.check(View(tied), policy.A1()).verdicts
         codes = [f.code for v in verdicts for f in v.findings if f.code]
         assert codes == ([code] if code else []), client
+
+
+def test_module_level_aiohttp_session_is_confirmed_kept_and_replayed_in_fresh_processes(
+    monkeypatch, tmp_path
+):
+    """D24: an application holding a module-level aiohttp session fails on a second run in the
+    same process, so reported search failures, kept bundles and replays run in fresh spawned
+    processes."""
+    from earful.livekit import explore, keep, replay
+
+    monkeypatch.delenv("EARFUL_WORKERS", raising=False)
+    narrow = {"variables": (), "faults": ("backend.error",), "words": False}
+
+    # Healthy app: search does not falsely report A2/outside-backend from reused-process state.
+    healthy = explore("twice.livekit_http_module_session:healthy_module_session", **narrow)
+    assert healthy.predicates() == []
+
+    # Broken app: real A3/rule failure is confirmed in a fresh process, kept, and replayed cleanly.
+    broken = explore("twice.livekit_http_module_session:broken_module_session", **narrow)
+    assert any(str(p) == "A3/rule" for p in broken.predicates())
+    assert broken.runner.by_purpose.get("confirm", 0) >= 1
+
+    kept = keep(broken, "A3/rule", tmp_path / "kept", repeats=2)
+    again = replay(kept, repeats=2)
+    assert again.reproduced and again.repeatable and again.identical
