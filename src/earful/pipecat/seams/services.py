@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 from collections.abc import Awaitable, Callable
+from functools import cache
 from typing import Any
 
 from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
@@ -13,9 +16,16 @@ from pipecat.processors.aggregators.llm_context import NOT_GIVEN
 from pipecat.services.llm_service import LLMService
 from pipecat.services.tts_service import TTSService
 
+from ...core.search import CaseRefused
+from ...scripted import patches
 from ...scripted.parties.model import ToolSpec
 
 PRIVATE = ("_functions", "_sync_registered_tool_handlers")
+
+
+def keep_log_activation(logger: Any) -> None:
+    """Put loguru's per-module switches back as they are now when the patch scope closes."""
+    patches.keep(logger._core, "activation_list", "activation_none", "enabled")
 
 
 def tts_text_transforms(tts: Any) -> list[tuple[Any, Any]]:
@@ -24,61 +34,54 @@ def tts_text_transforms(tts: Any) -> list[tuple[Any, Any]]:
 
 
 def copy_llm_functions(src: LLMService, dst: LLMService) -> None:
-    """Transfer user-registered function entries from ``src`` onto ``dst``."""
-    src_funcs = getattr(src, "_functions", {})
-    src_cancel = cancel_tools(src)
-    dst_funcs = registered(dst)
-    for name, item in src_funcs.items():
-        if name in src_cancel:
-            continue
-        dst_funcs[name] = item
+    """Give ``dst`` the functions the application registered on ``src``, for the run."""
+    cancel = cancel_tools(src)
+    functions = registered(dst)
+    for name, item in registered(src).items():
+        if name not in cancel:
+            patches.setitem(functions, name, item)
+
+
+@cache
+def _public_methods(base: type) -> tuple[str, ...]:
+    return tuple(
+        name
+        for name in dir(base)
+        if not name.startswith("_") and inspect.isfunction(inspect.getattr_static(base, name))
+    )
+
+
+def _forward(app: object, target: object, base: type) -> None:
+    for name in _public_methods(base):
+        patches.setattr(app, name, getattr(target, name))
 
 
 def forward_llm_methods(app_llm: LLMService, target_llm: LLMService) -> None:
-    """Forward dynamic tool and frame operations on the app's LLM reference to ``target_llm``."""
-    app_llm.register_function = target_llm.register_function  # type: ignore[method-assign]
-    app_llm.unregister_function = target_llm.unregister_function  # type: ignore[method-assign]
-    app_llm.register_direct_function = target_llm.register_direct_function  # type: ignore[method-assign]
-    app_llm.has_function = target_llm.has_function  # type: ignore[method-assign]
-    app_llm.push_frame = target_llm.push_frame  # type: ignore[method-assign]
-    app_llm.queue_frame = target_llm.queue_frame  # type: ignore[method-assign]
-    app_llm.add_event_handler = target_llm.add_event_handler  # type: ignore[method-assign]
+    """For the run, every public ``LLMService`` method called on the application's model
+    service reaches ``target_llm``: registration, frames, events and side inferences."""
+    _forward(app_llm, target_llm, LLMService)
 
 
 def forward_tts_methods(app_tts: TTSService, target_tts: TTSService) -> None:
-    """Forward direct frame/transformer calls on the app's TTS reference to ``target_tts``."""
-    app_tts.push_frame = target_tts.push_frame  # type: ignore[method-assign]
-    app_tts.queue_frame = target_tts.queue_frame  # type: ignore[method-assign]
-    app_tts.add_text_transformer = target_tts.add_text_transformer  # type: ignore[method-assign]
-    app_tts.add_event_handler = target_tts.add_event_handler  # type: ignore[method-assign]
+    """For the run, every public ``TTSService`` method called on the application's voice
+    reaches ``target_tts``."""
+    _forward(app_tts, target_tts, TTSService)
 
 
 def wrap_tool_registration(service: LLMService, on_change: Callable[[], None]) -> None:
-    """Wrap dynamic tool registration/unregistration on ``service`` to invoke ``on_change``."""
-    orig_reg = service.register_function
-    orig_direct = service.register_direct_function
-    orig_unreg = getattr(service, "unregister_function", None)
+    """For the run, call ``on_change`` after each registration change on ``service``."""
 
-    def register_function(*args: Any, **kwargs: Any) -> Any:
-        res = orig_reg(*args, **kwargs)
-        on_change()
-        return res
-
-    def register_direct_function(*args: Any, **kwargs: Any) -> Any:
-        res = orig_direct(*args, **kwargs)
-        on_change()
-        return res
-
-    service.register_function = register_function  # type: ignore[method-assign]
-    service.register_direct_function = register_direct_function  # type: ignore[method-assign]
-    if callable(orig_unreg):
-
-        def unregister_function(*args: Any, **kwargs: Any) -> Any:
-            res = orig_unreg(*args, **kwargs)
+    def then_notify(method: Callable[..., Any]) -> Callable[..., Any]:
+        def changed(*args: Any, **kwargs: Any) -> Any:
+            result = method(*args, **kwargs)
             on_change()
-            return res
+            return result
 
-        service.unregister_function = unregister_function  # type: ignore[method-assign]
+        return changed
+
+    for name in ("register_function", "register_direct_function", "unregister_function"):
+        if callable(getattr(service, name, None)):
+            patches.wrap(service, name, then_notify)
 
 
 def is_realtime_llm(processor: object) -> bool:
@@ -105,35 +108,85 @@ def realtime_turn_detection_disabled(service: Any) -> bool:
     return bool(fn()) if callable(fn) else False
 
 
+# The function-call settings an ``LLMService`` keeps, and which run its handlers.
+_LLM_SETTINGS = {
+    "function_call_timeout_secs": "_function_call_timeout_secs",
+    "run_in_parallel": "_run_in_parallel",
+    "group_parallel_tools": "_group_parallel_tools",
+    "enable_async_tool_cancellation": "_enable_async_tool_cancellation",
+}
+
+
+def carry_llm_settings(app_llm: LLMService, model: LLMService) -> dict[str, Any]:
+    """Give ``model`` the function-call settings of ``app_llm`` for the run. Returns those
+    the application set to other than the model's own, by their constructor names."""
+    carried = {}
+    for name, held in _LLM_SETTINGS.items():
+        value = service_member(app_llm, held)
+        if value != service_member(model, held):
+            patches.setattr(model, held, value)
+            carried[f"llm.{name}"] = value
+    return carried
+
+
+def gives_word_times(tts: TTSService) -> bool:
+    """Whether a voice says when each word starts (``push_text_frames=False``)."""
+    return not service_member(tts, "_push_text_frames")
+
+
+def give_word_times(tts: TTSService) -> None:
+    """Make Earful's voice push its text by word times, as the application's does."""
+    patches.setattr(tts, "_push_text_frames", False)
+
+
+def keep_state(service: Any) -> None:
+    """Put back every attribute of ``service`` as it is now when the run ends: Pipecat keeps
+    a running service's state on it, and the application may run the service again."""
+    patches.keep(service, *vars(service))
+
+
+def ensure_fresh_loop(service: Any) -> None:
+    """Refuse a Pipecat processor whose asyncio queues/events already bound to another loop."""
+    current = asyncio.get_running_loop()
+    for attr in vars(service).values():
+        bound = getattr(attr, "_loop", None)
+        if bound is not None and bound is not current:
+            name = type(service).__name__
+            raise CaseRefused(
+                f"{name} was reused across runs on a different event loop; "
+                "construct Pipecat realtime services inside the entrypoint"
+            )
+
+
 def attach_realtime_transport(
     service: Any,
     connect_fn: Callable[[], Awaitable[None]],
     disconnect_fn: Callable[[], Awaitable[None]],
 ) -> None:
     """Replace WebSocket ``_connect`` and ``_disconnect`` on ``OpenAIRealtimeLLMService``."""
-    service._connect = connect_fn
-    service._disconnect = disconnect_fn
+    patches.setattr(service, "_connect", connect_fn)
+    patches.setattr(service, "_disconnect", disconnect_fn)
 
 
 def install_realtime_websocket(service: Any, ws: Any) -> None:
     """Bind an in-memory WebSocket onto ``OpenAIRealtimeLLMService`` and start its receive task."""
-    service._websocket = ws
-    service._receive_task = service.create_task(service._receive_task_handler())
+    patches.setattr(service, "_websocket", ws)
+    patches.setattr(service, "_receive_task", service.create_task(service._receive_task_handler()))
 
 
 async def teardown_realtime_websocket(service: Any) -> None:
     """Cleanly stop an in-memory WebSocket and receive task on ``OpenAIRealtimeLLMService``."""
-    service._disconnecting = True
-    service._api_session_ready = False
+    patches.setattr(service, "_disconnecting", True)
+    patches.setattr(service, "_api_session_ready", False)
     ws = getattr(service, "_websocket", None)
-    service._websocket = None
+    patches.setattr(service, "_websocket", None)
     if ws is not None:
         await ws.close()
     task = getattr(service, "_receive_task", None)
-    service._receive_task = None
+    patches.setattr(service, "_receive_task", None)
     if task is not None:
         await service.cancel_task(task, timeout=1.0)
-    service._disconnecting = False
+    patches.setattr(service, "_disconnecting", False)
 
 
 def service_model(service: object) -> str | None:

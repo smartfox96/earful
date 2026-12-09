@@ -10,7 +10,7 @@ from .view import View
 def check(view: View, policy: policies.A1) -> ContractResult:
     verdicts = []
     for speech in view.delivered:
-        for intent in speech.retires:
+        for intent in dict.fromkeys(speech.retires):
             point = speech.delivery
             instance = {"speech": speech.index, "intent": intent}
             effects = [e for e in view.effects.values() if e.intent == intent]
@@ -26,6 +26,30 @@ def check(view: View, policy: policies.A1) -> ContractResult:
                             (
                                 "outside-backend",
                                 "the intent's tool was called and nothing reached the backend",
+                            )
+                        ],
+                    )
+                )
+                continue
+            tied = [
+                e.requested
+                for e in effects
+                if e.requested["t_us"] == point["t_us"] and view.write_order_unknown(e)
+            ]
+            if tied:
+                verdicts.append(
+                    verdict(
+                        "A1",
+                        instance,
+                        f"cannot tell whether {intent!r} was written after the retirement",
+                        events=[point, *tied],
+                        missing=[
+                            (
+                                "http-write-order",
+                                (
+                                    "an HTTP write in the instant of the retirement, from a "
+                                    "client whose writes do not order as its caller's step"
+                                ),
                             )
                         ],
                     )

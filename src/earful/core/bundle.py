@@ -18,13 +18,14 @@ from . import case as cases
 from .bundle_relation import divergence, framework_of, reduce_variant, replay_pair
 from .checker import CONTRACTS, FAIL, PASS, check
 from .checker.report import RULES, parse_rule
+from .fault_targets import fault_targets
 from .ledger import LAST_READER, ledger_hash, read_jsonl, write_jsonl
 from .ledger import SCHEMA as LEDGER
 from .metamorphic import RELATIONS
 from .predicate import ExpectationPredicate, Predicate, details_of, failures
 from .reduce import Reduced
 from .schema import validate as ledger_errors
-from .search import Run, Runner, judged
+from .search import CaseRefused, Outcome, Run, Runner, judged
 from .shrink import Shrunk, shrink
 from .temporal import Expectation
 
@@ -111,6 +112,7 @@ def capture(
     environment: dict[str, str] | None = None,
     scenario_digest: str = "",
     expect: Sequence[Expectation] = (),
+    confirm: Run | None = None,
 ) -> dict[str, Any]:
     """Reduce a failing ``case``, write the bundle to ``directory`` and return its manifest."""
     check_bundle_predicate(predicate)
@@ -138,17 +140,31 @@ def capture(
             shrunk = shrink(case, runner, predicate, author=author, max_runs=max_runs)
         found_events = runner.ledger(case)
     not_kept = "a case that does not repeat is not kept as a bundle"
-    if found_events is None or ledger_hash(found_events) != runner.outcome(case).hash:
-        raise ValueError(
-            f"the case as found did not give the ledger that broke {predicate} when it was "
-            f"run again; {not_kept}"
-        )
-    if (relation or exp is not None) and any(
-        ledger_hash(runner.run(case)) != ledger_hash(found_events) for _ in range(repeats)
-    ):
-        raise ValueError(f"the original case did not repeat; {not_kept}")
-    runs = [runner.run(shrunk.case) for _ in range(repeats)]
-    reduced = runner.outcome(shrunk.case).hash  # of the run the reduction judged
+    reduced: str | None
+    if confirm is not None:
+        found_events = confirm(case)
+        if not check(found_events).valid:
+            raise ValueError(
+                f"the case as found was not valid evidence in a fresh process; {not_kept}"
+            )
+        if (relation or exp is not None) and any(
+            ledger_hash(confirm(case)) != ledger_hash(found_events) for _ in range(repeats - 1)
+        ):
+            raise ValueError(f"the original case did not repeat; {not_kept}")
+        runs = [confirm(shrunk.case) for _ in range(repeats)]
+        reduced = ledger_hash(runs[0])
+    else:
+        if found_events is None or ledger_hash(found_events) != runner.outcome(case).hash:
+            raise ValueError(
+                f"the case as found did not give the ledger that broke {predicate} when it was "
+                f"run again; {not_kept}"
+            )
+        if (relation or exp is not None) and any(
+            ledger_hash(runner.run(case)) != ledger_hash(found_events) for _ in range(repeats)
+        ):
+            raise ValueError(f"the original case did not repeat; {not_kept}")
+        runs = [runner.run(shrunk.case) for _ in range(repeats)]
+        reduced = runner.outcome(shrunk.case).hash  # of the run the reduction judged
     same = sum(ledger_hash(events) == reduced for events in runs)
     if same != repeats:
         raise ValueError(
@@ -156,6 +172,12 @@ def capture(
             f"{repeats} runs made after the reduction; {not_kept}"
         )
     minimal_events = runs[0]
+    if confirm is not None and not relation and exp is None:
+        report = check(minimal_events)
+        if not report.valid or predicate not in failures(report):
+            raise ValueError(
+                f"the reduced case did not break {predicate} in a fresh process; {not_kept}"
+            )
     header = minimal_events[0]["data"]
     minor = 2 if header["framework"].get("support") == "untested" else 1
     if relation:
@@ -171,6 +193,9 @@ def capture(
     else:
         original_findings = list(details_of(check(found_events), predicate))
         minimal_findings = list(details_of(check(minimal_events), predicate))
+    orig_targets = list(fault_targets(found_events))
+    min_targets = list(fault_targets(minimal_events))
+    targets_changed = bool(orig_targets or min_targets) and orig_targets != min_targets
     manifest = {
         "schema": SCHEMA,
         "schema_minor": SCHEMA_MINOR if exp is not None or relation else minor,
@@ -187,6 +212,7 @@ def capture(
             "delays": len(case["delays"]),
             "faults": len(case["faults"]),
             "findings": original_findings,
+            **({"fault_targets": orig_targets} if orig_targets else {}),
         },
         "minimal": {
             "hash": ledger_hash(minimal_events),
@@ -195,12 +221,14 @@ def capture(
             "delays": len(shrunk.case["delays"]),
             "faults": len(shrunk.case["faults"]),
             "findings": minimal_findings,
+            **({"fault_targets": min_targets} if min_targets else {}),
         },
         "reduction": {
             "runs": shrunk.runs,
             "complete": shrunk.complete,
             "steps": shrunk.steps,
             "differences": shrunk.differences,
+            **({"fault_targets_changed": True} if targets_changed else {}),
         },
         "windows": [found.to_json() for found in shrunk.windows],
         "replay": {"repeats": repeats, "distinct_hashes": 1},
@@ -234,7 +262,7 @@ class Bundle:
 
 def _json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="ascii"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except OSError as exc:
         raise ValueError(f"cannot read {path}: {exc.strerror}") from exc
     except ValueError as exc:  # not JSON, or not ASCII
@@ -297,6 +325,10 @@ def load(directory: Path) -> Bundle:
         raise ValueError(f"{path} names {named}, a rule no contract has") from None
     found = {which: _case(directory / FILES[which][0], manifest[which]) for which in FILES}
     events = {which: _ledger(directory / FILES[which][1], manifest[which]) for which in FILES}
+    for which in FILES:
+        refusal = cases.refused_on_http(found[which], events[which])
+        if refusal is not None:
+            raise ValueError(f"{directory / FILES[which][0]} is refused: {refusal}")
     if predicate.contract == "expect":
         try:
             exp = Expectation.from_json(manifest["predicate"]["expectation"])
@@ -393,15 +425,11 @@ def replay(
     changed = None
     if fingerprint is not None and recorded:
         changed = fingerprint(bundle.minimal["scenario"]) != recorded
-    outcomes = []
+    outcomes: list[Outcome] = []
     framework: dict[str, str] = {}
-    unapplied: list[str] = []
-    baseline_hashes: list[str] = []
-    expect = (
-        (bundle.predicate.expectation,)
-        if isinstance(bundle.predicate, ExpectationPredicate)
-        else ()
-    )
+    unapplied, baseline_hashes = [], []
+    pred = bundle.predicate
+    expect = (pred.expectation,) if isinstance(pred, ExpectationPredicate) else ()
     for _ in range(repeats):
         if bundle.predicate.contract == "METAMORPHIC":
             outcome, base_hash, framework, unused = replay_pair(
@@ -410,10 +438,17 @@ def replay(
             baseline_hashes.append(base_hash)
             unapplied.extend(unused)
         else:
-            events = run(bundle.minimal)
-            framework = framework_of(events)
-            unapplied += check(events).unapplied
-            outcome = judged(bundle.minimal, events, expect=expect)
+            try:
+                events = run(bundle.minimal)
+            except CaseRefused:
+                raise
+            except (SystemExit, Exception) as exc:  # noqa: BLE001
+                err = f"{type(exc).__name__}: {exc}"
+                outcome = Outcome(bundle.minimal, invalid=(err,), error=err)
+            else:
+                framework = framework_of(events)
+                unapplied += check(events).unapplied
+                outcome = judged(bundle.minimal, events, expect=expect)
         outcomes.append(outcome)
     # A run that is not valid evidence has no failures, so it never counts as breaking.
     broke = [bundle.predicate in o.failures for o in outcomes]

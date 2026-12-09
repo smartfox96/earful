@@ -28,6 +28,14 @@ from pipecat.utils.base_object import BaseObject
 from pipecat.workers.runner import WorkerRunner
 
 from earful.pipecat import seams
+from earful.scripted import patches
+
+
+@pytest.fixture(autouse=True)
+def _in_a_run():
+    """A seam changes a framework object only inside a run, which undoes it: each test is one."""
+    with patches.scope():
+        yield
 
 
 class _DummyProcessor(FrameProcessor):
@@ -392,3 +400,98 @@ def test_turn_completion_replacement_keeps_declared_stops_and_supplies_fallback(
         assert seams.speech_timeout(stop) == (0.25 if keep_timeout else 0.8)
         assert controller._user_turn_stop_strategies == [stop]
         assert seams.virtualize_turn_completion(user, 0.8) is None
+
+
+def test_settings_carried_to_the_scripted_parties_and_state_put_back():
+    from loguru import logger
+    from pipecat.audio.vad.vad_analyzer import VADAnalyzer, VADParams
+    from pipecat.processors.audio.vad_processor import VADProcessor
+    from pipecat.services.tts_service import TTSService
+
+    app, model = LLMService(function_call_timeout_secs=1.0, run_in_parallel=False), LLMService()
+    carried = seams.carry_llm_settings(app, model)
+    assert carried == {"llm.function_call_timeout_secs": 1.0, "llm.run_in_parallel": False}
+    assert seams.carry_llm_settings(app, model) == {}
+
+    class Voice(TTSService):
+        async def run_tts(self, text, context_id):
+            yield None
+
+    plain = Voice()
+    assert seams.gives_word_times(Voice(push_text_frames=False))
+    assert not seams.gives_word_times(plain)
+    with patches.scope():
+        seams.give_word_times(plain)
+        assert seams.gives_word_times(plain)
+    assert not seams.gives_word_times(plain)
+
+    class Quiet(VADAnalyzer):
+        def num_frames_required(self) -> int:
+            return 1
+
+        def voice_confidence(self, buffer: bytes) -> float:
+            return 0.0
+
+    vad = Quiet(params=VADParams(start_secs=0.4, stop_secs=0.9))
+    assert seams.processor_vad(VADProcessor(vad_analyzer=vad)) == (vad, 0.4, 0.9)
+
+    before = dict(vars(app))
+    with patches.scope():
+        seams.keep_state(app)
+        app._run_in_parallel = True
+    assert vars(app) == before
+
+    switches = logger._core.activation_list
+    with patches.scope():
+        seams.keep_log_activation(logger)
+        logger.disable("pipecat.earful_probe")
+    assert logger._core.activation_list is switches
+
+
+@pytest.mark.asyncio
+async def test_observe_tasks_and_observers_seams():
+    import asyncio
+
+    from pipecat.observers.base_observer import BaseObserver
+    from pipecat.pipeline.worker_observer import WorkerObserver, _PipelineStartedSignal
+    from pipecat.utils.asyncio.task_manager import TaskManager, TaskManagerParams
+
+    seen: list[tuple[str, str]] = []
+
+    def record(exc: BaseException, where: str) -> None:
+        seen.append((type(exc).__name__, where))
+
+    class BrokenObserver(BaseObserver):
+        async def on_pipeline_started(self) -> None:
+            raise RuntimeError("obs fail")
+
+    tm = TaskManager()
+    tm.setup(TaskManagerParams(loop=asyncio.get_running_loop()))
+    wo = WorkerObserver()
+    with patches.scope(), seams.observe_tasks(record), seams.observe_observers(record):
+
+        async def boom() -> None:
+            raise ValueError("task fail")
+
+        task = tm.create_task(boom(), name="probe")
+        await task
+        with pytest.raises(RuntimeError, match="obs fail"):
+            await wo._notify_observer(BrokenObserver(), _PipelineStartedSignal())
+
+    assert ("ValueError", "task probe") in seen
+    assert ("RuntimeError", "observer BrokenObserver") in seen
+
+
+@pytest.mark.asyncio
+async def test_ensure_fresh_loop_rejects_service_bound_to_prior_loop():
+    import asyncio
+    from types import SimpleNamespace
+
+    from earful.core.search import CaseRefused
+
+    fresh = SimpleNamespace(q=asyncio.Queue())
+    seams.ensure_fresh_loop(fresh)
+
+    stale = SimpleNamespace(q=SimpleNamespace(_loop=object()))
+    with pytest.raises(CaseRefused, match="reused across runs"):
+        seams.ensure_fresh_loop(stale)

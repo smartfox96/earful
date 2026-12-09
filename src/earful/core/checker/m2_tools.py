@@ -6,8 +6,10 @@ import json
 import re
 from typing import Any
 
+from ..ledger import same_json_text
 from .m2_context import TOOL_ITEMS as _TOOL_ITEMS
 from .m2_context import M2Context
+from .records import redact_forms
 from .report import Finding
 from .view import Shown, Speech, ToolInvocation, View
 
@@ -111,13 +113,26 @@ def _tool_output_matches(view: View, shown: dict[str, Any], expected: str) -> bo
     if shown.get("context_op"):
         return True
     got = shown["output"]
-    if got == expected:
-        return True
     cp = view.context_policy
-    if cp.redact_patterns and got == cp.redact(expected):
+    forms = redact_forms(expected, cp)
+    if got in forms:
         return True
     if cp.compact_tool_outputs and isinstance(got, str):
-        return _compact_matches(got, expected)
+        return any(_compact_matches(got, f) for f in forms)
+    return False
+
+
+def _batch_still_running(view: View, call_id: str, cutoff_seq: int) -> bool:
+    asked = view.request_of.get(call_id)
+    if asked is None or asked.response is None:
+        return False
+    for tc in asked.response["data"]["tool_calls"]:
+        sib_id = tc["call_id"]
+        if sib_id == call_id or view.refusal(sib_id) is not None:
+            continue
+        sib = view.invocation_of.get(sib_id)
+        if sib is None or sib.outcome is None or sib.outcome["seq"] >= cutoff_seq:
+            return True
     return False
 
 
@@ -159,6 +174,8 @@ def _tool_call(
         asked_agent = view.agent_of(asked.request) if asked is not None else None
         ctx_agent = view.agent_of(event)
         if asked_agent is not None and ctx_agent is not None and asked_agent != ctx_agent:
+            return False
+        if returned is not None and _batch_still_running(view, call_id, cutoff_seq):
             return False
     context.used += [tool.called, done]
     seqs = tuple(e["seq"] for e in (tool.called, done, event) if e is not None)
@@ -281,6 +298,8 @@ def unrun_results(view: View, context: M2Context) -> int:
             continue  # judged with its call
         if item.get("context_op"):
             continue
+        if invocation is None and not item["is_error"] and cp.allow_synthetic_tools:
+            continue
         if invocation is None and call_id in synthetic:
             if cp.allow_synthetic_tools:
                 continue
@@ -317,12 +336,7 @@ def unrun_results(view: View, context: M2Context) -> int:
 
 
 def _same_arguments(shown: str, asked: str) -> bool:
-    if shown == asked:
-        return True
-    try:
-        return bool(json.loads(shown) == json.loads(asked))
-    except ValueError:
-        return False
+    return same_json_text(shown, asked)
 
 
 def as_asked(view: View, context: M2Context) -> None:

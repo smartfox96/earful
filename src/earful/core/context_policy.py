@@ -54,7 +54,7 @@ class ContextPolicy:
                     "redact_patterns must be pairs of (regex_pattern, replacement) strings"
                 )
             try:
-                re.compile(entry[0])
+                re.compile(entry[0]).sub(entry[1], "")
             except re.error as exc:
                 raise ValueError(f"invalid redact_patterns regex {entry[0]!r}: {exc}") from exc
         if not isinstance(self.redact_patterns, tuple) or any(

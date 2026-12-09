@@ -23,13 +23,12 @@ def _messages(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         elif kind == "function_call":
             if not messages or messages[-1]["role"] != "assistant":
                 messages.append({"role": "assistant", "content": None})
-            messages[-1].setdefault("tool_calls", []).append(
-                {
-                    "type": "function",
-                    "id": item.get("call_id") or f"call-{i}",
-                    "function": {"name": item["name"], "arguments": item.get("arguments") or "{}"},
-                }
-            )
+            call = {
+                "type": "function",
+                "id": item.get("call_id") or f"call-{i}",
+                "function": {"name": item["name"], "arguments": item.get("arguments") or "{}"},
+            }
+            messages[-1]["tool_calls"] = [*messages[-1].get("tool_calls", []), call]
         elif kind == "function_call_output" and item.get("call_id"):
             messages.append(
                 {

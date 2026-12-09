@@ -81,10 +81,14 @@ HTTP routes or stand in for the service. Other work that leaves the clock, inclu
 child processes, makes the run invalid. A case may explicitly allow daemon threads.
 
 `datetime.datetime.now()`, `datetime.datetime.utcnow()` and `datetime.date.today()`
-read virtual time, with the date taken in UTC. UUIDs and supported functions in
-`secrets` use the run seed. A blocking call such as `time.sleep` consumes wall time
-without advancing the virtual clock. Clock functions captured before the run may
-read real time. An existing thread becomes visible when it wakes the loop.
+read virtual time in UTC (naive `now()` returns UTC so runs agree across host timezones).
+UUIDs, `secrets`, `os.urandom`, no-arg `random.Random.seed`, and global `random` use the
+run seed, with global `random` state saved and restored around the run. Direct-import
+rebinding covers loaded application modules including `__main__`, but cannot reach a
+function already captured in a closure, class attribute, or default argument before the run.
+Synchronous sockets and external DNS lookups are blocked and recorded as clock escapes.
+A blocking call such as `time.sleep` consumes wall time without advancing the virtual
+clock. An existing thread becomes visible when it wakes the loop.
 
 On Python 3.11 a Pipecat run uses `asyncio.wait_for` as Python 3.12 has it. A Pipecat bot
 deployed on 3.11 uses the one from `wait_for2`, which pipecat-ai installs there, and tasks
@@ -96,6 +100,28 @@ and every read that is not.
 
 A run that deadlocks with nothing scheduled is ended after 60 real seconds. A run whose
 code blocks the thread is not ended.
+
+**Process reuse vs fresh processes.** A search reuses worker processes across bulk candidates
+and confirms every reported failure, kept bundle and replay run in a fresh spawned process
+when the scenario is importable (unless `EARFUL_WORKERS=0` or `workers=0` is set). Application
+code that creates an `aiohttp.ClientSession` once at import binds it to the first run's event
+loop and can fail subsequent runs in the same process; construct HTTP sessions inside the run
+or entrypoint (or use LiveKit's `http_context.http_session()`). Application code that draws
+entropy once at import and once per run through the same source only matches run-for-run in a
+fresh process.
+
+**Relative turn placement (`Turn` / `UserSpeech.after_reply`).** Three known limits apply when
+placing turns relative to a prefix run:
+
+- A filler reply (such as `"Let me check."`) before a tool call is not tied to the final
+  answer, so a `barge_in` turn can anchor on the filler or a `gap` turn can anchor on the
+  earliest/latest active event rather than a semantic reply boundary.
+- Relative turns calibrate once against the baseline prefix run; delays or faults added later
+  during search can shift reply onset relative to the resolved timestamps.
+- A `barge_in` turn requires a reply playing at the end of the prefix (or starting after it)
+  and refuses to silently clamp past the preceding speech's silence; use explicit
+  `UserSpeech(start, end, ...)` timestamps when a scenario needs non-reply silence or exact
+  timing.
 
 ## Tools and side effects
 
@@ -156,6 +182,15 @@ What the contracts leave alone:
 - L2 computes the interruption point from the declared threshold. If a release counts
   speech another way, the point is wrong. The `reference_in_doubt` flag and the decision
   lag on every verdict are there to show it.
+- When LiveKit runs parallel tool calls from one model response, it waits for the entire
+  batch before committing `function_call` and `function_call_output` items into the chat
+  context. While a sibling call in the batch is still running, M2 does not fault an earlier
+  completed call in that batch for missing items on intermediate requests.
+- In stock `pipecat-ai` (`1.16.0`, `1.17.0`), `FunctionCallCancelFrame` is a `SystemFrame`
+  that jumps ahead of `FunctionCallInProgressFrame` (`ControlFrame`) when the user barges in
+  before `LLMAssistantAggregator` processes the in-progress frame; the aggregator ignores
+  the early cancel and leaves `"IN_PROGRESS"` (or an async-tool status message) in
+  `LLMContext`, which M2 legitimately reports against the framework.
 
 ## The search
 
@@ -207,7 +242,7 @@ A release inside an extra's range that is not in the table is accepted with a wa
 A release outside the range is refused. Supported pipecat-ai series: 1.16, 1.17. See the
 release table ([`compatibility.md`](compatibility.md)).
 
-A search of your own agent on a release that has one of the two known defects can meet
+A search of your own agent on a release that has one of the known defects can meet
 it. [`compatibility.md`](compatibility.md#livekit-agents) says which releases have which.
 
 ## The report

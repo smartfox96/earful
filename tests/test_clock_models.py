@@ -97,3 +97,22 @@ def test_first_import_of_pydantic_on_the_clock_preserves_later_date_schemas():
         assert later.day == datetime.date(2023, 11, 14)
     """)
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_pydantic_datetime_default_factories_read_the_virtual_clock():
+    import datetime
+
+    class Order(BaseModel):
+        created: datetime.datetime = Field(default_factory=datetime.datetime.now)
+        created_utc: datetime.datetime = Field(default_factory=datetime.datetime.utcnow)
+        day: datetime.date = Field(default_factory=datetime.date.today)
+
+    async def main():
+        await asyncio.sleep(3)
+        return Order()
+
+    order = run_virtual(main)
+    assert order.created.year == 2023
+    assert order.created_utc.year == 2023
+    assert order.day == datetime.date(2023, 11, 14)
+    assert Order().created.year >= 2026  # outside a run, the real clock is back

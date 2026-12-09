@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -65,7 +66,7 @@ def read_formula(data: dict[str, Any]) -> Formula:
             if key in ("index", "call"):
                 valid = value is None or type(value) is int
             elif key == "bound_s":
-                valid = type(value) in (float, int)
+                valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
             elif key == "must_release":
                 valid = type(value) is bool
             elif key == "phase":

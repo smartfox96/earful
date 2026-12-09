@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 import livekit.agents as lk
 from livekit import rtc
 from livekit.agents import job as lk_job
 from livekit.agents.types import NOT_GIVEN
+from livekit.agents.utils import http_context
+
+from ...scripted import patches
 
 
 def default_executor_type() -> Any:
@@ -35,14 +38,13 @@ def rpc_invocation(
 
 
 def upgrade_session_to_realtime(session: Any, rt_model: Any, interruption: Any) -> None:
-    session._vad = None
-    session._stt = None
-    session._llm = rt_model
-    session._tts = None
-    session._opts.turn_handling["turn_detection"] = "realtime_llm"
-    session._opts.turn_handling["interruption"] = interruption
+    for name, value in (("_vad", None), ("_stt", None), ("_llm", rt_model), ("_tts", None)):
+        patches.setattr(session, name, value)
+    handling = session._opts.turn_handling
+    patches.setitem(handling, "turn_detection", "realtime_llm")
+    patches.setitem(handling, "interruption", interruption)
     if hasattr(session, "_turn_detection"):
-        session._turn_detection = "realtime_llm"
+        patches.setattr(session, "_turn_detection", "realtime_llm")
 
 
 def agent_hook(agent: Any, name: str) -> Any:
@@ -57,7 +59,7 @@ def is_agent_watched(agent: Any) -> bool:
 
 
 def mark_agent_watched(agent: Any) -> None:
-    setattr(agent, _AGENT_WATCHED, True)
+    patches.setattr(agent, _AGENT_WATCHED, True)
 
 
 def vad_of(stream: Any) -> Any:
@@ -109,6 +111,16 @@ def bind_job_context(ctx: Any) -> Iterator[None]:
         lk_job._JobContextVar.reset(token)
 
 
+@contextlib.asynccontextmanager
+async def bind_http_context() -> AsyncIterator[None]:
+    """LiveKit's shared aiohttp session for the run, opened and closed as a job process does."""
+    http_context._new_session_ctx()
+    try:
+        yield
+    finally:
+        await http_context._close_http_ctx()
+
+
 @contextlib.contextmanager
 def patch_agent_session(
     on_init: Callable[..., Any], on_start: Callable[..., Any]
@@ -123,13 +135,11 @@ def patch_agent_session(
     async def _start(self: Any, *args: Any, **kwargs: Any) -> Any:
         return await on_start(self, orig_start, *args, **kwargs)
 
-    lk.AgentSession.__init__ = _init  # type: ignore[method-assign]
-    lk.AgentSession.start = _start  # type: ignore[method-assign]
-    try:
+    with (
+        patches.attribute(lk.AgentSession, "__init__", _init),
+        patches.attribute(lk.AgentSession, "start", _start),
+    ):
         yield orig_init, orig_start
-    finally:
-        lk.AgentSession.__init__ = orig_init  # type: ignore[method-assign]
-        lk.AgentSession.start = orig_start  # type: ignore[method-assign]
 
 
 def watch_activity_updates(session: Any, on_agent: Callable[[lk.Agent], None]) -> None:
@@ -142,43 +152,39 @@ def watch_activity_updates(session: Any, on_agent: Callable[[lk.Agent], None]) -
         on_agent(agent)
         return await orig(agent, *args, **kwargs)
 
-    session._update_activity = _wrapped
+    patches.setattr(session, "_update_activity", _wrapped)
 
 
 def wrap_session_update_options(
     session: Any, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
 ) -> None:
     """Wrap ``session.update_options`` on a LiveKit session instance when present."""
-    orig = getattr(session, "update_options", None)
-    if callable(orig):
-        setattr(session, "update_options", make_wrapper(orig))  # noqa: B010 - instance wrapper
+    if callable(getattr(session, "update_options", None)):
+        patches.wrap(session, "update_options", make_wrapper)
 
 
 def wrap_session_aclose(
     session: Any, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
 ) -> None:
     """Wrap ``session.aclose`` on a LiveKit session instance when present."""
-    orig = getattr(session, "aclose", None)
-    if callable(orig):
-        setattr(session, "aclose", make_wrapper(orig))  # noqa: B010 - instance wrapper
+    if callable(getattr(session, "aclose", None)):
+        patches.wrap(session, "aclose", make_wrapper)
 
 
 def wrap_session_update_agent(
     session: Any, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
 ) -> None:
     """Wrap ``session.update_agent`` on a LiveKit session instance."""
-    orig = getattr(session, "update_agent", None)
-    if callable(orig):
-        setattr(session, "update_agent", make_wrapper(orig))  # noqa: B010 - instance wrapper
+    if callable(getattr(session, "update_agent", None)):
+        patches.wrap(session, "update_agent", make_wrapper)
 
 
 def wrap_session_say(
     session: Any, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
 ) -> None:
     """Wrap ``session.say`` on a LiveKit session instance when present."""
-    orig = getattr(session, "say", None)
-    if callable(orig):
-        setattr(session, "say", make_wrapper(orig))  # noqa: B010 - instance wrapper
+    if callable(getattr(session, "say", None)):
+        patches.wrap(session, "say", make_wrapper)
 
 
 def wrap_session_events(
@@ -187,9 +193,9 @@ def wrap_session_events(
     make_off: Callable[[Callable[..., Any]], Callable[..., Any]],
 ) -> None:
     """Wrap ``session.on``, ``session.once``, and ``session.off`` on a LiveKit session instance."""
-    session.on = make_register(session.on)
-    session.once = make_register(session.once)
-    session.off = make_off(session.off)
+    patches.wrap(session, "on", make_register)
+    patches.wrap(session, "once", make_register)
+    patches.wrap(session, "off", make_off)
 
 
 def wrap_agent_update_tools(
@@ -201,28 +207,32 @@ def wrap_agent_update_tools(
 
     if seams.is_witnessed(agent.update_tools):
         return
-    wrapped = make_wrapper(agent.update_tools)
-    seams.mark_witnessed(wrapped, None)
-    setattr(agent, "update_tools", wrapped)  # noqa: B010 - instance wrapper
+
+    def witnessed(update_tools: Callable[..., Any]) -> Callable[..., Any]:
+        wrapped = make_wrapper(update_tools)
+        seams.mark_witnessed(wrapped, None)
+        return wrapped
+
+    patches.wrap(agent, "update_tools", witnessed)
 
 
 def set_agent_hook(agent: lk.Agent, hook_name: str, hook: Callable[..., Any]) -> None:
-    """Bind a wrapped lifecycle or node hook onto a LiveKit ``Agent`` instance."""
-    setattr(agent, hook_name, hook)
+    """Bind a wrapped lifecycle or node hook onto a LiveKit ``Agent`` instance for the run."""
+    patches.setattr(agent, hook_name, hook)
 
 
 def clear_agent_provider(agent: lk.Agent, option: str) -> None:
     """Clear an agent-level provider override so the agent inherits the session's scripted one."""
     attr = f"_{option}"
     if hasattr(agent, attr):
-        setattr(agent, attr, NOT_GIVEN)
+        patches.setattr(agent, attr, NOT_GIVEN)
 
 
 def set_agent_turn_detector(agent: lk.Agent, detector: Any) -> None:
     """Replace an agent-level turn_detection override with Earful's scripted turn detector."""
     handling = getattr(agent, "_turn_handling", None)
     if isinstance(handling, dict) and "turn_detection" in handling:
-        handling["turn_detection"] = detector
+        patches.setitem(handling, "turn_detection", detector)
 
 
 def normalize_option(value: Any) -> Any:

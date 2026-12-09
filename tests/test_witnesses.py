@@ -202,7 +202,9 @@ def test_an_argument_from_an_enumeration_is_recorded_by_its_value():
     class Size(enum.Enum):
         LARGE = "large"
 
-    assert tools.json_value({"size": Size.LARGE}) == {"size": "large"}
+    assert tools.json_value({"size": Size.LARGE}) == {
+        "size": {"__type__": "enum", "enum": "Size", "value": "large"}
+    }
 
 
 def test_an_agent_is_taken_out_of_what_a_tool_returns_and_the_rest_is_shown():

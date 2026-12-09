@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from ..checker.playing import audio_started_heard, word_heard
 from ..checker.view import Segment
 from .model import (
     _cells,
@@ -136,10 +137,14 @@ class _VoiceLane(_TimelineCanvas):
         t0 = begun.t
         t1 = done.t if done is not None and done.t is not None else self.run.t_hi
         d = done.data if done is not None else {}
-        word_of, order = self._words_of(d)
+        word_of, order, owner_of = self._words_of(d)
         boxes, cut_note, played, completed = self._word_boxes(seg, d, word_of, t0, t1)
-        cut = d.get("word_cut")
-        unplayed = [word_of[s][0] for s in order if s not in set(played) and s != cut]
+        unplayed = [
+            word_of[s][0]
+            for s in order
+            if s not in self.run.heard_stamps
+            and self.run.last_segment_of_utterance.get(owner_of[s]) == seg.number
+        ]
         summary = self._segment_summary(seg, d, done, played, completed, cut_note, unplayed)
         ghost = _clip(" ".join(unplayed), 70) if unplayed else ""
         if unplayed:
@@ -176,11 +181,12 @@ class _VoiceLane(_TimelineCanvas):
 
     def _words_of(
         self, d: dict[str, Any]
-    ) -> tuple[dict[Any, tuple[str, int, int, int]], list[Any]]:
+    ) -> tuple[dict[Any, tuple[str, int, int, int]], list[Any], dict[Any, Any]]:
         """Each stamp of the segment's utterances, as its word, microseconds, samples and
-        rate, and the stamps in the order they were synthesized."""
+        rate, the stamps in synthesis order, and each stamp's owning utterance."""
         word_of: dict[Any, tuple[str, int, int, int]] = {}
         order: list[Any] = []
+        owner_of: dict[Any, Any] = {}
         for number in _list(d, "utterances"):
             source = self.run.utterances.get(number) if isinstance(number, (int, str)) else None
             if source is None:
@@ -196,7 +202,8 @@ class _VoiceLane(_TimelineCanvas):
                 length = -(-count * 1_000_000 // rate) if rate > 0 else 0
                 word_of[stamp] = (texts[at] if at < len(texts) else "", length, count, rate)
                 order.append(stamp)
-        return word_of, order
+                owner_of[stamp] = number
+        return word_of, order, owner_of
 
     def _word_boxes(
         self,
@@ -236,7 +243,7 @@ class _VoiceLane(_TimelineCanvas):
             word, length, _count, _rate = word_of.get(stamp, ("", 0, 0, 0))
             begin = instant(max(position(end) - length, 0)) if length else previous
             begin = min(max(begin, previous, t0), end)
-            late = left is not None and end > left
+            late = not word_heard(end, left)
             tip = f'"{word}" completed at {self.at(end)}' if word else f"word {stamp} completed"
             if late:
                 tip += ", after the user had hung up"
@@ -286,7 +293,14 @@ class _VoiceLane(_TimelineCanvas):
             counts.append(cut_note)
         summary += ": " + ", ".join(counts)
         left = self.run.hangup.t if self.run.hangup is not None else None
-        if left is not None and any(c > left for c in completed):
+        if left is not None and (
+            (
+                seg.started is not None
+                and seg.started.t is not None
+                and not audio_started_heard(seg.started.t, left)
+            )
+            or any(not word_heard(c, left) for c in completed)
+        ):
             summary += "; words after the hangup reached no one"
         return summary
 

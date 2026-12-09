@@ -11,6 +11,8 @@ from .contracts import A1, A2, A3, DECLARED, L1, L2, M1, M2
 class PolicyError(ValueError):
     """A scenario declared a policy value the contract does not define, or of the wrong kind."""
 
+    earful_mark = "refused"
+
 
 POLICIES: dict[str, type] = {name: contract.policy for name, contract in DECLARED.items()}
 

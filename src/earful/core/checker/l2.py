@@ -11,8 +11,8 @@ def check(view: View, policy: policies.L2) -> ContractResult:
     verdicts, notes = [], []
     runs = view.runs()
     stops = [e for e in view.commands if e["kind"] in ("sink.pause", "sink.clear")]
-    starts = [s.started for s in view.segments.values() if s.started] + view.resumes()
-    starts.sort(key=lambda e: e["seq"])
+    starts = view.heard_starts()
+    left = view.hangup_us
     ordered = sorted(view.speeches, key=lambda s: s.start)
 
     def in_flight(opened: int, closed: int) -> bool:
@@ -58,7 +58,11 @@ def check(view: View, policy: policies.L2) -> ContractResult:
             continue
 
         # The floor opens when the VAD has reported the speech, and no earlier than its start.
-        opened, closed = max(speech.vad_start["t_us"], speech.start), speech.end
+        opened = max(speech.vad_start["t_us"], speech.start)
+        closed = min(speech.end, left) if left is not None else speech.end
+        if left is not None and opened >= left:
+            notes.append(f"speech {speech.index}: the user hung up before the floor opened")
+            continue
         # The framework counts speech from the start of the VAD's segment, not of this speech.
         session_now = view.session_at(speech.start)
         minimum = session_now["min_interruption_duration_us"]
@@ -66,7 +70,7 @@ def check(view: View, policy: policies.L2) -> ContractResult:
             session_now.get("allow_interruptions", True) is not False
         )
         reached = max(speech.segment_start + minimum, opened)
-        point = reached if reached <= speech.end else None
+        point = reached if reached <= closed and (left is None or reached < left) else None
         following = (
             ordered[position + 1].start if position + 1 < len(ordered) else view.end["t_us"] + 1
         )
@@ -85,7 +89,12 @@ def check(view: View, policy: policies.L2) -> ContractResult:
         # A reply that starts at the point itself may start there, and is held to the bound.
         run = None
         if point is not None:
-            run = next((r for r in runs if r[0][0][0] <= point <= r[0][-1][1]), None)
+            under_way = [r for r in runs if r[0][0][0] <= point <= r[0][-1][1]]
+            run = max(
+                under_way,
+                default=None,
+                key=lambda r: max((b for a, b in r[0] if a < closed and b >= point), default=point),
+            )
         if interruptions_allowed and point is not None:
             # What was heard of it from the point on: a gap that outlasts the floor ends it.
             heard = [b for a, b in run[0] if a < closed and b >= point] if run else []

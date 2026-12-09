@@ -4,11 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import inspect
 from collections.abc import Callable
 from typing import Any
 
 from ..core.search import CaseRefused
 from .ceilings import cancel
+
+
+async def call_guarded(fn: Callable[..., Any], *args: Any) -> Any:
+    """Invoke ``fn(*args)``, awaiting if async and converting ``SystemExit`` to ``CaseRefused``."""
+    try:
+        res = fn(*args)
+        if inspect.isawaitable(res):
+            return await res
+        return res
+    except SystemExit as exc:
+        raise CaseRefused(f"entrypoint called sys.exit({exc.code!r})") from exc
 
 
 def resolve_entrypoint(entrypoint: Callable[..., Any] | str) -> Callable[..., Any]:
@@ -20,7 +32,7 @@ def resolve_entrypoint(entrypoint: Callable[..., Any] | str) -> Callable[..., An
         raise CaseRefused(f"entrypoint must be named as module:function, got {entrypoint!r}")
     try:
         target = getattr(importlib.import_module(module_name), attr)
-    except (ImportError, AttributeError) as exc:
+    except (ImportError, AttributeError, SyntaxError) as exc:
         raise CaseRefused(f"cannot import entrypoint {entrypoint!r}: {exc}") from exc
     if not callable(target):
         raise CaseRefused(f"entrypoint {entrypoint!r} is not callable")
@@ -44,6 +56,8 @@ async def await_ready(
     if entry_task in done and not ready.is_set():
         exc = entry_task.exception()
         if exc is not None:
+            if isinstance(exc, SystemExit):
+                raise CaseRefused(f"entrypoint called sys.exit({exc.code!r})") from exc
             raise exc
         raise CaseRefused(not_called)
     if not ready.is_set():
@@ -51,4 +65,4 @@ async def await_ready(
         raise CaseRefused(timed_out)
 
 
-__all__ = ["await_ready", "resolve_entrypoint"]
+__all__ = ["await_ready", "call_guarded", "resolve_entrypoint"]

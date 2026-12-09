@@ -119,6 +119,8 @@ RULES = (
     ("tests/conftest.py", "core"),
     ("tests/*.py", "declared"),
     ("tests/shapes/*.py", "declared"),
+    ("tests/twice/*.py", "declared"),
+    ("tests/http_rows/**", "core"),
     ("src/earful/releases.toml", "broad"),
     ("src/**", "core"),
     ("pyproject.toml", "build"),
@@ -275,10 +277,17 @@ def plan(tier: str, paths: list[str] | None, read=None, before=None) -> Plan:
 
 
 def _without_extra_prose(result: Plan) -> Plan:
-    """The tests that read the pages run in every cell: their own job only runs without one
-    of each framework."""
-    frameworks = {cell.framework for cell in result.cells}
-    if "prose" in result.jobs and frameworks == {"lk", "pc"}:
+    """The slow page tests run only in Linux Python 3.13 LiveKit cells whose slow steps
+    are enabled, alongside a Pipecat cell; drop the standalone prose job only then."""
+    has_slow_lk = any(
+        cell.framework == "lk"
+        and cell.system == "linux"
+        and cell.python == "3.13"
+        and _slow(cell, result.tier)
+        for cell in result.cells
+    )
+    has_pc = any(cell.framework == "pc" for cell in result.cells)
+    if "prose" in result.jobs and has_slow_lk and has_pc:
         del result.jobs["prose"]
     return result
 
@@ -427,7 +436,10 @@ def _reader(base: str, head: str):
 def from_diff(tier: str, base: str, head: str) -> Plan:
     if not _known(base):
         return plan(tier, None)
-    paths = _git("diff", "--no-renames", "--name-only", base, head).splitlines()
+    raw = _git(
+        "-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "-z", base, head
+    )
+    paths = [p for p in raw.split("\0") if p]
     before = mutate.breaks_at(base, Path.cwd()) if mutate.MUTANTS_FILE in paths else None
     result = plan(tier, paths, _reader(base, head), before)
     result.since = (

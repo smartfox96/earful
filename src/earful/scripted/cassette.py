@@ -49,6 +49,9 @@ def canonicalize_context(
     return out
 
 
+_PUNCT = ".,!?;:\"'()[]"
+
+
 def _claims(items: list[dict[str, Any]], answer: Reply, spec: Claims | None) -> Reply:
     if answer.claims or not answer.text.strip() or spec is None:
         return answer
@@ -59,11 +62,14 @@ def _claims(items: list[dict[str, Any]], answer: Reply, spec: Claims | None) -> 
     else:
         words = answer.text.split()
         # Match phrases at word boundaries while retaining the exact audible word indices.
-        heard = [word.strip(".,!?;:\"'()[]").casefold() for word in words]
+        heard = [word.strip(_PUNCT).casefold() for word in words]
         inferred = tuple(
             Claim(intent, start, start + len(phrase) - 1)
             for intent, phrases in spec.items()
-            for phrase in dict.fromkeys(tuple(p.casefold().split()) for p in phrases)
+            for phrase in dict.fromkeys(
+                tuple(w for w in (tok.strip(_PUNCT).casefold() for tok in p.split()) if w)
+                for p in ((phrases,) if isinstance(phrases, str) else phrases)
+            )
             if phrase
             for start in range(len(heard) - len(phrase) + 1)
             if heard[start : start + len(phrase)] == list(phrase)
@@ -111,10 +117,14 @@ class RecordedModel:
         self.claims = claims
         self.normalize_receipts = normalize_receipts
         self._loaded = False
+        self._load_error: ValueError | None = None
         self._exact: dict[str, Reply] = {}
         self._structural: dict[str, Reply] = {}
         if self.path.exists():
-            self._load()
+            try:
+                self._load()
+            except ValueError as exc:
+                self._load_error = exc
 
     @classmethod
     def from_file(
@@ -148,11 +158,16 @@ class RecordedModel:
                 structural = _canonical(canonicalize_context(context, normalize_receipts=True))
                 self._exact.setdefault(exact, answer)
                 self._structural.setdefault(structural, answer)
-        except (ValueError, TypeError, KeyError) as exc:
+        except KeyError as exc:
+            raise ValueError(f"invalid cassette {self.path}: missing field {exc}") from exc
+        except (ValueError, TypeError) as exc:
             raise ValueError(f"invalid cassette {self.path}: {exc}") from exc
         self._loaded = True
+        self._load_error = None
 
     def __call__(self, items: list[dict[str, Any]]) -> Reply:
+        if self._load_error is not None:
+            raise self._load_error
         if not self._loaded:
             if not self.path.exists():
                 raise FileNotFoundError(

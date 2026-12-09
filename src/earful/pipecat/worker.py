@@ -342,4 +342,5 @@ def worker_ports(
         disconnect=disconnect,
         history=history,
         close=close,
+        playout_progress=lambda: s.output.progress,
     )

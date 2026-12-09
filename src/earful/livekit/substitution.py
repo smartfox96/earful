@@ -127,6 +127,36 @@ def substitute_agent_providers(
     return saw_realtime
 
 
+def _vad_interruption(given: Any, substituted: dict[str, str]) -> dict[str, Any]:
+    """The application's interruption options with the mode Earful runs: the VAD's."""
+    options = dict(given) if isinstance(given, dict) else {}
+    if options.get("mode") not in (None, "vad"):
+        substituted["interruption.mode"] = str(options["mode"])
+    return {**options, "mode": "vad"}
+
+
+def realtime_turn_handling(
+    case: Case, kwargs: dict[str, Any], substituted: dict[str, str]
+) -> dict[str, Any]:
+    """A realtime session's turn handling: the application's, with turns detected by the
+    realtime model and interruptions by the VAD. Takes the old-style keywords from ``kwargs``."""
+    given = kwargs.pop("turn_handling", None)
+    handling = dict(given) if isinstance(given, dict) else {}
+    kwargs.pop("turn_detection", None)
+    interruption = _vad_interruption(handling.get("interruption"), substituted)
+    for name, keyword, default in (
+        ("enabled", "allow_interruptions", True),
+        ("min_duration", "min_interruption_duration", case.min_interruption_duration),
+        (
+            "false_interruption_timeout",
+            "false_interruption_timeout",
+            case.false_interruption_timeout,
+        ),
+    ):
+        interruption[name] = kwargs.pop(keyword, interruption.get(name, default))
+    return {**handling, "turn_detection": "realtime_llm", "interruption": interruption}
+
+
 def substitute_session_kwargs(
     case: Case,
     kwargs: dict[str, Any],
@@ -140,9 +170,9 @@ def substitute_session_kwargs(
         if opt in kwargs and is_given(kwargs[opt]) and kwargs[opt] is not None:
             substituted[opt] = describe_provider(kwargs[opt])
 
-    th = kwargs.get("turn_handling")
-    if isinstance(th, dict):
-        th = dict(th)
+    given = kwargs.get("turn_handling")
+    if isinstance(given, dict):
+        th = dict(given)
         td = th.get("turn_detection", seams.NOT_GIVEN)
         if is_given(td) and td not in (None, "vad") and not isinstance(td, ScriptedTurnDetector):
             substituted["turn_detection"] = describe_provider(td)
@@ -150,11 +180,8 @@ def substitute_session_kwargs(
         elif not is_given(td):
             th["turn_detection"] = None
         interruption = th.get("interruption")
-        if isinstance(interruption, dict):
-            if interruption.get("mode") not in (None, "vad"):
-                th["interruption"] = {**interruption, "mode": "vad"}
-        elif interruption is None:
-            th["interruption"] = lk.InterruptionOptions(mode="vad")
+        if isinstance(interruption, dict) or interruption is None:
+            th["interruption"] = _vad_interruption(interruption, substituted)
         kwargs["turn_handling"] = th
         return
 
@@ -190,6 +217,7 @@ __all__ = [
     "ScriptedTurnDetector",
     "check_not_realtime",
     "describe_provider",
+    "realtime_turn_handling",
     "substitute_agent_providers",
     "substitute_session_kwargs",
 ]

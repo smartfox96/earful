@@ -15,6 +15,8 @@ from livekit.agents import llm as lk_llm
 
 from ..core.backend import Arguments, Effect, current_tool
 from ..core.ledger import Ledger, json_value, without_addresses
+from ..core.witnessing import witness
+from ..scripted import patches
 from ..scripted.ceilings import cancel
 from ..scripted.discovery import observe
 from . import seams
@@ -119,18 +121,28 @@ class ToolWitness:
         self._invocations += 1
         self._running[self._invocations] = asyncio.current_task()
         self._names[self._invocations] = name
+        self._tool_called(self._invocations, name, call_id, arguments)
+        return self._invocations
+
+    @witness
+    def _tool_called(
+        self, tool: int, name: str, call_id: str | None, arguments: dict[str, Any]
+    ) -> None:
         self._ledger.append(
             "world",
             "tool.called",
-            tool=self._invocations,
+            tool=tool,
             name=name,
             call_id=call_id,
             arguments=json_value(arguments),
         )
-        return self._invocations
 
     def returned(self, tool: int, name: str, output: Any) -> None:
         self._running.pop(tool, None)
+        self._tool_returned(tool, name, output)
+
+    @witness
+    def _tool_returned(self, tool: int, name: str, output: Any) -> None:
         self._ledger.append(
             "world",
             "tool.returned",
@@ -145,6 +157,10 @@ class ToolWitness:
     def raised(self, tool: int, name: str, exc: BaseException) -> None:
         self._running.pop(tool, None)
         self.exceptions.append(exc)
+        self._tool_raised(tool, name, exc)
+
+    @witness
+    def _tool_raised(self, tool: int, name: str, exc: BaseException) -> None:
         self._ledger.append(
             "world",
             "tool.raised",
@@ -157,6 +173,10 @@ class ToolWitness:
 
     def cancelled(self, tool: int, name: str) -> None:
         self._running.pop(tool, None)
+        self._tool_cancelled(tool, name)
+
+    @witness
+    def _tool_cancelled(self, tool: int, name: str) -> None:
         self._ledger.append("world", "tool.cancelled", tool=tool, name=name)
 
 
@@ -216,6 +236,12 @@ def witnessed(
         context = bound.pop(declared, None) if declared is not None else injected
         if receiver is not None:
             bound.pop(receiver, None)
+        if (
+            isinstance(fn, lk_llm.RawFunctionTool)
+            and isinstance(bound.get("raw_arguments"), dict)
+            and len(bound) == 1
+        ):
+            bound = dict(bound["raw_arguments"])
         call = seams.function_call(context)
         # The name the model called the tool by, which may differ from the function's.
         called_as = seams.called_name(call) or tool_name
@@ -353,9 +379,10 @@ async def witness_agent_tools(agent: lk.Agent) -> dict[str, Effect | None]:
 
 
 def witness_session_tools(session: lk.AgentSession[Any]) -> dict[str, Effect | None]:
-    """The same for the tools the session gives every agent."""
+    """The same for the tools the session gives every agent, for the run: the list may be
+    the application's own."""
     originals = list(session.tools)
-    session.tools[:] = [witness_tool(t) for t in originals]
+    patches.replace_items(session.tools, [witness_tool(t) for t in originals])
     return _tool_effects(originals)
 
 

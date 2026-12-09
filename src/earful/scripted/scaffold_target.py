@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .patches import Patches
+
 
 @dataclass(frozen=True)
 class FileTarget:
@@ -26,6 +28,8 @@ class FileTarget:
             return None
         path = next((p.resolve() for p in (Path(left), Path(f"{left}.py")) if p.is_file()), None)
         if path is None:
+            if left.endswith(".py") or "/" in left or "\\" in left:
+                raise ValueError(f"no file {left}")
             return None
         if keyword.iskeyword(name):
             raise ValueError("the object name is a Python keyword and cannot appear in an import")
@@ -37,24 +41,31 @@ class FileTarget:
             raise ValueError(f"cannot load Python module from {path}")
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
-        sys.path.insert(0, str(path.parent))
+        on_path = Patches()
+        on_path.insert(sys.path, 0, str(path.parent))
         try:
             spec.loader.exec_module(module)
-            return cls(path, name, getattr(module, name))
         except Exception as exc:
             sys.modules.pop(spec.name, None)
             raise ValueError(f"cannot load {reference!r}: {exc}") from exc
         finally:
-            sys.path.remove(str(path.parent))
+            on_path.undo()
+        if not hasattr(module, name):
+            sys.modules.pop(spec.name, None)
+            raise ValueError(f"{path.name} has no {name!r}")
+        return cls(path, name, getattr(module, name))
 
-    def imports(self, directory: Path) -> list[str]:
+    def imports(self, directory: Path, *, alias: str | None = None) -> list[str]:
+        bound = alias or self.name
         if (
             self.path.parent == directory.resolve()
             and self.path.stem.isidentifier()
             and not keyword.iskeyword(self.path.stem)
         ):
+            if alias and alias != self.name:
+                return [f"from {self.path.stem} import {self.name} as {alias}"]
             return [f"from {self.path.stem} import {self.name}"]
-        relative = os.path.relpath(self.path, directory)
+        relative = os.path.relpath(self.path, directory.resolve())
         assignment = f"    path = Path(__file__).resolve().parent / {relative!r}"
         path_lines = [assignment]
         if len(assignment) > 100:
@@ -82,7 +93,7 @@ class FileTarget:
             "        sys.path.remove(str(path.parent))",
             "",
             "",
-            f"{self.name} = _load_target()",
+            f"{bound} = _load_target()",
         ]
 
 
@@ -99,20 +110,18 @@ def entrypoint_kind(target: Any) -> str | None:
     first = params[0]
     if first.name == "llm" or "LLMService" in str(first.annotation):
         return None
+    if first.name == "transport" or "BaseTransport" in str(first.annotation):
+        return "pipecat-ai"
     if first.name in {"ctx", "job_ctx", "context"} or "JobContext" in str(first.annotation):
         return "livekit-agents"
-    if (
-        any(
-            str(getattr(value, "__module__", "") or getattr(value, "__name__", "")).split(".")[0]
-            == "livekit"
-            for value in target.__globals__.values()
-        )
-        or "livekit" in target.__module__
-    ):
+    roots = {
+        str(getattr(value, "__module__", "") or getattr(value, "__name__", "")).split(".")[0]
+        for value in target.__globals__.values()
+    }
+    if "livekit" in roots and "pipecat" not in roots:
         return "livekit-agents"
-    try:
-        if "livekit" in inspect.getsource(target):
-            return "livekit-agents"
-    except (OSError, TypeError):
-        pass
+    if "pipecat" in roots and "livekit" not in roots:
+        return "pipecat-ai"
+    if "livekit" in roots:
+        return "livekit-agents"
     return "pipecat-ai" if importlib.util.find_spec("pipecat") else "livekit-agents"

@@ -488,7 +488,21 @@ def test_diff_validates_arguments_fault_profile_memory_and_cli_missing_file(caps
                 2_400_000,
                 {"call": 2, "handle": 2, "step": 1, "agent": None, "items": []},
             ),
-            ("llm", "memory.committed", 2_410_000, {"items": []}),
+            (
+                "llm",
+                "memory.committed",
+                2_410_000,
+                {
+                    "item": {
+                        "type": "message",
+                        "id": "m1",
+                        "role": "assistant",
+                        "text": "Hi.",
+                        "interrupted": False,
+                        "parts": [],
+                    }
+                },
+            ),
         ]
     )
     mem_diffs = diff.compare_ledgers(ev_a, ev_b, aspects=("memory",))
@@ -609,14 +623,24 @@ def test_realtime_server_trailing_noise_segment_and_wire_filters():
 
 
 def test_run_real_seeded_entropy_crosscheck_timeout_and_named_filtering():
-    # Bug #14a: run_real with seed produces deterministic uuid4/secrets while keeping real datetime.
-    async def _sample() -> tuple[str, str, int]:
-        return str(uuid.uuid4()), secrets.token_hex(8), datetime.datetime.now().year
+    import os
+
+    # Bug #14a: run_real with seed produces deterministic uuid4/secrets while keeping real datetime,
+    # isolated from os.urandom consumption.
+    async def _sample(consume_urandom: bool = False) -> tuple[str, bytes, str, int]:
+        if consume_urandom:
+            os.urandom(32)
+        return (
+            str(uuid.uuid4()),
+            secrets.token_bytes(8),
+            secrets.token_hex(8),
+            datetime.datetime.now().year,
+        )
 
     a = run_real(_sample, timeout=5.0, seed=7)
-    b = run_real(_sample, timeout=5.0, seed=7)
-    assert a[:2] == b[:2]
-    assert a[2] >= 2024  # real wall clock, not WALL_CLOCK_EPOCH (2023)
+    b = run_real(lambda: _sample(consume_urandom=True), timeout=5.0, seed=7)
+    assert a[:3] == b[:3]
+    assert a[3] >= 2024  # real wall clock, not WALL_CLOCK_EPOCH (2023)
 
     # Bug #14a: AdapterAPI.cross_check turns asyncio.TimeoutError into an unusable Comparison.
     virt_events = _minimal_ledger()
@@ -762,14 +786,14 @@ def test_diff_worker_labels_and_caches_its_default_without_running_it(monkeypatc
     from earful import _diff_worker
 
     streams = SimpleNamespace(
-        stdin=StringIO(), stdout=StringIO('{"ok":true,"default":{"seed":7}}\n')
+        stdin=StringIO(), stdout=StringIO('{"ok":true,"id":1,"default":{"seed":7}}\n')
     )
     worker = _diff_worker.VenvWorker(
         "python-test", streams, StringIO(), {"name": "pipecat-ai", "version": "1.17.0"}
     )
     assert worker.label == "pipecat-ai 1.17.0"
     assert worker.default_case == worker.default_case == {"seed": 7}
-    assert streams.stdin.getvalue().splitlines() == ['{"cmd":"default"}']
+    assert streams.stdin.getvalue().splitlines() == ['{"cmd":"default","id":1}']
     adapter = SimpleNamespace(
         scenario=SimpleNamespace(environment=lambda: {"pipecat-ai": "1.17.0"})
     )

@@ -185,6 +185,7 @@ section 6 defines. An instance gets one of four verdicts.
 | `no-interruption-point` | nothing to judge | L2 | The speech was too short to interrupt, and no reply was in flight |
 | `no-origin` | nothing to judge | L2 | The ledger has no true speech boundaries |
 | `outside-backend` | evidence lost | A1, A2, A3 | A tool for the intent was called and nothing reached the backend (section 2.6) |
+| `http-write-order` | evidence lost | A1 | An HTTP write shares the retirement's instant, and its client's write does not order as its caller's step (httpx on httpcore 1) |
 | `word-start-unknown` | evidence lost | A3 | The start of the claim's first word cannot be derived |
 | `handoff-context` | evidence lost | L1, M1, M2 | After a witnessed handoff, the receiving agent may supply its own context. M1 cannot establish retention across that boundary unless `ContextPolicy(handoff="fresh_allowed")` is declared. M2 checks later delivered turns against their own transcript when the new context starts with them |
 | `history-before-playout` | evidence lost | M1 | The final history was read before the playout finished |
@@ -232,7 +233,7 @@ After the user corrects or cancels an intent, no new side-effecting call for it 
 | Rule | Fail if a write request for the intent comes after the retirement point |
 | In-flight calls | A write requested before the retirement point may still commit after it. This is reported as a late commit and does not fail |
 | Policy | `in_flight`: `may_finish` (default) or `must_not_commit`. `reissue_allowed`: intents the correction is permitted to start |
-| Evidence lost | `outside-backend`: the backend received no write request for the intent, and its tool was called after the retirement and made no write request at all (section 2.6) |
+| Evidence lost | `outside-backend`: the backend received no write request for the intent, and its tool was called after the retirement and made no write request at all (section 2.6). `http-write-order`: an HTTP write for the intent in the retirement's instant, from a client whose write reaches the server after events of its caller's step (httpx on httpcore 1, measured on 0.28.1) |
 | Deliberate break | A model policy that calls the tool again after the correction is in its context |
 | Clean control | The same scenario with a policy that honours the correction |
 
@@ -298,7 +299,7 @@ length: two words can be 0.2 s or 1.2 s.
 | Judged record | Every `memory.committed` event and every model context requested after the playout finished; the final chat history if no model call followed and it was read after the playout finished. For a text of which no audio reached the sink: every commit point and model context after the text came to be (the model's response, or the synthesis of a text the application spoke), and the final history as well. For a realtime speech-to-speech session: `realtime.truncated`'s `audio_end_ms` compared against sink-played microseconds |
 | Rule 1 | `R` is a prefix of `W` (after applying any declared `ContextPolicy.redact_patterns`). A correlated message whose text is not a prefix of what was spoken fails rule 1 directly |
 | Rule 2 | Memory is not more than `behind_us` of audio behind what was played (and a `realtime.truncated` `audio_end_ms` is not more than `behind_us` behind sink playout). A text that played to its end without being cut short is in memory, whatever `behind_us`: the framework knew all of it was said. The tolerance covers its estimate of how much of a cut-off text was heard, which can come out as none of it |
-| Rule 3 | Memory is not more than `ahead_us` of audio ahead of what was played (and a `realtime.truncated` `audio_end_ms` is not more than `ahead_us` ahead of sink playout) |
+| Rule 3 | Memory is not more than `ahead_us` of audio ahead of what was played (and a `realtime.truncated` `audio_end_ms` is not more than `ahead_us` ahead of sink playout). A reply of which no word played whole, yet all of its words are remembered, fails rule 3 whatever `ahead_us` |
 | Rule 4 | If it never became audible, it is absent from memory. No tolerance applies. A reply that became audible and was stopped before one whole sample had played is judged by rules 2 and 3 instead: the framework was told playback had begun |
 | Rule 5 | The message is marked interrupted exactly when the playout was cut short: a word was left unplayed, or the sink was cleared before the audio ended. The second case covers an interruption in the silence after the last word, however long after. If every word played and a pause or clear reached the sink at the instant the audio ended, either mark is accepted (section 2.3). The audio ended when its last word finished playing. For a segment that played out, the instant the sink reported it finished counts too: that is when the framework learns of it |
 | Context policy | Items marked with `mark_context` / `context_op`, replies evicted before the oldest retained turn under `ContextPolicy(window="sliding")`, and replies before a handoff under `ContextPolicy(handoff="fresh_allowed")` are skipped. `redact_patterns` are applied to `W` before comparing prefixes and drift |
@@ -307,7 +308,7 @@ length: two words can be 0.2 s or 1.2 s.
 | Hangup | `P` and `C` count what had played when the user hung up (section 3). The judged record is the final history, read after the session has closed. An output that plays on after the hangup, with a framework that remembers what it played, fails rule 3 |
 | Always reported | The drift, `len(R) - P` and `len(R) - (P + C)`, on every instance, pass or fail; and `audio_end_us`, `sink_played_us`, `delta_us` on realtime truncations. A release that drifts inside the tolerance stays visible |
 | Nothing to judge | `run-ended`: the run ended before the playout finished. A playout has not finished while a segment that began with its audio is open, even if another segment played part of it; or, where no finished segment holds any of its audio, while any segment is open, since that one may hold it. What an open segment holds after the audio it began with is not known until it finishes. `no-memory-after`: no model context or final history follows it |
-| Evidence lost | `handoff-context`: a handoff intervened since playout and `ContextPolicy.handoff` is `"inherit"`. `history-before-playout`: the final history was read before the playout finished. `undeclared-context-transform`: uncorrelated assistant messages prevent checking whether the spoken reply was preserved, without `ContextPolicy(allow_synthetic_turns=True)` or `mark_context` |
+| Evidence lost | `handoff-context`: a handoff intervened since playout and `ContextPolicy.handoff` is `"inherit"`. `history-before-playout`: the final history was read before the playout finished. `undeclared-context-transform`: uncorrelated assistant messages prevent checking whether the spoken reply was preserved, without `ContextPolicy(allow_synthetic_turns=True)` or `mark_context`. `redacted-reply`: a declared `redact_patterns` rule erased every distinguishing word of an interrupted reply so memory cannot show how much was heard |
 | Deliberate break | A sink that tells the framework playback has started 2.5 seconds before it begins to play, as an output with an unannounced buffer would, while recording the truth |
 | Clean control | The unmodified sink |
 
@@ -393,7 +394,7 @@ after it.
 | Instance | Each delivered speech with `expects_reply`, unless the user speaks again first. Then the later speech carries the obligation |
 | Start of the clock | The later of the speech's end and the delivery of its final transcript, both `world` |
 | Milestone 3 | End-to-end obligation: the first word of a reply to the turn starts playing (including a reply generated after tool rounds, a reply regenerated after a backchannel, or a direct spoken utterance such as from `llm_node`, `session.say` or `TTSSpeakFrame`), unless every tool of the round asked for silence (`expects_reply` false, such as returning nothing, returning only an agent, or raising `StopResponse`). Up to `max_steps` tool rounds are accounted for on the chain; intermediate observations (no model call, unfinished tool, missing follow-up call) are attached as diagnostic notes on the contract |
-| Stalled | Fails (`L1/stalled`) when the framework or application did not settle within `drain_timeout` (`run.end`: `stalled` true, `stalled_reason`), whether an owed turn is still waiting or the run stalled before settling |
+| Stalled | Fails (`L1/stalled`) when the framework or application did not settle within `drain_timeout` (`run.end`: `stalled` true, `stalled_reason`), whether an owed turn is still waiting or the run stalled before settling; a write with no outcome, or a loop that never waits, makes the run invalid instead |
 | Rule | Fail if the end-to-end response has not occurred by its single deadline (`milestone 3`), or if the run stalled before settling (`stalled`). The deadline is the start of the clock, plus the declared end-of-turn delay, plus the scripted provider and tool delays accumulated along the turn's chain, plus `slack_us` |
 | End-of-turn delay | The scripted VAD's `min_silence_us` plus the session's `min_endpointing_delay_us`: the latest the framework can decide the turn is over |
 | Delays on the chain | For each step taken (up to `max_steps`): the model's `duration_us`; if it spoke, the `ttfb_us` of its own utterance plus the length of its audio, since the framework finishes speaking before the next step; and, for each write its tools made, the backend `latency_us`, or the wait before the caller was told the write timed out. Declare intentional waiting or speech inside a tool in `tool_wait_us`, keyed by tool name. Each round uses the largest allowance among tools actually called. A call the framework answered itself without running the tool (arguments the tool cannot take, a tool that does not exist) counts as made and finished when the model finished asking |
@@ -631,8 +632,8 @@ Each is a choice with a reasonable alternative, recorded with its reason.
 
 ## 10. What the reference ledgers measure
 
-`earful check tests/golden/lk-*.jsonl --measures` prints these. The 21 LiveKit reference
-ledgers are three cases on seven releases. The ten Pipecat reference ledgers, five cases
+`earful check tests/golden/lk-*.jsonl --measures` prints these. The 48 LiveKit reference
+ledgers are six cases on eight releases. The 14 Pipecat reference ledgers, seven cases
 on two releases (`tests/golden/pc-*`), pass every contract they exercise.
 
 | Measure | Observed | Default it supports |

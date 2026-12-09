@@ -134,7 +134,7 @@ and every run calls it first.
 | `min_endpointing_delay` | `0.5` | The session's endpointing `min_delay` |
 | `max_endpointing_delay` | `6.0` | The session's endpointing `max_delay` |
 | `drain_delay` | `5.0` | How long the run goes on after the last transcript, or after a hangup. Without a hangup the run then waits, within `drain_timeout`, until the agent is quiet (no tool running, no reply generated or played), every backend write under way has its outcome and every L1 deadline has passed. The session is then asked to finish and close |
-| `drain_timeout` | `30.0` | How long the agent has to fall quiet, and the session to close. A run that does not settle in time records `stalled` on `run.end` and fails `L1/stalled`. An L1 deadline later than it is not waited for (`run-ended`) |
+| `drain_timeout` | `30.0` | How long the agent has to fall quiet, and the session to close. A run still busy `drain_timeout` after the scenario records `stalled` on `run.end` and fails `L1/stalled`; a write with no outcome, or a loop that never waits, makes the run invalid. An L1 deadline later than it is not waited for (`run-ended`) |
 | `entrypoint` | `None` | Unmodified async `entrypoint(ctx)` callable or `module:function` reference. Runs inside an in-memory `JobContext` and `Room`, substituting providers (including `RealtimeModel`) in place. Mutually exclusive with `agent` |
 | `prewarm` | `None` | Sync or async worker initializer, supplied as a callable or `module:function`. The entrypoint can read its results from `ctx.proc.userdata` |
 | `room_name` | `'earful-room'` | Virtual room name supplied to `entrypoint(ctx)` |
@@ -178,7 +178,7 @@ LiveKit.
 | `user_speech_timeout` | `0.6` | The timeout of `SpeechTimeoutUserTurnStopStrategy`. A pipeline of the case's own has to be built with the same value |
 | `user_turn_stop_timeout` | `5.0` | The user aggregator's `user_turn_stop_timeout`, held to the same rule |
 | `drain_delay` | `5.0` | How long the run goes on after the last transcript, or after a hangup. Without a hangup the run then waits as on LiveKit, and the pipeline is sent an `EndFrame` |
-| `drain_timeout` | `30.0` | How long the bot has to fall quiet, and the pipeline to end. A run that does not settle in time records `stalled` on `run.end` and fails `L1/stalled` |
+| `drain_timeout` | `30.0` | How long the bot has to fall quiet, and the pipeline to end. A run still busy `drain_timeout` after the scenario records `stalled` on `run.end` and fails `L1/stalled`; a write with no outcome, or a loop that never waits, makes the run invalid |
 | `pipeline` | `None` | A function from `Ends` to the pipeline's processors in order, or to a `Pipeline` of them. `None` runs Earful's standard seven ([`pipecat.md`](pipecat.md#your-own-pipeline)) |
 | `entrypoint` | `None` | Unmodified async `run_bot(transport, runner_args)` (or 1-arg `run_bot(transport)`) callable or `module:function` reference. Virtualizes transport, STT/LLM/TTS, VAD, turn analyzer and `OpenAIRealtimeLLMService` in place. Mutually exclusive with `bot` |
 | `runner_args_body` | `{}` | Initial `runner_args.body` payload passed to `entrypoint` |
@@ -243,9 +243,10 @@ A fault declared for one backend write or provider event
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `of` | required | Backend: `'backend.error'`, `'backend.timeout'`, `'backend.drop'`. Provider: `'stt.trailing_interim'`, `'stt.revise'`, `'tts.drop_word_events'`, `'tts.reconnect_delay'`, `'turn.early_eou'`, `'turn.late_eou'` |
+| `of` | required | Backend: `'backend.error'`, `'backend.timeout'`, `'backend.drop'`, `'backend.stall'`, `'backend.applied_then_error'`. HTTP: `'http.connection_reset'`, `'http.connection_aborted'`, `'http.connection_refused'`. Provider: `'stt.trailing_interim'`, `'stt.revise'`, `'tts.drop_word_events'`, `'tts.reconnect_delay'`, `'turn.early_eou'`, `'turn.late_eou'`. On an HTTP route each is what a server does ([`testing.md`](testing.md#running-an-existing-application-with-http)) |
 | `nth` | required | Which occurrence, counted from 1 |
 | `seconds` | `None` | Fault timing parameter in seconds (caller wait for backend timeout/drop, offset or delay for provider faults). Refused for `'backend.error'`, optional for `'tts.drop_word_events'` |
+| `applied` | `False` | `'backend.stall'` only: the server applies the write at read |
 
 ### `ContextPolicy`, `mark_context` and `context_op`
 
@@ -1043,6 +1044,7 @@ prints.
 | 1 | A contract rule broke, the replay did not do what `--expect` names, or a real-clock run did not agree |
 | 2 | The command was refused. One line on standard error says why |
 | 3 | No verdict |
+| 4 | An internal error in Earful; the command prints the traceback on standard error |
 
 ### `earful init`
 
@@ -1056,7 +1058,6 @@ providers, the generated test wraps the class in an `entrypoint=` session.
 | --- | --- |
 | `-o`, `--output FILE` | Write there. The default is `test_<agent>.py`, or `test_<function>.py` for a bot |
 | `--write` | Name a durable write for the generated scenario. Repeat for additional writes. |
-| `--scripted-turns` | Optional for LiveKit. Writes the choice of silence-based turn detection into the case. |
 
 ### `earful check`
 
@@ -1108,7 +1109,7 @@ Set `OPENAI_API_KEY` before invoking it. `OPENAI_BASE_URL` sets the default endp
 | `--seed N` | The seed. Default 0, or the one the case holds: a different one is refused |
 | `--variables A,B` | The kinds of time to move, or `none` |
 | `--faults A,B` | The faults to add, or `none` |
-| `--fault-profile PROFILE` | Named fault set: `backend` (default), `providers`, or `all` |
+| `--fault-profile PROFILE` | Named fault set: `backend` (default), `providers`, `lifecycle`, or `all` |
 | `--metamorphic` | Also run zero-config metamorphic sweeps (`noise-invariance`, `retry-idempotency`) |
 | `--pairs` | Also try two changes at once |
 | `--profiles N` | Seeded provider-timing profiles |

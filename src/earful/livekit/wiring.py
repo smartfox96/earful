@@ -231,6 +231,7 @@ def session_ports(
         disconnect=disconnect,
         history=history,
         close=close,
+        playout_progress=lambda: active_sink.progress,
     )
 
 

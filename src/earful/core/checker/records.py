@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..context_policy import ContextPolicy
+from ..unicode import has_transcript
+
 Event = dict[str, Any]
+
+_CJK_KANA_THAI = (
+    r"[\u0E00-\u0E7F\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF"
+    r"\uF900-\uFAFF\U00020000-\U0002FFFF]"
+)
+_NO_SPACE_EDGE = re.compile(rf"(?<={_CJK_KANA_THAI}) | (?={_CJK_KANA_THAI})")
 
 
 @dataclass
@@ -32,16 +42,78 @@ class Speech:
 
     @property
     def noise(self) -> bool:
-        return not self.transcript
+        return not has_transcript(self.transcript)
 
     @property
     def words(self) -> list[str]:
-        return self.transcript.split()
+        return self.transcript.split() if has_transcript(self.transcript) else []
 
 
 def plain(text: str | None) -> str:
-    """A text with its runs of whitespace as single spaces, as texts are compared."""
-    return " ".join((text or "").split())
+    """A text with its runs of whitespace as single spaces (none beside CJK, kana, or Thai)."""
+    collapsed = " ".join((text or "").split())
+    return _NO_SPACE_EDGE.sub("", collapsed)
+
+
+def redact_forms(text: str, policy: ContextPolicy) -> list[str]:
+    """The raw form of ``text``, plus its redacted form when ``policy`` changes it."""
+    if not policy.redact_patterns:
+        return [text]
+    redacted = policy.redact(text)
+    return [text, redacted] if redacted != text else [text]
+
+
+def map_redacted_words(
+    words: list[str],
+    text: str,
+    policy: ContextPolicy,
+    *,
+    cut_short: bool,
+) -> tuple[int, int, bool]:
+    """Map remembered ``text`` back to original-word coordinates ``(whole, partly, obscured)``.
+
+    ``obscured`` is True when ``cut_short`` is True and redaction erased every distinguishing
+    word of the reply so memory cannot tell how much was heard.
+    """
+    raw = " ".join(words)
+    got_plain = plain(text)
+    raw_plain = plain(raw)
+    if not policy.redact_patterns:
+        whole, partly = held_words(words, text)
+        return whole, partly, False
+    red_plain = plain(policy.redact(raw))
+    if red_plain == "" and got_plain == "":
+        if cut_short and words:
+            return 0, 0, True
+        return len(words), 0, False
+    if (
+        red_plain != ""
+        and got_plain == red_plain
+        and len(words) > 1
+        and all(
+            plain(policy.redact(" ".join(words[:k]))) == red_plain for k in range(1, len(words) + 1)
+        )
+    ):
+        if cut_short:
+            return 0, 0, True
+        return len(words), 0, False
+    if raw_plain.startswith(got_plain) and (
+        not red_plain.startswith(got_plain) or raw_plain == red_plain
+    ):
+        whole, partly = held_words(words, text)
+        return whole, partly, False
+    best_k = 0
+    best_prefix = ""
+    for k in range(len(words) + 1):
+        pref = plain(policy.redact(" ".join(words[:k])))
+        if got_plain == pref or (pref and got_plain.startswith(pref + " ")):
+            best_k = k
+            best_prefix = pref
+        elif pref == "" and got_plain == "":
+            best_k = k
+            best_prefix = ""
+    partly = 1 if got_plain != best_prefix else 0
+    return best_k, partly, False
 
 
 def held_words(words: list[str], text: str) -> tuple[int, int]:
@@ -49,10 +121,11 @@ def held_words(words: list[str], text: str) -> tuple[int, int]:
     1 if it ends inside the word after them."""
     held, at = 0, 0
     remembered = len(plain(text))
-    for word in words:
-        if remembered < at + len(word):
+    for idx in range(1, len(words) + 1):
+        end = len(plain(" ".join(words[:idx])))
+        if remembered < end:
             return held, int(remembered > at)
-        held, at = held + 1, at + len(word) + 1
+        held, at = idx, end
     return held, 0
 
 
@@ -223,7 +296,9 @@ class Playout:
     played: int = 0  # words whose last sample was consumed
     cut: int = 0  # 1 if playout stopped inside one of its words
     completed_us: dict[int, int] = field(default_factory=dict)  # word index -> completion time
+    word_segment: dict[int, Segment] = field(default_factory=dict)  # word index -> segment
     first_audible_us: int | None = None
+    first_started_us: int | None = None
     outlasted_hangup: bool = False
 
     @property

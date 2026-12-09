@@ -14,7 +14,7 @@ from pipecat.audio.turn.base_turn_analyzer import (
     EndOfTurnState,
 )
 from pipecat.frames.frames import Frame
-from pipecat.pipeline.pipeline import PipelineSink, PipelineSource
+from pipecat.pipeline.pipeline import Pipeline, PipelineSink, PipelineSource
 from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
@@ -39,6 +39,7 @@ from ..core.ledger import Ledger
 from ..core.search import CaseRefused
 from ..core.timebase import to_seconds, to_us
 from ..scripted.env import VIRTUAL_ENV_DEFAULTS, VirtualEnv
+from ..scripted.settings import Replaced, substituted
 from . import seams
 from .pipeline import format_start_strategy, pipeline_shape
 from .providers import ScriptedLLM, ScriptedSTT, ScriptedUser, StampedTTS
@@ -204,6 +205,49 @@ def _walk_processors(root: FrameProcessor) -> Iterator[FrameProcessor]:
         yield from _walk_processors(proc)
 
 
+def _holder(root: FrameProcessor, member: FrameProcessor) -> FrameProcessor | None:
+    """The innermost processor around ``member`` that is not a plain ``Pipeline``."""
+    for proc in root.processors:
+        if proc is member:
+            return None if type(root) is Pipeline else root
+        if any(inner is member for inner in _walk_processors(proc)):
+            inside = _holder(proc, member)
+            return inside if inside is not None or type(root) is Pipeline else root
+    return None
+
+
+class _Substitution:
+    """Stands Earful's parties in for the application's services in its pipeline. Each
+    change either happens and is recorded for the header, or refuses the case."""
+
+    def __init__(self, outer: Pipeline) -> None:
+        self._outer = outer
+        self.replaced: list[Replaced] = []
+        self.carried: dict[str, Any] = {}
+
+    def _refuse(self, member: FrameProcessor) -> CaseRefused:
+        holder = _holder(self._outer, member)
+        where = f"inside a {type(holder).__name__}" if holder is not None else "out of reach"
+        return CaseRefused(
+            f"{describe_service(member)} sits {where}: Earful stands in for a service only "
+            "where a Pipeline lists it, so it would run in place of Earful's"
+        )
+
+    def replace(self, where: str, old: FrameProcessor, new: FrameProcessor) -> Replaced:
+        if not seams.replace_in_pipeline(self._outer, old, new):
+            raise self._refuse(old)
+        return self.override(where, describe_service(old))
+
+    def insert_after(self, anchor: FrameProcessor, new: FrameProcessor) -> None:
+        if not seams.insert_after_in_pipeline(self._outer, anchor, new):
+            raise self._refuse(anchor)
+
+    def override(self, where: str, what: str) -> Replaced:
+        done = Replaced(where, what)
+        self.replaced.append(done)
+        return done
+
+
 def _unique_services(services: Iterator[Any]) -> list[Any]:
     seen_ids: set[int] = set()
     unique = []
@@ -214,14 +258,28 @@ def _unique_services(services: Iterator[Any]) -> list[Any]:
     return unique
 
 
-def _forward_llm(app_llm: LLMService, scripted_llm: ScriptedLLM) -> None:
-    """Forward dynamic tool and frame operations on the app's LLM reference to ``ScriptedLLM``."""
-    seams.forward_llm_methods(app_llm, scripted_llm)
+def _stand_in_llm(subs: _Substitution, app_llm: LLMService, model: ScriptedLLM) -> None:
+    """The scripted model takes the application's place, functions, handlers and settings."""
+    seams.copy_llm_functions(app_llm, model)
+    seams.copy_event_handlers(app_llm, model)
+    subs.carried.update(seams.carry_llm_settings(app_llm, model))
+    subs.replace("llm", app_llm, model)
+    seams.forward_llm_methods(app_llm, model)
 
 
-def _forward_tts(app_tts: TTSService, stamped_tts: StampedTTS) -> None:
-    """Forward direct frame/transformer calls on the app's TTS reference to ``StampedTTS``."""
-    seams.forward_tts_methods(app_tts, stamped_tts)
+def _stand_in_tts(subs: _Substitution, app_tts: TTSService, voice: StampedTTS, asked: bool) -> None:
+    """The scripted voice takes the application's place, and gives word times when the
+    application's voice does. ``asked``: the case asks for word times whatever it does."""
+    for text_type, transform in seams.tts_text_transforms(app_tts):
+        voice.add_text_transformer(transform, text_type)
+    seams.copy_event_handlers(app_tts, voice)
+    subs.replace("tts", app_tts, voice)
+    seams.forward_tts_methods(app_tts, voice)
+    if seams.gives_word_times(app_tts):
+        voice.give_word_times()
+        subs.carried["tts.word_timestamps"] = True
+    elif asked:
+        subs.override("tts.word_timestamps", f"{describe_service(app_tts)} gives none")
 
 
 @dataclass(frozen=True)
@@ -232,6 +290,7 @@ class VirtualizedPipeline:
     assistant: LLMAssistantAggregator
     context: LLMContext
     substituted: dict[str, str]
+    carried: dict[str, Any]
     vad_start_secs: float
     vad_stop_secs: float
     session_override: dict[str, Any]
@@ -250,6 +309,7 @@ def virtualize_pipeline(
     default_vad_start: float,
     default_vad_stop: float,
     default_speech_timeout: float = 0.6,
+    word_timestamps: bool = False,
     ledger: Ledger | None = None,
     early_eou: dict[int, int] | None = None,
     late_eou: dict[int, int] | None = None,
@@ -290,11 +350,11 @@ def virtualize_pipeline(
             "own, which Earful does not script"
         )
 
-    substituted: dict[str, str] = {}
+    subs = _Substitution(outer)
     vad_procs = [p for p in all_procs if isinstance(p, VADProcessor)]
 
     if realtime_service is not None:
-        substituted["realtime_llm"] = describe_service(realtime_service)
+        subs.override("realtime_llm", describe_service(realtime_service))
         seams.zero_realtime_handoff_delay(user_agg)
         if not seams.realtime_turn_detection_disabled(realtime_service):
             user_input.disable_local_vad()
@@ -319,46 +379,34 @@ def virtualize_pipeline(
             )
 
         if app_stts:
-            primary_stt = app_stts[0]
-            substituted["stt"] = describe_service(primary_stt)
-            seams.copy_event_handlers(primary_stt, stt)
-            seams.replace_in_pipeline(outer, primary_stt, stt)
             for extra_stt in app_stts[1:]:
-                seams.replace_in_pipeline(outer, extra_stt, _PassThrough())
+                subs.replace("stt", extra_stt, _PassThrough())
+            seams.copy_event_handlers(app_stts[0], stt)
+            subs.replace("stt", app_stts[0], stt)
         elif not any(p is stt for p in all_procs):
-            seams.insert_after_in_pipeline(outer, user_input, stt)
+            subs.insert_after(user_input, stt)
 
         if app_llms:
-            primary_llm = app_llms[0]
-            substituted["llm"] = describe_service(primary_llm)
-            seams.copy_llm_functions(primary_llm, model)
-            seams.copy_event_handlers(primary_llm, model)
-            seams.replace_in_pipeline(outer, primary_llm, model)
-            _forward_llm(primary_llm, model)
+            _stand_in_llm(subs, app_llms[0], model)
         elif not any(p is model for p in all_procs):
             raise CaseRefused("entrypoint pipeline does not include an LLMService")
 
         if app_ttss:
-            primary_tts = app_ttss[0]
-            substituted["tts"] = describe_service(primary_tts)
-            for text_type, transform in seams.tts_text_transforms(primary_tts):
-                voice.add_text_transformer(transform, text_type)
-            seams.copy_event_handlers(primary_tts, voice)
-            seams.replace_in_pipeline(outer, primary_tts, voice)
-            _forward_tts(primary_tts, voice)
+            _stand_in_tts(subs, app_ttss[0], voice, word_timestamps)
         elif not any(p is voice for p in all_procs):
-            seams.insert_after_in_pipeline(outer, model, voice)
+            subs.insert_after(model, voice)
 
-    for vad_proc in vad_procs:
-        if "vad" not in substituted:
-            substituted["vad"] = describe_service(vad_proc)
-        seams.replace_in_pipeline(outer, vad_proc, _PassThrough())
-
-    # Virtualize VADAnalyzer on the user aggregator and sync ScriptedUser timings.
+    # The VAD timing the application set, on a VADProcessor or on the user aggregator.
     vad_start, vad_stop = default_vad_start, default_vad_stop
-    vad_analyzer, found_start, found_stop = seams.virtualize_vad(user_agg)
-    if vad_analyzer is not None:
-        substituted["vad"] = describe_service(vad_analyzer)
+    found: list[tuple[Any, Any, Any]] = []
+    for vad_proc in vad_procs:
+        subs.replace("vad", vad_proc, _PassThrough())
+        found.append(seams.processor_vad(vad_proc))
+    found.append(seams.virtualize_vad(user_agg))  # the aggregator's, if any, decides
+    for vad_analyzer, found_start, found_stop in found:
+        if vad_analyzer is None:
+            continue
+        subs.override("vad", describe_service(vad_analyzer))
         if isinstance(found_start, (int, float)):
             vad_start = float(found_start)
         if isinstance(found_stop, (int, float)):
@@ -366,15 +414,16 @@ def virtualize_pipeline(
         user_input.set_vad_params(start_secs=vad_start, stop_secs=vad_stop)
 
     if completion := seams.virtualize_turn_completion(user_agg, default_speech_timeout):
-        substituted["turn_completion"] = completion
+        subs.override("turn_completion", completion)
 
     # Virtualize any TurnAnalyzerUserTurnStopStrategy (e.g. SmartTurn) on the user aggregator.
     for strategy in seams.turn_analyzer_strategies(user_agg):
         analyzer = ScriptedTurnAnalyzer(ledger=ledger, late_eou=late_eou)
         old_analyzer = seams.replace_turn_analyzer(strategy, analyzer)
         if not isinstance(old_analyzer, ScriptedTurnAnalyzer):
-            substituted["turn_analyzer"] = describe_service(old_analyzer)
+            subs.override("turn_analyzer", describe_service(old_analyzer))
         user_input.clear_late_eou()
+    named = substituted(subs.replaced)
 
     # Read effective turn strategy and timing metadata for the run header.
     user_params = seams.aggregator_params(user_agg)
@@ -386,7 +435,7 @@ def virtualize_pipeline(
     if any(isinstance(s, TurnAnalyzerUserTurnStopStrategy) for s in stop_list):
         min_ep_us = 0
         turn_end_us = to_us(vad_stop)
-        turn_det: str | None = substituted.get("turn_analyzer", "ScriptedTurnAnalyzer")
+        turn_det: str | None = named.get("turn_analyzer", "ScriptedTurnAnalyzer")
     elif stop_list and isinstance(stop_list[0], SpeechTimeoutUserTurnStopStrategy):
         speech_timeout = float(seams.speech_timeout(stop_list[0]))
         min_ep_us = to_us(speech_timeout)
@@ -395,7 +444,7 @@ def virtualize_pipeline(
     else:
         min_ep_us = 0
         turn_end_us = to_us(vad_stop)
-        turn_det = substituted.get("turn_analyzer")
+        turn_det = named.get("turn_analyzer")
 
     session_override: dict[str, Any] = {
         "min_interruption_duration_us": to_us(vad_start),
@@ -418,7 +467,8 @@ def virtualize_pipeline(
         user=user_agg,
         assistant=assistant_agg,
         context=context,
-        substituted=substituted,
+        substituted=named,
+        carried=subs.carried,
         vad_start_secs=vad_start,
         vad_stop_secs=vad_stop,
         session_override=session_override,

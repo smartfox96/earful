@@ -41,7 +41,7 @@ def booking_case(name: str, *, bypass: bool = False) -> Case:
         speeches=[UserSpeech(0.5, 1.5, "Book a table.")],
         http=[HttpRoute("POST", URL, intent="book", tools=("book",))],
         backend_mode="keyed",
-        faults=[] if bypass else [Fault("backend.timeout", 1, 0.1)],
+        faults=[] if bypass else [Fault("http.connection_reset", 1, 0.1)],
         policy=ScriptedModel()
         .when(tool_succeeded("book"), say="Your table is booked.", claims=["book"])
         .otherwise(call="book"),

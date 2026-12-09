@@ -156,7 +156,8 @@ class RealtimeHistory:
                 item["text"] = trimmed
                 item["interrupted"] = True
                 if item.get("parts"):
-                    item["parts"][0]["to"] = len(trimmed)
+                    first, *rest = item["parts"]
+                    item["parts"] = [{**first, "to": len(trimmed)}, *rest]
                 break
         return trimmed
 

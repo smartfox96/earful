@@ -15,7 +15,7 @@ environment it builds on Python 3.13 holds anything else.
 
 {LIVEKIT_RELEASES}
 
-The last two columns say whether the release has the two known defects Earful reproduces
+The last {LIVEKIT_DEFECT_COUNT} columns say whether the release has the {LIVEKIT_DEFECT_COUNT} known defects Earful reproduces
 (`docs/cases/`). A search of your own agent on an affected release can meet them.
 
 `pip install "earful[livekit]"` accepts livekit-agents from {LIVEKIT_LOWEST} up to, and not
@@ -82,16 +82,17 @@ calls have run and while the session closes, calls none under `"required"`, call
 tool than the one named, or calls two tools at once under `parallel_tool_calls=False` is a
 harness error. A run without a hangup ends once the agent is quiet, with no tool running
 and no reply generated or played, every backend write under way has its outcome and every
-L1 deadline has passed. An agent still busy `drain_timeout` after the scenario makes the
-run invalid, and the error names what was running.
+L1 deadline has passed. A run still busy `drain_timeout` after the scenario records
+`stalled` on `run.end` and fails `L1/stalled`; a write with no outcome, or a loop that
+never waits, makes the run invalid.
 
 ## What CI runs for LiveKit
 
 The full tier of CI runs every cell below, each night on `main` and on request. A release
 runs them on its commit, macOS only for the oldest and the newest release. A cell runs
-every test, checks that each of the six reference scenarios gives the committed ledger
-byte for byte in 100 runs in one process and 20 in fresh processes, runs the two
-historical cases, and replays both kept failures. The five tests that run the examples of
+every test, checks that each of the {LIVEKIT_GOLDEN_COUNT} reference scenarios gives the committed ledger
+byte for byte in 100 runs in one process and 20 in fresh processes, runs the {LIVEKIT_DEFECT_COUNT}
+historical cases, and replays the {LIVEKIT_BUNDLE_COUNT} kept failures. The five tests that run the examples of
 a page from end to end run in the cells on Linux with Python 3.13 alone. A pull request
 runs the cells its changed paths select (`CONTRIBUTING.md`, "What CI runs"): a
 change to the LiveKit adapter or to the core runs the oldest and the newest release on
@@ -115,9 +116,9 @@ oldest jsonschema the package accepts, 4.18.0 (`scripts/make_bare_env.sh`).
 The full tier runs every row below. A release runs them on its commit, macOS only for
 the newest release. A row builds the pinned environment without livekit-agents and runs
 every test that does not need it: the Pipecat tests and the tests of the core. It fails if
-any of those is skipped (`scripts/ran_every_test.sh --without livekit`). Each row also runs the seven Pipecat
+any of those is skipped (`scripts/ran_every_test.sh --without livekit`). Each row also runs the {PIPECAT_GOLDEN_COUNT} Pipecat
 reference cases 120 times and compares them with the committed ledgers
-(`scripts/repeat.py`), runs the historical case, and replays the kept failure. A pull request that changes the Pipecat adapter runs both
+(`scripts/repeat.py`), runs the historical case, and replays the {PIPECAT_BUNDLE_COUNT} kept failure. A pull request that changes the Pipecat adapter runs both
 releases on Linux with Python 3.13 from the checkout, and one that changes the core runs
 the newest.
 
@@ -160,8 +161,9 @@ The thread, descriptor and child process counts are collected in one harness err
 `work left the virtual clock (threads started: 1)`.
 
 Cases run `asyncio.to_thread` and default-executor calls inline at the current virtual instant.
-An attempted synchronous network connection or datagram records its destination and raises
-`OSError`. The recorder permits network calls within its model completer.
+An attempted synchronous network connection, datagram, or external DNS lookup records its
+destination and raises `OSError` / `socket.gaierror`. The recorder permits network calls
+within its model completer.
 
 A task that never waits, such as one that polls with `asyncio.sleep(0)`, holds the loop at
 one instant. After 1 000 loop passes at one instant the clock moves to the next timer, as
@@ -183,9 +185,9 @@ During a run these reads return the loop's time, on the thread the run is on:
 | Read | Value |
 | --- | --- |
 {VIRTUAL_READS}
-| `datetime.datetime.now()`, `datetime.datetime.utcnow()` | Virtual wall time derived from `time.time()` (both module lookups and direct `from datetime import datetime` bindings in loaded application modules) |
+| `datetime.datetime.now()`, `datetime.datetime.utcnow()` | Virtual wall time derived from `time.time()` (naive `now()` returns UTC so it agrees with `date.today()` on every timezone; covers module lookups and direct imports in loaded modules including `__main__`) |
 | `datetime.date.today()` | UTC date on the virtual wall clock, including direct imports of `date` |
-| `uuid.uuid4()`, `secrets.choice()`, `secrets.token_bytes()`, `secrets.token_hex()` | Deterministic values seeded from the case's seed, so generated IDs repeat across runs |
+| `uuid.uuid4()`, `secrets.*`, `os.urandom()`, `random._urandom()`, no-arg `random.Random.seed()`, global `random` | Deterministic values seeded from the case's seed (with global `random` state saved and restored around the run) |
 | A pydantic field whose `default_factory` is one of the six functions above, when its model is built by its class or by `model_construct` | As that function. If the model's validator cannot be rebuilt, the run is invalid and names the field |
 | The start and end of an OpenTelemetry span | As `time.time_ns()` |
 

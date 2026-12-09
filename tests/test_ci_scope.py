@@ -234,6 +234,8 @@ _EXAMPLES = {
     "tests/conftest.py": "tests/conftest.py",
     "tests/*.py": "tests/test_releases.py",
     "tests/shapes/*.py": "tests/shapes/corpus.py",
+    "tests/twice/*.py": "tests/twice/check.py",
+    "tests/http_rows/**": "tests/http_rows/aiohttp.txt",
     "src/earful/releases.toml": "src/earful/releases.toml",
     "src/**": "src/earful/core/schemas/ledger.json",
     "pyproject.toml": "pyproject.toml",
@@ -478,3 +480,12 @@ def test_the_result_says_what_the_scope_decided_and_what_each_job_did(tmp_path):
         check=False,
     )
     assert failed.returncode == 1 and "lint had to run and its result is 'failure'" in failed.stderr
+
+
+def test_sc1_prose_job_kept_when_no_livekit_cell_runs_slow_steps():
+    middle = list(LIVEKIT)[1]
+    planned = ci_scope.plan(
+        "pull-request",
+        ["docs/testing.md", f"compat/lk-{middle}.lock.txt", "src/earful/pipecat/harness.py"],
+    )
+    assert "prose" in planned.jobs

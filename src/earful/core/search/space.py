@@ -8,6 +8,7 @@ from typing import Any
 
 from .. import case as cases
 from ..case import Variable
+from ..unicode import has_transcript
 from .runner import Event
 
 # One 10 ms audio frame either side: the finest step at which a framework is given audio.
@@ -22,6 +23,22 @@ STRETCHED = ("backend.latency", "llm.duration")
 
 
 @dataclass(frozen=True)
+class SearchSpace:
+    """Bounds governing what timing and fault variants a search may construct."""
+
+    delay_limit_us: int = DELAY_LIMIT_US
+
+    def allows(self, value_us: int | None) -> bool:
+        return value_us is None or value_us <= self.delay_limit_us
+
+    def check(self, value_us: int | None, label: str = "delay") -> None:
+        if not self.allows(value_us):
+            raise ValueError(
+                f"{label} ({value_us} us) exceeds delay_limit_us ({self.delay_limit_us} us)"
+            )
+
+
+@dataclass(frozen=True)
 class FaultPlacementSpec:
     """Declarative placement rule for one non-backend fault kind."""
 
@@ -31,7 +48,11 @@ class FaultPlacementSpec:
 
 
 def _transcribed_speeches(case: cases.Case, _events: list[Event]) -> list[int]:
-    return [idx for idx, speech in enumerate(case["speeches"], 1) if speech["transcript"]]
+    return [
+        idx
+        for idx, speech in enumerate(case["speeches"], 1)
+        if has_transcript(speech["transcript"])
+    ]
 
 
 def _all_speeches(case: cases.Case, _events: list[Event]) -> range:
@@ -67,8 +88,19 @@ def _effect_requests(_case: cases.Case, events: list[Event]) -> list[int]:
     return [e["data"]["request"] for e in events if e["kind"] == "effect.requested"]
 
 
+def _effect_writes(_case: cases.Case, events: list[Event]) -> list[int]:
+    """The writes no HTTP request made: a client's duplicate is refused on an HTTP write."""
+    made = cases.http_writes(events)
+    return [n for n in _effect_requests(_case, events) if n not in made]
+
+
 def _http_requests(_case: cases.Case, events: list[Event]) -> list[int]:
     return [e["data"]["request"] for e in events if e["kind"] == "http.requested"]
+
+
+def _http_connections(_case: cases.Case, events: list[Event]) -> range:
+    numbers = [e["data"].get("connection", 0) for e in events if e["kind"] == "http.requested"]
+    return range(1, max(numbers, default=0) + 1)
 
 
 def _word_aligned_utterances(_case: cases.Case, events: list[Event]) -> list[int]:
@@ -101,8 +133,10 @@ FAULT_PLACEMENT_SPECS: tuple[FaultPlacementSpec, ...] = (
     FaultPlacementSpec("tts.stall", 500_000, _synthesized_utterances),
     FaultPlacementSpec("tts.reconnect_delay", 500_000, _reconnect_slots),
     FaultPlacementSpec("http.connection_reset", 50_000, _http_requests),
+    FaultPlacementSpec("http.connection_aborted", 50_000, _http_requests),
+    FaultPlacementSpec("http.connection_refused", None, _http_connections),
     FaultPlacementSpec("user.mid_speech_hangup", None, _all_speeches),
-    FaultPlacementSpec("client.duplicate_write", 10_000, _effect_requests),
+    FaultPlacementSpec("client.duplicate_write", 10_000, _effect_writes),
     FaultPlacementSpec("session.close_with_write_pending", 50_000, _effect_requests),
 )
 _FAULT_SPECS_BY_KIND: dict[str, FaultPlacementSpec] = {
@@ -189,7 +223,7 @@ def anchors(header: dict[str, Any], speech: dict[str, Any]) -> dict[str, int]:
         if length >= interrupt:
             out["interrupt"] = interrupt
         out["vad_end"] = length + vad["min_silence_us"]
-    if speech["transcript"]:
+    if has_transcript(speech["transcript"]):
         out["transcript"] = length + speech["stt_delay_us"]
     out["turn_end"] = length + turn_end_delay(header)
     return out

@@ -667,7 +667,13 @@ def test_lifecycle_fault_profiles_validation_schema_and_declarative_placement():
     from earful.core.search.space import PROVIDER_FAULT_DEFAULTS_US, provider_fault_specs
     from earful.scripted.case import Fault
 
-    assert cases.FAULT_PROFILES["backend"] == ("backend.error", "backend.timeout", "backend.drop")
+    assert cases.FAULT_PROFILES["backend"] == (
+        "backend.error",
+        "backend.timeout",
+        "backend.drop",
+        "backend.stall",
+        "backend.applied_then_error",
+    )
     assert cases.FAULT_PROFILES["lifecycle"] == (
         "user.mid_speech_hangup",
         "client.duplicate_write",
@@ -831,6 +837,8 @@ def test_lifecycle_fault_profiles_validation_schema_and_declarative_placement():
         "tts.stall": 500_000,
         "tts.reconnect_delay": 500_000,
         "http.connection_reset": 50_000,
+        "http.connection_aborted": 50_000,
+        "http.connection_refused": None,
         "user.mid_speech_hangup": None,
         "client.duplicate_write": 10_000,
         "session.close_with_write_pending": 50_000,

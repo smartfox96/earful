@@ -7,7 +7,7 @@ from . import m2_tools
 from . import policy as policies
 from .m2_context import TOOL_ITEMS as _TOOL_ITEMS
 from .m2_context import M2Context as _Context
-from .records import plain
+from .records import plain, redact_forms
 from .report import ContractResult, Finding, result, verdict
 from .view import Event, Speech, View
 
@@ -42,7 +42,7 @@ def _user_text(view: View, context: _Context) -> None:
     present_texts.discard("")
     for index in context.holds.stray:
         item = context.items[index]
-        if item.get("context_op") or cp.allow_synthetic_turns:
+        if item.get("context_op"):
             continue
         text = item.get("text")
         if plain(text) in present_texts:
@@ -53,6 +53,8 @@ def _user_text(view: View, context: _Context) -> None:
                     (context.event["seq"],),
                 )
             )
+            continue
+        if cp.allow_synthetic_turns:
             continue
         context.unknown.append(
             (
@@ -79,7 +81,7 @@ def _user_text(view: View, context: _Context) -> None:
         if not item.get("context_op"):
             raw = " ".join(by_index[s].transcript for s in speeches)
             expected, got = plain(raw), plain(item.get("text"))
-            ok = got == expected or (bool(cp.redact_patterns) and got == plain(cp.redact(raw)))
+            ok = any(got == plain(form) for form in redact_forms(raw, cp))
             if not ok:
                 msg = f"item {index} holds {got!r}, but its speeches {speeches} said {expected!r}"
                 context.findings.append(Finding("rule a", msg, seq))
@@ -103,9 +105,7 @@ def _stray_covers_speech(view: View, context: _Context, speech: Speech) -> bool:
     ]
     if not eligible:
         return False
-    candidates = {plain(speech.transcript)}
-    if cp.redact_patterns:
-        candidates.add(plain(cp.redact(speech.transcript)))
+    candidates = {plain(form) for form in redact_forms(speech.transcript, cp)}
     delivered = [s for s in context.delivered if not s.backchannel and s.words]
     pos = next((i for i, s in enumerate(delivered) if s.index == speech.index), None)
     if pos is not None:
@@ -114,9 +114,7 @@ def _stray_covers_speech(view: View, context: _Context, speech: Speech) -> bool:
                 if start == pos and end == pos:
                     continue
                 joined = " ".join(s.transcript for s in delivered[start : end + 1])
-                candidates.add(plain(joined))
-                if cp.redact_patterns:
-                    candidates.add(plain(cp.redact(joined)))
+                candidates.update(plain(form) for form in redact_forms(joined, cp))
     candidates.discard("")
     if not candidates:
         return False
@@ -265,16 +263,18 @@ def _replies(view: View, context: _Context) -> None:
                 Finding("rule c", f"{key} appears before it was generated", (event["seq"],))
             )
             continue
+        if not plain(spoken.text):
+            continue
         first_idx = entries[0][0]
         if not context.items[first_idx].get("context_op"):
             remembered = context.holds.remembered(key)
-            expected = cp.redact(spoken.text) if cp.redact_patterns else spoken.text
-            if not plain(expected).startswith(plain(remembered)):
+            forms = redact_forms(spoken.text, cp)
+            if not any(plain(form).startswith(plain(remembered)) for form in forms):
                 context.findings.append(
                     Finding(
                         "rule c",
                         f"{key} is remembered as {remembered!r}, which is not a prefix of "
-                        f"{expected!r}",
+                        f"{forms[-1]!r}",
                         (spoken.born["seq"], event["seq"]),
                     )
                 )

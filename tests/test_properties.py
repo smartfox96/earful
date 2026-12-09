@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 
 from earful.core import case as cases
 from earful.core.case import Variable
+from earful.core.case_rules import wrong_wait
 from earful.core.checker import FAIL, NOT_EXERCISED, PASS, UNOBSERVABLE, check
 from earful.core.checker.report import RULES
 from earful.core.ledger import SOURCES, read_jsonl, run_id
@@ -96,7 +97,9 @@ def a_case(draw, transcripts=None):
                 at,
                 transcript,
                 stt_delay_us=draw(st.sampled_from([0, 200_000, 350_000])),
-                expects_reply=draw(st.sampled_from([None, True, False])),
+                expects_reply=draw(
+                    st.sampled_from([None, True, False] if transcript else [None, False])
+                ),
                 backchannel=draw(st.booleans()),
                 retires=draw(st.lists(st.sampled_from(["book-table-1", "cancel-1"]), max_size=1)),
             )
@@ -124,7 +127,7 @@ def a_case(draw, transcripts=None):
                 {
                     "of": of,
                     "nth": nth,
-                    "us": None if of == "backend.error" else draw(st.integers(0, 3_000_000)),
+                    "us": None if wrong_wait(of, 0) else draw(st.integers(0, 3_000_000)),
                 }
                 for nth, of in faults.items()
             ),

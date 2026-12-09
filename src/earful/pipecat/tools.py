@@ -14,6 +14,8 @@ from pipecat.services.llm_service import FunctionCallParams
 
 from ..core.backend import Effect, current_tool
 from ..core.ledger import Ledger, json_value, without_addresses
+from ..core.witnessing import witness
+from ..scripted import patches
 from ..scripted.discovery import observe
 from . import seams
 
@@ -58,14 +60,7 @@ class ToolWitness:
     ) -> None:
         self._invocations += 1
         tool = self._invocations
-        self._ledger.append(
-            "world",
-            "tool.called",
-            tool=tool,
-            name=params.function_name,
-            call_id=params.tool_call_id,
-            arguments=json_value(dict(params.arguments)),
-        )
+        self._tool_called(tool, params)
         report = params.result_callback
         told = False
 
@@ -73,17 +68,7 @@ class ToolWitness:
             nonlocal told
             if not told and (properties is None or properties.is_final):
                 told = True
-                self._ledger.append(
-                    "world",
-                    "tool.returned",
-                    tool=tool,
-                    name=params.function_name,
-                    output=json_value(result),
-                    text=json.dumps(result, ensure_ascii=False)
-                    if result is not None
-                    else "COMPLETED",
-                    expects_reply=seams.tool_expects_reply(result, properties),
-                )
+                self._tool_returned(tool, params.function_name, result, properties)
             await report(result, properties=properties)
 
         token = current_tool.set(tool)
@@ -97,7 +82,7 @@ class ToolWitness:
         except asyncio.CancelledError:
             if not told:
                 self.cancelled_call_ids.add(params.tool_call_id)
-                self._ledger.append("world", "tool.cancelled", tool=tool, name=params.function_name)
+                self._tool_cancelled(tool, params.function_name)
             raise
         except SystemExit as exc:
             self.refusal = f"tool {params.function_name!r} called sys.exit({exc.code!r})"
@@ -107,19 +92,57 @@ class ToolWitness:
             if told:
                 raise
             self.failed_call_ids.add(params.tool_call_id)
-            self._ledger.append(
-                "world",
-                "tool.raised",
-                tool=tool,
-                name=params.function_name,
-                error=type(exc).__name__,
-                message=without_addresses(str(exc)),
-                expects_reply=True,
-            )
+            self._tool_raised(tool, params.function_name, exc)
             raise
         finally:
             self._running.pop(tool, None)
             current_tool.reset(token)
+
+    @witness
+    def _tool_called(self, tool: int, params: FunctionCallParams) -> None:
+        self._ledger.append(
+            "world",
+            "tool.called",
+            tool=tool,
+            name=params.function_name,
+            call_id=params.tool_call_id,
+            arguments=json_value(dict(params.arguments)),
+        )
+
+    @witness
+    def _tool_returned(self, tool: int, name: str, result: Any, properties: Any) -> None:
+        if result is None:
+            text: str | None = "COMPLETED"
+        else:
+            try:
+                text = json.dumps(result, ensure_ascii=False)
+            except TypeError:
+                text = None
+        self._ledger.append(
+            "world",
+            "tool.returned",
+            tool=tool,
+            name=name,
+            output=json_value(result),
+            text=text,
+            expects_reply=seams.tool_expects_reply(result, properties),
+        )
+
+    @witness
+    def _tool_cancelled(self, tool: int, name: str) -> None:
+        self._ledger.append("world", "tool.cancelled", tool=tool, name=name)
+
+    @witness
+    def _tool_raised(self, tool: int, name: str, exc: Exception) -> None:
+        self._ledger.append(
+            "world",
+            "tool.raised",
+            tool=tool,
+            name=name,
+            error=type(exc).__name__,
+            message=without_addresses(str(exc)),
+            expects_reply=True,
+        )
 
 
 def witness_service_tools(
@@ -142,10 +165,10 @@ def witness_service_tools(
         if name in cancel or item.handler in witnessed:
             continue  # Pipecat's own tool, or one already wrapped
         if isinstance(item.handler, DirectFunctionWrapper):
-            item.handler.function = witness.wrap(item.handler.function, direct=True)
+            patches.wrap(item.handler, "function", lambda fn: witness.wrap(fn, direct=True))
             witnessed.append(item.handler)
         else:
-            item.handler = witness.wrap(item.handler)
+            patches.wrap(item, "handler", witness.wrap)
             witnessed.append(item.handler)
     names = {name or "*" for name in functions if name not in cancel}
     if collect := observe.get():

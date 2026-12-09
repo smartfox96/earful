@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import policy as policies
-from .records import held_words, plain
+from .records import map_redacted_words, plain, redact_forms
 from .report import ContractResult, Finding, Verdict, result, verdict
 from .view import Playout, Shown, Spoken, View
 
@@ -66,13 +66,21 @@ def _compare(
     text: str | None,
     marked: bool | None,
     context: Shown,
-) -> tuple[dict[str, Any], list[Finding]]:
+) -> tuple[dict[str, Any], list[Finding], list[tuple[str, str]]]:
     words, played, cut = item.words, playout.played, playout.cut
     cp = view.context_policy
-    # When redact_patterns are declared, measure word counts against the redacted spoken text.
-    effective_text = cp.redact(item.text) if cp.redact_patterns else item.text
-    effective_words = effective_text.split() if cp.redact_patterns else words
-    whole, partly = held_words(effective_words, text) if text else (0, 0)
+    forms = redact_forms(item.text, cp)
+    cut_short = played < len(words) or playout.interrupted
+    label = context.label
+    findings: list[Finding] = []
+    missing: list[tuple[str, str]] = []
+    seqs = (context.event["seq"],)
+    prefix_ok = text is None or any(plain(f).startswith(plain(text)) for f in forms)
+    obscured = False
+    if text is not None and prefix_ok:
+        whole, partly, obscured = map_redacted_words(words, text, cp, cut_short=cut_short)
+    else:
+        whole, partly = (0, 0)
     remembered = whole + partly
     if remembered > played + cut:
         drift = view.end_us(item, remembered) - view.end_us(item, played + cut)
@@ -80,7 +88,6 @@ def _compare(
         drift = view.end_us(item, whole) - view.end_us(item, played)
     else:
         drift = 0
-    label = context.label
     row = {
         "context": label,
         "remembered": remembered,
@@ -89,20 +96,19 @@ def _compare(
         "remembered_minus_played_and_cut": remembered - played - cut,
         "marked_interrupted": marked,
     }
-    findings: list[Finding] = []
-    seqs = (context.event["seq"],)
-    if text is not None and not plain(effective_text).startswith(plain(text)):
+    if not prefix_ok:
+        expected = forms[-1]
         findings.append(
             Finding(
                 "rule 1",
                 f"{label}: what it holds ({text!r}) is not a prefix of what was spoken "
-                f"({effective_text!r})",
+                f"({expected!r})",
                 seqs,
             )
         )
-        return row, findings
+        return row, findings, missing
     if playout.first_audible_us is None:
-        if text:
+        if text is not None and plain(text):
             findings.append(
                 Finding(
                     "rule 4",
@@ -111,9 +117,19 @@ def _compare(
                     seqs,
                 )
             )
-        return row, findings
-    cut_short = played < len(words) or playout.interrupted
-    if not cut_short and not text:
+        return row, findings, missing
+    if obscured:
+        missing.append(
+            (
+                "redacted-reply",
+                (
+                    f"{label}: declared redaction erased all distinguishing words of an "
+                    "interrupted reply, so how much of it is remembered cannot be told"
+                ),
+            )
+        )
+        return row, findings, missing
+    if not cut_short and text is None:
         findings.append(
             Finding(
                 "rule 2",
@@ -165,7 +181,7 @@ def _compare(
                 seqs,
             )
         )
-    return row, findings
+    return row, findings, missing
 
 
 def _fresh_handoff(view: View, item: Spoken, context: Shown) -> bool:
@@ -189,20 +205,20 @@ def _check_realtime_truncations(view: View, policy: policies.M1) -> list[Verdict
     for u in view.utterances.values():
         if u.call is not None:
             by_call.setdefault(u.call, []).append(u.utterance)
-    playouts = [e for e in view.events if e["kind"] == "playout.finished"]
+    heard_segs = view.heard_segments()
 
     out: list[Verdict] = []
     for e in truncs:
         d = e["data"]
+        if d["utterance"] is None and d["call"] is None:
+            continue
         utt_nums: set[int] = set()
         if d["utterance"] is not None:
             utt_nums.add(d["utterance"])
         elif d["call"] is not None:
             utt_nums.update(by_call.get(d["call"], ()))
-        matched = [
-            p for p in playouts if any(u in utt_nums for u in p["data"].get("utterances", ()))
-        ]
-        played_us = sum(int(p["data"]["position_us"]) for p in matched)
+        matched = [seg for seg in heard_segs if any(u in utt_nums for u in seg.utterances)]
+        played_us = sum(seg.played_us for seg in matched)
         truncated_us = int(d["audio_end_ms"]) * 1000
         findings: list[Finding] = []
         if truncated_us > played_us + policy.ahead_us:
@@ -212,7 +228,7 @@ def _check_realtime_truncations(view: View, policy: policies.M1) -> list[Verdict
                     "rule 3",
                     f"realtime truncate {d['audio_end_ms']} ms is {over} us ahead of "
                     f"sink playout ({played_us} us; ahead_us={policy.ahead_us})",
-                    (e["seq"], *(p["seq"] for p in matched)),
+                    (e["seq"], *(seg.event["seq"] for seg in matched)),
                 )
             )
         elif truncated_us + policy.behind_us < played_us:
@@ -222,7 +238,7 @@ def _check_realtime_truncations(view: View, policy: policies.M1) -> list[Verdict
                     "rule 2",
                     f"realtime truncate {d['audio_end_ms']} ms is {short} us behind "
                     f"sink playout ({played_us} us; behind_us={policy.behind_us})",
-                    (e["seq"], *(p["seq"] for p in matched)),
+                    (e["seq"], *(seg.event["seq"] for seg in matched)),
                 )
             )
         out.append(
@@ -230,7 +246,7 @@ def _check_realtime_truncations(view: View, policy: policies.M1) -> list[Verdict
                 "M1",
                 {"realtime_item": d["item_id"], "utterance": d["utterance"]},
                 f"truncated at {d['audio_end_ms']} ms vs sink played {played_us / 1000:.1f} ms",
-                events=[e, *matched],
+                events=[e, *(seg.event for seg in matched)],
                 findings=findings,
                 measures={
                     "audio_end_us": truncated_us,
@@ -316,7 +332,7 @@ def check(view: View, policy: policies.M1) -> ContractResult:
                 and context.event["kind"] in ("llm.request", "history.final")
                 and context.holds.unsaid
             ):
-                effective = cp.redact(item.text) if cp.redact_patterns else item.text
+                forms = redact_forms(item.text, cp)
                 cut_short = played < len(item.words) or playout.interrupted
                 marked_match = next(
                     (
@@ -324,10 +340,11 @@ def check(view: View, policy: policies.M1) -> ContractResult:
                         for i in context.holds.unsaid
                         if context.items[i].get("context_op")
                         and context.items[i].get("text")
-                        and (
-                            plain(effective).startswith(plain(context.items[i].get("text") or ""))
+                        and any(
+                            plain(f).startswith(plain(context.items[i].get("text") or ""))
                             if cut_short
-                            else plain(context.items[i].get("text") or "") == plain(effective)
+                            else plain(context.items[i].get("text") or "") == plain(f)
+                            for f in forms
                         )
                     ),
                     None,
@@ -335,26 +352,42 @@ def check(view: View, policy: policies.M1) -> ContractResult:
                 if marked_match is not None:
                     text = marked_match.get("text")
                     marked = bool(marked_match.get("interrupted"))
-                elif not cp.allow_synthetic_turns:
-                    unmarked = [
-                        i
-                        for i in context.holds.unsaid
-                        if not context.items[i].get("context_op") and context.items[i].get("text")
-                    ]
-                    if unmarked:
-                        unknown.append(
-                            (
-                                "undeclared-context-transform",
-                                (
-                                    f"{context.label}: uncorrelated assistant message(s) "
-                                    f"{unmarked} prevent checking whether this spoken reply was "
-                                    "preserved; mark intentional replacements with "
-                                    "earful.mark_context()"
-                                ),
-                            )
+                else:
+                    marked_summary = any(
+                        context.items[i].get("context_op")
+                        and plain(context.items[i].get("text") or "")
+                        and not any(
+                            plain(f).startswith(plain(context.items[i].get("text") or ""))
+                            for f in forms
                         )
+                        for i in context.holds.unsaid
+                    )
+                    if marked_summary:
                         continue
-            row, found = _compare(view, policy, item, playout, text, marked, context)
+                    if not cp.allow_synthetic_turns:
+                        unmarked = [
+                            i
+                            for i in context.holds.unsaid
+                            if not context.items[i].get("context_op")
+                            and context.items[i].get("text")
+                        ]
+                        if unmarked:
+                            unknown.append(
+                                (
+                                    "undeclared-context-transform",
+                                    (
+                                        f"{context.label}: uncorrelated assistant message(s) "
+                                        f"{unmarked} prevent checking whether this spoken reply "
+                                        "was preserved; mark intentional replacements with "
+                                        "earful.mark_context()"
+                                    ),
+                                )
+                            )
+                            continue
+            row, found, lost = _compare(view, policy, item, playout, text, marked, context)
+            if lost:
+                unknown.extend(lost)
+                continue
             rows.append(row)
             findings += found
 

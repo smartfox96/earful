@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -88,8 +89,14 @@ class Condition:
     def __and__(self, other: Test) -> Condition:
         return Condition(lambda c: self(c) and other(c), f"({self.name} and {_name(other)})")
 
+    def __rand__(self, other: Test) -> Condition:
+        return Condition(lambda c: other(c) and self(c), f"({_name(other)} and {self.name})")
+
     def __or__(self, other: Test) -> Condition:
         return Condition(lambda c: self(c) or other(c), f"({self.name} or {_name(other)})")
+
+    def __ror__(self, other: Test) -> Condition:
+        return Condition(lambda c: other(c) or self(c), f"({_name(other)} or {self.name})")
 
     def __invert__(self) -> Condition:
         return Condition(lambda c: not self(c), f"not {self.name}")
@@ -108,6 +115,8 @@ def user_said(*phrases: str) -> Condition:
     """The latest user message contains one of ``phrases``, whatever its case."""
     if not phrases:
         raise ValueError("user_said takes at least one phrase")
+    if not all(isinstance(p, str) for p in phrases):
+        raise TypeError("user_said phrases must be strings")
     return Condition(lambda c: _heard(c.last_user_turn, phrases), f"user_said{phrases!r}")
 
 
@@ -115,6 +124,8 @@ def user_ever_said(*phrases: str) -> Condition:
     """Some user message in the context contains one of ``phrases``, whatever its case."""
     if not phrases:
         raise ValueError("user_ever_said takes at least one phrase")
+    if not all(isinstance(p, str) for p in phrases):
+        raise TypeError("user_ever_said phrases must be strings")
     return Condition(
         lambda c: any(_heard(turn, phrases) for turn in c.user_turns),
         f"user_ever_said{phrases!r}",
@@ -193,6 +204,13 @@ class Rule:
 class NoRule(LookupError):
     """No rule of a scripted model matches the context it was shown."""
 
+    earful_mark = "script_missing"
+
+
+_CONDITION_FACTORIES: frozenset[Any] = frozenset(
+    {user_said, user_ever_said, tool_returned, tool_succeeded, tool_failed}
+)
+
 
 @dataclass(frozen=True)
 class ScriptedModel:
@@ -216,6 +234,15 @@ class ScriptedModel:
         """This model with one more rule, tried after those it already has."""
         if self.default is not None:
             raise ValueError("a rule added after otherwise() could never be reached")
+        if condition in _CONDITION_FACTORIES:
+            name = getattr(condition, "__name__", "condition")
+            raise TypeError(f"{name} is a condition factory; call it as {name}(...)")
+        if not callable(condition):
+            raise TypeError(f"when() condition must be callable, got {type(condition).__name__}")
+        try:
+            inspect.signature(condition).bind(None)
+        except TypeError as exc:
+            raise TypeError(f"when() condition must accept one Request argument: {exc}") from exc
         given = _given(answer, say, call, claims, ttft, duration)
         return ScriptedModel((*self.rules, Rule(condition, given)), None)
 
@@ -257,6 +284,13 @@ def _given(
     ttft: float | None,
     duration: float | None,
 ) -> Reply:
+    if answer is not None and not isinstance(answer, Reply):
+        raise TypeError(
+            f"answer must be a Reply (or use say=/call= keyword arguments), "
+            f"got {type(answer).__name__}"
+        )
+    if say and not say.strip():
+        raise ValueError("say cannot be whitespace-only; pass nonempty text or omit say")
     spelled = bool(say or call or claims or ttft is not None or duration is not None)
     if answer is not None and spelled:
         raise ValueError("give a Reply, or the parts of one, not both")

@@ -34,11 +34,14 @@ def test_pipecat_realtime_trailing_noise_and_tool_error_is_error_and_m2():
     # tool records is_error=True in llm.request & history.final (fixing tool_failed()/A3);
     # post-tool _reset_conversation wrapper does not fail M2 and keeps last_user_turn real.
     seen_last_user: list[str | None] = []
+    calls_made = 0
 
     async def _entry(transport: Any, _args: Any) -> None:
         llm = OpenAIRealtimeLLMService(api_key="sk-test")
 
         async def charge_card(params: FunctionCallParams) -> None:
+            nonlocal calls_made
+            calls_made += 1
             raise RuntimeError("card declined")
 
         llm.register_function("charge_card", charge_card)
@@ -64,6 +67,7 @@ def test_pipecat_realtime_trailing_noise_and_tool_error_is_error_and_m2():
             policy=ScriptedModel()
             .when(_saw_real_user, say="Sorry, your card was declined.")
             .when(tool_succeeded(), say="Payment succeeded.", claims=["charge"])
+            .when(lambda _ctx: calls_made >= 1, say="Missing tool output.")
             .otherwise(say="Trying now.", call=("charge_card", {"amount": 20})),
             intents=[Intent("charge", tools=("charge_card",))],
         )
@@ -201,3 +205,56 @@ def test_pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate():
     assert custom_data["settings"]["tts_synthesis_rate"] == 1.5
     rebuilt = pc_scenario.build(custom_data, make=lambda: default_case)
     assert rebuilt.tts_synthesis_rate == 1.5
+
+
+def test_pipecat_task_and_observer_exceptions_are_observed():
+    from pipecat.observers.base_observer import BaseObserver, FramePushed
+    from pipecat.services.openai.llm import OpenAILLMService
+
+    class BoomObserver(BaseObserver):
+        def __init__(self) -> None:
+            super().__init__()
+            self._fired = False
+
+        async def on_push_frame(self, data: FramePushed) -> None:
+            if not self._fired:
+                self._fired = True
+                raise RuntimeError("observer exploded")
+
+    async def entry(transport: Any, _args: Any) -> None:
+        llm = OpenAILLMService(api_key="sk-test")
+        pair = LLMContextAggregatorPair(LLMContext())
+        pipeline = Pipeline(
+            [transport.input(), pair.user(), llm, transport.output(), pair.assistant()]
+        )
+        worker = PipelineWorker(pipeline, observers=[BoomObserver()])
+
+        @worker.event_handler("on_pipeline_started")
+        async def _started(_w: Any, _f: Any) -> None:
+            async def bg() -> None:
+                raise ValueError("pipecat task exploded")
+
+            worker.create_task(bg(), name="bg_boom")
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.run(worker)
+
+    result = run_case(
+        Case(
+            name="pc_obs_task_boom",
+            entrypoint=entry,
+            speeches=[UserSpeech(0.5, 1.0, "Hello.")],
+            policy=ScriptedModel().otherwise(say="Hi."),
+        ),
+        require_valid=False,
+    )
+    assert not result.report.valid
+    raised = [e["data"] for e in result.events if e["kind"] == "app.raised"]
+    assert any(
+        "observer exploded" in item["message"] and item["error"] == "RuntimeError"
+        for item in raised
+    ), raised
+    assert any(
+        "pipecat task exploded" in item["message"] and item["error"] == "ValueError"
+        for item in raised
+    ), raised

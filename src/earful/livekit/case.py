@@ -74,6 +74,11 @@ class Case(DrainOptions, SessionOptions, ScriptedCase, AgentFactory):
                 f"a function; got an object of {type(self.agent).__name__}. Write "
                 f"agent=lambda: {type(self.agent).__name__}(...)"
             )
+        if self.entrypoint is not None and (unused := self._entrypoint_options()):
+            raise ValueError(
+                f"{', '.join(unused)}: an entrypoint builds its own AgentSession, which never "
+                "sees these; set them on that session"
+            )
         if self.entrypoint is not None and not (
             callable(self.entrypoint) or isinstance(self.entrypoint, str)
         ):
@@ -84,6 +89,15 @@ class Case(DrainOptions, SessionOptions, ScriptedCase, AgentFactory):
         from .scenario import INLINE, describe
 
         describe(self, INLINE, seed)
+
+    def _entrypoint_options(self) -> list[str]:
+        """The options set here that only a session Earful builds would take."""
+        given = {
+            "session_kwargs": bool(self.session_kwargs),
+            "allow_interruptions=False": not self.allow_interruptions,
+            "preemptive_generation=False": not self.preemptive_generation,
+        }
+        return [name for name, set_here in given.items() if set_here]
 
 
 @dataclass

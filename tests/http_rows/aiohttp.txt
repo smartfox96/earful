@@ -1,0 +1,264 @@
+ok none POST returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok none PUT returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok client1 POST returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok client1 PUT returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok waitfor1 POST returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok waitfor1 PUT returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok shield1 POST returned 200 at 0.0 | bg returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok shield1 PUT returned 200 at 0.0 | bg returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok retry3 POST returned 200 after [] at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok retry3 PUT returned 200 after [] at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok background POST returned queued at 0.0 | bg returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ok background PUT returned queued at 0.0 | bg returned 200 at 0.0
+    server: read #1 0.0; applied #1 0.0
+latency none POST returned 200 at 2.0
+    server: read #1 0.0; applied #1 2.0
+latency none PUT returned 200 at 2.0
+    server: read #1 0.0; applied #1 2.0
+latency client1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0; applied #1 2.0
+latency client1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0; applied #1 2.0
+latency waitfor1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0; applied #1 2.0
+latency waitfor1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0; applied #1 2.0
+latency shield1 POST returned pending at 1.0 | bg returned 200 at 2.0
+    server: read #1 0.0; applied #1 2.0
+latency shield1 PUT returned pending at 1.0 | bg returned 200 at 2.0
+    server: read #1 0.0; applied #1 2.0
+latency retry3 POST returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; close seen #1 1.0; read #2 1.0; applied #2 1.0; applied #1 2.0
+latency retry3 PUT returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; close seen #1 1.0; read #2 1.0; applied #2 1.0; deduplicated #1 2.0
+latency background POST returned queued at 0.0 | bg returned 200 at 2.0
+    server: read #1 0.0; applied #1 2.0
+latency background PUT returned queued at 0.0 | bg returned 200 at 2.0
+    server: read #1 0.0; applied #1 2.0
+error none POST returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+error none PUT returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+error client1 POST returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+error client1 PUT returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+error waitfor1 POST returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+error waitfor1 PUT returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+error shield1 POST returned 503 at 0.0 | bg returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+error shield1 PUT returned 503 at 0.0 | bg returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+error retry3 POST returned 503 after [] at 0.0
+    server: read #1 0.0; failed #1 0.0
+error retry3 PUT returned 503 after [] at 0.0
+    server: read #1 0.0; failed #1 0.0
+error background POST returned queued at 0.0 | bg returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+error background PUT returned queued at 0.0 | bg returned 503 at 0.0
+    server: read #1 0.0; failed #1 0.0
+stall none POST raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; close seen #1 300.0
+stall none PUT raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; close seen #1 300.0
+stall client1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0
+stall client1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0
+stall waitfor1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0
+stall waitfor1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0
+stall shield1 POST returned pending at 1.0 | bg raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; close seen #1 300.0
+stall shield1 PUT returned pending at 1.0 | bg raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; close seen #1 300.0
+stall retry3 POST returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; close seen #1 1.0; read #2 1.0; applied #2 1.0
+stall retry3 PUT returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; close seen #1 1.0; read #2 1.0; applied #2 1.0
+stall background POST returned queued at 0.0 | bg raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; close seen #1 300.0
+stall background PUT returned queued at 0.0 | bg raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; close seen #1 300.0
+stall_ap none POST raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 300.0
+stall_ap none PUT raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 300.0
+stall_ap client1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+stall_ap client1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+stall_ap waitfor1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+stall_ap waitfor1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+stall_ap shield1 POST returned pending at 1.0 | bg raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 300.0
+stall_ap shield1 PUT returned pending at 1.0 | bg raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 300.0
+stall_ap retry3 POST returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0; read #2 1.0; applied #2 1.0
+stall_ap retry3 PUT returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0; read #2 1.0; deduplicated #2 1.0
+stall_ap background POST returned queued at 0.0 | bg raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 300.0
+stall_ap background PUT returned queued at 0.0 | bg raised builtins.TimeoutError at 300.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 300.0
+drop none POST raised aiohttp.ServerDisconnectedError at 2.0
+    server: read #1 0.0
+drop none PUT returned 200 at 2.0
+    server: read #1 0.0; read #2 2.0; applied #2 2.0
+drop client1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0
+drop client1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0
+drop waitfor1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0
+drop waitfor1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; close seen #1 1.0
+drop shield1 POST returned pending at 1.0 | bg raised aiohttp.ServerDisconnectedError at 2.0
+    server: read #1 0.0
+drop shield1 PUT returned pending at 1.0 | bg returned 200 at 2.0
+    server: read #1 0.0; read #2 2.0; applied #2 2.0
+drop retry3 POST returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; close seen #1 1.0; read #2 1.0; applied #2 1.0
+drop retry3 PUT returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; close seen #1 1.0; read #2 1.0; applied #2 1.0
+drop background POST returned queued at 0.0 | bg raised aiohttp.ServerDisconnectedError at 2.0
+    server: read #1 0.0
+drop background PUT returned queued at 0.0 | bg returned 200 at 2.0
+    server: read #1 0.0; read #2 2.0; applied #2 2.0
+reset0 none POST raised aiohttp.ServerDisconnectedError at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0
+reset0 none PUT returned 200 at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0; read #2 0.0; applied #1 0.0
+reset0 client1 POST raised aiohttp.ServerDisconnectedError at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0
+reset0 client1 PUT returned 200 at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0; read #2 0.0; applied #1 0.0
+reset0 waitfor1 POST raised aiohttp.ServerDisconnectedError at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0
+reset0 waitfor1 PUT returned 200 at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0; read #2 0.0; applied #1 0.0
+reset0 shield1 POST raised aiohttp.ServerDisconnectedError at 0.0 | bg raised aiohttp.ServerDisconnectedError at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0
+reset0 shield1 PUT returned 200 at 0.0 | bg returned 200 at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0; read #2 0.0; applied #1 0.0
+reset0 retry3 POST returned 200 after ['aiohttp.ServerDisconnectedError'] at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0; read #2 0.0; applied #1 0.0
+reset0 retry3 PUT returned 200 after [] at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0; read #2 0.0; applied #1 0.0
+reset0 background POST returned queued at 0.0 | bg raised aiohttp.ServerDisconnectedError at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0
+reset0 background PUT returned queued at 0.0 | bg returned 200 at 0.0
+    server: read #1 0.0; fault connection_reset #1 0.0; read #2 0.0; applied #1 0.0
+resetT none POST raised aiohttp.ServerDisconnectedError at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_reset #1 2.0
+resetT none PUT returned 200 at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_reset #1 2.0; read #2 2.0; deduplicated #2 2.0
+resetT client1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+resetT client1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+resetT waitfor1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+resetT waitfor1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+resetT shield1 POST returned pending at 1.0 | bg raised aiohttp.ServerDisconnectedError at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_reset #1 2.0
+resetT shield1 PUT returned pending at 1.0 | bg returned 200 at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_reset #1 2.0; read #2 2.0; deduplicated #2 2.0
+resetT retry3 POST returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0; read #2 1.0; applied #2 1.0
+resetT retry3 PUT returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0; read #2 1.0; deduplicated #2 1.0
+resetT background POST returned queued at 0.0 | bg raised aiohttp.ServerDisconnectedError at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_reset #1 2.0
+resetT background PUT returned queued at 0.0 | bg returned 200 at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_reset #1 2.0; read #2 2.0; deduplicated #2 2.0
+ate none POST returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate none PUT returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate client1 POST returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate client1 PUT returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate waitfor1 POST returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate waitfor1 PUT returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate shield1 POST returned 503 at 0.0 | bg returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate shield1 PUT returned 503 at 0.0 | bg returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate retry3 POST returned 503 after [] at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate retry3 PUT returned 503 after [] at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate background POST returned queued at 0.0 | bg returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+ate background PUT returned queued at 0.0 | bg returned 503 at 0.0
+    server: read #1 0.0; applied #1 0.0
+refused none POST raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+refused none PUT raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+refused client1 POST raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+refused client1 PUT raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+refused waitfor1 POST raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+refused waitfor1 PUT raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+refused shield1 POST raised aiohttp.ClientConnectorError at 0.0 | bg raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+refused shield1 PUT raised aiohttp.ClientConnectorError at 0.0 | bg raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+refused retry3 POST returned 200 after ['aiohttp.ClientConnectorError'] at 0.0
+    server: fault connection_refused #1 0.0; read #1 0.0; applied #1 0.0
+refused retry3 PUT returned 200 after ['aiohttp.ClientConnectorError'] at 0.0
+    server: fault connection_refused #1 0.0; read #1 0.0; applied #1 0.0
+refused background POST returned queued at 0.0 | bg raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+refused background PUT returned queued at 0.0 | bg raised aiohttp.ClientConnectorError at 0.0
+    server: fault connection_refused #1 0.0
+abort none POST raised aiohttp.ClientOSError at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_aborted #1 2.0
+abort none PUT returned 200 at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_aborted #1 2.0; read #2 2.0; deduplicated #2 2.0
+abort client1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+abort client1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+abort waitfor1 POST raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+abort waitfor1 PUT raised builtins.TimeoutError at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0
+abort shield1 POST returned pending at 1.0 | bg raised aiohttp.ClientOSError at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_aborted #1 2.0
+abort shield1 PUT returned pending at 1.0 | bg returned 200 at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_aborted #1 2.0; read #2 2.0; deduplicated #2 2.0
+abort retry3 POST returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0; read #2 1.0; applied #2 1.0
+abort retry3 PUT returned 200 after ['builtins.TimeoutError'] at 1.0
+    server: read #1 0.0; applied #1 0.0; close seen #1 1.0; read #2 1.0; deduplicated #2 1.0
+abort background POST returned queued at 0.0 | bg raised aiohttp.ClientOSError at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_aborted #1 2.0
+abort background PUT returned queued at 0.0 | bg returned 200 at 2.0
+    server: read #1 0.0; applied #1 0.0; fault connection_aborted #1 2.0; read #2 2.0; deduplicated #2 2.0

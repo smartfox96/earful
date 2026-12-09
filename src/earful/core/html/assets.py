@@ -243,9 +243,11 @@ var labels=sc.querySelector('.tl-labels');
 function reveal(){
  var el=d.getElementById(location.hash.slice(1));
  if(!el||!el.classList.contains('sel'))return;
- var k=el.getAttribute('data-k'),hit=k&&sc.querySelector('.hit.'+CSS.escape(k));
- if(!hit)return;
- var b=hit.getBoundingClientRect(),s=sc.getBoundingClientRect(),left=s.left+labels.offsetWidth;
+ var k=el.getAttribute('data-k'),hits=k?sc.querySelectorAll('.hit.'+CSS.escape(k)):[];
+ if(!hits.length)return;
+ var b=hits[0].getBoundingClientRect();
+ for(var i=1;i<hits.length;i++){var r=hits[i].getBoundingClientRect();if(r.left<b.left)b=r;}
+ var s=sc.getBoundingClientRect(),left=s.left+labels.offsetWidth;
  if(b.left<left+10||b.right>s.right-10)sc.scrollLeft+=b.left-left-140;
 }
 window.addEventListener('hashchange',reveal);reveal();

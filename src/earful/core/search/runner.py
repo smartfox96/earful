@@ -23,6 +23,8 @@ Run = Callable[[cases.Case], list[Event]]
 class CaseRefused(ValueError):
     """What a ``Run`` raises for a case its adapter will not run, before it runs anything."""
 
+    earful_mark = "refused"
+
 
 @dataclass
 class Outcome:
@@ -88,10 +90,10 @@ def attempt(
     An explicit refusal, a process exit or an operating system failure is recorded as a refusal."""
     try:
         events = run(case)
-    except SystemExit as exc:
-        return Outcome(case, refused=f"scenario called sys.exit({exc.code!r})"), None
-    except (OSError, CaseRefused) as exc:
+    except CaseRefused as exc:
         return Outcome(case, refused=str(exc) or type(exc).__name__), None
+    except SystemExit as exc:
+        return Outcome(case, error=f"scenario called sys.exit({exc.code!r})"), None
     except Exception as exc:  # noqa: BLE001
         return Outcome(case, error=f"{type(exc).__name__}: {exc}"), None
     outcome = judged(case, events, expect=expect)
@@ -137,6 +139,13 @@ class Runner:
     def seen(self, case: cases.Case) -> bool:
         """Whether the outcome of ``case`` is known, so that asking for it runs nothing."""
         return cases.canonical(case) in self._seen
+
+    def record(self, case: cases.Case, outcome: Outcome, events: list[Event] | None) -> None:
+        """Store a confirmed outcome and ledger for ``case`` under the current purpose."""
+        key = cases.canonical(case)
+        self._seen[key] = outcome
+        self._ledgers[key] = events
+        self._counted()
 
     def many(self, wanted: list[cases.Case], each: Each = map) -> list[Outcome]:
         keys = [cases.canonical(case) for case in wanted]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from . import case as cases
 from .checker import FAIL, PASS, check
@@ -10,6 +10,7 @@ from .metamorphic import noise_diverges, retry_diverges
 from .predicate import Predicate
 from .reduce import Reduced, reduce_case
 from .search import CaseRefused, Event, Outcome, Run, Runner, judged
+from .unicode import has_transcript
 
 
 def divergence(relation: str) -> Callable[[list[Event], list[Event]], list[str]]:
@@ -27,11 +28,11 @@ def reduce_variant(
     noise = relation == "noise-invariance"
 
     def holds(candidate: cases.Case) -> bool:
-        if noise and not any(s["transcript"] == "" for s in candidate["speeches"]):
+        if noise and not any(not has_transcript(s["transcript"]) for s in candidate["speeches"]):
             return False
         events = runner.ledger(candidate)
         if events is None:
-            return noise and bool(runner.outcome(candidate).invalid)
+            return False
         return bool(diverges(baseline, events))
 
     return reduce_case(case, holds, author=author, max_runs=max_runs, drop_speeches=not noise)
@@ -65,14 +66,28 @@ def replay_pair(
         if events is not None:
             framework = framework_of(events)
             unapplied.extend(check(events).unapplied)
-    if base.invalid or left is None or right is None:
+    if base.invalid or variant.invalid or left is None or right is None:
         variant.invalid = base.invalid + variant.invalid
     else:
         reasons = divergence(predicate.rule)(left, right)
         if reasons:
-            variant.invalid = ()
             variant.failures += (predicate,)
             variant.outcomes[predicate.contract] = FAIL
-        elif not variant.invalid:
+        else:
             variant.outcomes[predicate.contract] = PASS
     return variant, base.hash or "", framework, unapplied
+
+
+def parse_relations(spec: bool | str | Iterable[str]) -> tuple[str, ...]:
+    """Validate and normalize a ``metamorphic=`` option into relation names."""
+    from .metamorphic import RELATIONS
+
+    if spec is True:
+        return RELATIONS
+    if not spec:
+        return ()
+    rels = (spec,) if isinstance(spec, str) else tuple(spec)
+    unknown = sorted(set(rels) - set(RELATIONS))
+    if unknown:
+        raise ValueError(f"unknown metamorphic relations {unknown}; choose from {list(RELATIONS)}")
+    return rels

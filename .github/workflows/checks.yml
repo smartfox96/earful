@@ -91,6 +91,7 @@ jobs:
           read -r pc _ < <(python3 "$manifest" --newest pipecat-ai)
           ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_docs.py
           ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_livekit_docs.py
+          ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_http_rules.py
           ".venvs/lk-$lk/bin/python" -m pytest -q tests/test_ci_scope.py
           scripts/ran_every_test.sh ".venvs/pc-$pc/bin/python" tests/test_pipecat.py
           scripts/ran_every_test.sh ".venvs/pc-$pc/bin/python" tests/test_pipecat_examples.py
@@ -307,7 +308,7 @@ jobs:
         env:
           EARFUL_WORKERS: "0" # a search stays in its test's process
         run: >-
-          scripts/ran_every_test.sh --without livekit --without pipecat --without pydantic
+          scripts/ran_every_test.sh --without livekit --without pipecat --without pydantic --without aiohttp
           .venvs/bare/bin/python -n auto
 
       - name: Checker AST mutation coverage

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -12,10 +11,13 @@ from . import case as cases
 from .case import Variable
 from .checker import FAIL, check
 from .checker.records import plain
+from .checker.view import View
+from .ledger import normalize_payload, value_key
 from .predicate import Predicate
 from .reduce import reduce_case
-from .schema import validity
-from .search import WAIT_US, Event, Run, Runner, Window, transitions
+from .search import DELAY_LIMIT_US, WAIT_US, Event, Run, Runner, Window, transitions
+from .search.space import SearchSpace
+from .unicode import has_transcript
 
 RELATIONS = ("noise-invariance", "retry-idempotency")
 
@@ -25,13 +27,16 @@ class MetamorphicFinding:
     """One metamorphic relation violation and its minimal reproducing case."""
 
     relation: str
-    status: str  # "pass", "fail", "not_applicable"
+    status: str  # "pass", "fail", "not_applicable", "incomplete", "invalid_baseline"
     reasons: tuple[str, ...] = ()
     case: cases.Case | None = None
     minimal: cases.Case | None = None
     windows: tuple[Window, ...] = ()
     steps: tuple[str, ...] = ()
     candidates_tried: int = 0
+    candidates_judged: int = 0
+    candidates_not_built: int = 0
+    reduction_complete: bool = True
 
     @property
     def predicate(self) -> Predicate:
@@ -44,6 +49,9 @@ class MetamorphicFinding:
             "status": self.status,
             "reasons": list(self.reasons),
             "candidates_tried": self.candidates_tried,
+            "candidates_judged": self.candidates_judged,
+            "candidates_not_built": self.candidates_not_built,
+            "reduction_complete": self.reduction_complete,
             "case": self.case,
             "minimal": self.minimal,
             "steps": list(self.steps),
@@ -63,7 +71,7 @@ class MetamorphicReport:
 
     @property
     def passed(self) -> bool:
-        return not self.errors and all(r.status != "fail" for r in self.results)
+        return not self.errors and all(r.status in ("pass", "not_applicable") for r in self.results)
 
     @property
     def failures(self) -> tuple[MetamorphicFinding, ...]:
@@ -92,7 +100,10 @@ class MetamorphicReport:
 
 def _committed_effects(events: list[Event]) -> Counter[tuple[str, str]]:
     req = {
-        e["data"]["request"]: (e["data"]["intent"], repr(e["data"]["payload"]))
+        e["data"]["request"]: (
+            e["data"]["intent"],
+            value_key(normalize_payload(e["data"]["payload"])),
+        )
         for e in events
         if e["kind"] == "effect.requested"
     }
@@ -105,6 +116,12 @@ def _committed_effects(events: list[Event]) -> Counter[tuple[str, str]]:
 
 
 def _spoken_segments(events: list[Event]) -> list[str]:
+    if events and events[0].get("kind") == "run.start":
+        return [
+            plain(seg.text_played)
+            for seg in View(events).heard_segments()
+            if seg.audible and plain(seg.text_played)
+        ]
     out = []
     for e in events:
         if e["kind"] == "playout.finished" and e["data"].get("audible"):
@@ -127,9 +144,6 @@ def _tool_outcomes(events: list[Event]) -> dict[str, Counter[str]]:
 def noise_diverges(base: list[Event], noisy: list[Event]) -> list[str]:
     """Why ``noisy`` diverges from ``base`` under sub-threshold wordless noise, if at all."""
     reasons: list[str] = []
-    bad = validity(noisy)
-    if bad:
-        return [f"noisy run invalid: {'; '.join(bad)}"]
     base_stalled = bool(base[-1]["data"].get("stalled"))
     noisy_stalled = bool(noisy[-1]["data"].get("stalled"))
     if noisy_stalled and not base_stalled:
@@ -150,10 +164,10 @@ def noise_diverges(base: list[Event], noisy: list[Event]) -> list[str]:
         base_cancelled = base_tools.get(name, Counter()).get("tool.cancelled", 0)
         if counts.get("tool.cancelled", 0) > base_cancelled:
             reasons.append(f"tool {name!r} was cancelled by sub-threshold noise")
-    base_l1 = check(base).results["L1"].outcome
-    noisy_l1 = check(noisy).results["L1"].outcome
-    if noisy_l1 == FAIL and base_l1 != FAIL:
-        reasons.append("liveness (L1) failed under sub-threshold noise")
+    base_outcomes, noisy_outcomes = check(base).outcomes(), check(noisy).outcomes()
+    for contract, outcome in sorted(noisy_outcomes.items()):
+        if outcome == FAIL and base_outcomes.get(contract) != FAIL:
+            reasons.append(f"{contract} failed under sub-threshold noise")
     base_spoken, noisy_spoken = _spoken_segments(base), _spoken_segments(noisy)
     if base_spoken != noisy_spoken:
         reasons.append(
@@ -165,9 +179,6 @@ def noise_diverges(base: list[Event], noisy: list[Event]) -> list[str]:
 
 def retry_diverges(base: list[Event], retried: list[Event]) -> list[str]:
     """Why a keyed timeout retry run diverges from ``base`` in committed effects."""
-    bad = validity(retried)
-    if bad:
-        return [f"retry run invalid: {'; '.join(bad)}"]
     base_fx, retried_fx = _committed_effects(base), _committed_effects(retried)
     if base_fx != retried_fx:
         return [
@@ -180,8 +191,8 @@ def retry_diverges(base: list[Event], retried: list[Event]) -> list[str]:
 
 
 def _insert_noise(case: cases.Case, start_us: int, duration_us: int) -> cases.Case | None:
-    out = copy.deepcopy(case)
-    out["speeches"].append(
+    out = cases.with_speech_inserted(
+        case,
         {
             "start_us": start_us,
             "end_us": start_us + duration_us,
@@ -190,9 +201,8 @@ def _insert_noise(case: cases.Case, start_us: int, duration_us: int) -> cases.Ca
             "expects_reply": False,
             "backchannel": False,
             "retires": [],
-        }
+        },
     )
-    out["speeches"].sort(key=lambda s: s["start_us"])
     return None if cases.validate(out) else out
 
 
@@ -232,53 +242,90 @@ def _noise_candidates(case: cases.Case, base_events: list[Event]) -> list[cases.
     return out
 
 
-def _run_noise_invariance(
+def _finish_relation(
+    relation: str,
+    total: int,
+    tried: int,
+    judged: int,
+    unjudged: int,
+    stopped: bool,
+    not_built: int,
+    delay_limit_us: int,
+) -> MetamorphicFinding:
+    if not (stopped or not_built or unjudged or judged == 0):
+        return MetamorphicFinding(
+            relation, "pass", candidates_tried=tried, candidates_judged=judged
+        )
+    why: list[str] = []
+    if stopped:
+        why.append(f"budget stopped after {tried} of {total} candidate(s)")
+    if not_built:
+        why.append(f"{not_built} variant(s) exceeded delay_limit_us ({delay_limit_us} us)")
+    if unjudged:
+        why.append(f"{unjudged} candidate(s) could not be judged")
+    return MetamorphicFinding(
+        relation,
+        "incomplete",
+        tuple(why),
+        candidates_tried=tried,
+        candidates_judged=judged,
+        candidates_not_built=not_built,
+    )
+
+
+def _sweep_candidates(
+    relation: str,
     case: cases.Case,
     base_events: list[Event],
     runner: Runner,
+    candidates: list[cases.Case],
     *,
+    diverges: Any,
+    holds: Any,
     shrink: bool,
     run_limit: int | None,
+    delay_limit_us: int,
+    drop_speeches: bool,
+    not_built: int = 0,
 ) -> MetamorphicFinding:
-    candidates = _noise_candidates(case, base_events)
-    tried = 0
+    if not candidates and not not_built:
+        return MetamorphicFinding(relation, "not_applicable")
+    tried = judged = unjudged = 0
+    stopped = False
     for cand in candidates:
         if run_limit is not None and runner.runs >= run_limit:
+            stopped = True
             break
         tried += 1
         events = runner.ledger(cand)
         if events is None:
-            outcome = runner.outcome(cand)
-            if outcome.invalid:
-                reasons = [f"noisy run invalid: {'; '.join(outcome.invalid)}"]
-                return MetamorphicFinding(
-                    "noise-invariance", "fail", tuple(reasons), cand, cand, candidates_tried=tried
-                )
+            unjudged += 1
             continue
-        reasons = noise_diverges(base_events, events)
+        judged += 1
+        reasons = diverges(base_events, events)
         if not reasons:
             continue
-        minimal = cand
+        minimal: cases.Case = cand
         windows: tuple[Window, ...] = ()
         steps: tuple[str, ...] = ()
+        reduction_complete = True
         if shrink:
             budget = 80 if run_limit is None else max(1, run_limit - runner.runs)
-
-            def _holds(c: cases.Case) -> bool:
-                if not any(s["transcript"] == "" for s in c["speeches"]):
-                    return False
-                ev = runner.ledger(c)
-                if ev is None:
-                    return bool(runner.outcome(c).invalid)
-                return bool(noise_diverges(base_events, ev))
-
-            reduced = reduce_case(cand, _holds, author=case, max_runs=budget, drop_speeches=False)
+            reduced = reduce_case(
+                cand,
+                holds,
+                author=case,
+                max_runs=budget,
+                delay_limit_us=delay_limit_us,
+                drop_speeches=drop_speeches,
+            )
             minimal, windows, steps = reduced.case, tuple(reduced.windows), tuple(reduced.steps)
+            reduction_complete = reduced.complete
             min_events = runner.ledger(minimal)
             if min_events is not None:
-                reasons = noise_diverges(base_events, min_events) or reasons
+                reasons = diverges(base_events, min_events) or reasons
         return MetamorphicFinding(
-            "noise-invariance",
+            relation,
             "fail",
             tuple(reasons),
             cand,
@@ -286,8 +333,43 @@ def _run_noise_invariance(
             windows,
             steps,
             candidates_tried=tried,
+            candidates_judged=judged,
+            candidates_not_built=not_built,
+            reduction_complete=reduction_complete,
         )
-    return MetamorphicFinding("noise-invariance", "pass", candidates_tried=tried)
+    return _finish_relation(
+        relation, len(candidates), tried, judged, unjudged, stopped, not_built, delay_limit_us
+    )
+
+
+def _run_noise_invariance(
+    case: cases.Case,
+    base_events: list[Event],
+    runner: Runner,
+    *,
+    shrink: bool,
+    run_limit: int | None,
+    delay_limit_us: int = DELAY_LIMIT_US,
+) -> MetamorphicFinding:
+    def _holds(c: cases.Case) -> bool:
+        if not any(not has_transcript(s["transcript"]) for s in c["speeches"]):
+            return False
+        ev = runner.ledger(c)
+        return ev is not None and bool(noise_diverges(base_events, ev))
+
+    return _sweep_candidates(
+        "noise-invariance",
+        case,
+        base_events,
+        runner,
+        _noise_candidates(case, base_events),
+        diverges=noise_diverges,
+        holds=_holds,
+        shrink=shrink,
+        run_limit=run_limit,
+        delay_limit_us=delay_limit_us,
+        drop_speeches=False,
+    )
 
 
 def _run_retry_idempotency(
@@ -298,65 +380,55 @@ def _run_retry_idempotency(
     wait_us: int,
     shrink: bool,
     run_limit: int | None,
+    delay_limit_us: int = DELAY_LIMIT_US,
 ) -> MetamorphicFinding:
     mode = base_events[0]["data"]["scenario"]["providers"]["backend"]["mode"]
     requests = [e["data"] for e in base_events if e["kind"] == "effect.requested"]
     if mode != "keyed" or not requests:
         return MetamorphicFinding("retry-idempotency", "not_applicable")
-    tried = 0
+    space = SearchSpace(delay_limit_us)
+    made_by = cases.http_writes(base_events)
+    variants: list[cases.Case] = []
+    not_built = 0
     for req in requests:
-        if run_limit is not None and runner.runs >= run_limit:
-            break
         nth, latency = req["request"], req["latency_us"]
-        variants: list[cases.Case] = []
-        base_fault = cases.with_fault(case, "backend.timeout", nth, wait_us)
-        if base_fault is not None:
+        if not space.allows(wait_us):
+            not_built += 1
+            continue
+        if nth in made_by:
+            reset = cases.with_fault(case, "http.connection_reset", made_by[nth], wait_us)
+            variants += [reset] if reset is not None else []
+        elif (base_fault := cases.with_fault(case, "backend.timeout", nth, wait_us)) is not None:
             variants.append(base_fault)
-            # Also try the commit-after-timeout ordering.
             if latency < wait_us:
-                slower = cases.with_value(
-                    base_fault, Variable("backend.latency", nth), wait_us + 500_000
-                )
-                if slower is not None:
+                slow_us = wait_us + 500_000
+                if not space.allows(slow_us):
+                    not_built += 1
+                elif (
+                    slower := cases.with_value(
+                        base_fault, Variable("backend.latency", nth), slow_us
+                    )
+                ) is not None:
                     variants.append(slower)
-        for cand in variants:
-            if run_limit is not None and runner.runs >= run_limit:
-                break
-            tried += 1
-            events = runner.ledger(cand)
-            if events is None:
-                continue
-            reasons = retry_diverges(base_events, events)
-            if not reasons:
-                continue
-            minimal = cand
-            windows: tuple[Window, ...] = ()
-            steps: tuple[str, ...] = ()
-            if shrink:
-                budget = 80 if run_limit is None else max(1, run_limit - runner.runs)
 
-                def _holds(c: cases.Case) -> bool:
-                    ev = runner.ledger(c)
-                    return ev is not None and bool(retry_diverges(base_events, ev))
+    def _holds(c: cases.Case) -> bool:
+        ev = runner.ledger(c)
+        return ev is not None and bool(retry_diverges(base_events, ev))
 
-                reduced = reduce_case(cand, _holds, author=case, max_runs=budget)
-                minimal = reduced.case
-                windows = tuple(reduced.windows)
-                steps = tuple(reduced.steps)
-                min_events = runner.ledger(minimal)
-                if min_events is not None:
-                    reasons = retry_diverges(base_events, min_events) or reasons
-            return MetamorphicFinding(
-                "retry-idempotency",
-                "fail",
-                tuple(reasons),
-                cand,
-                minimal,
-                windows,
-                steps,
-                candidates_tried=tried,
-            )
-    return MetamorphicFinding("retry-idempotency", "pass", candidates_tried=tried)
+    return _sweep_candidates(
+        "retry-idempotency",
+        case,
+        base_events,
+        runner,
+        variants,
+        diverges=retry_diverges,
+        holds=_holds,
+        shrink=shrink,
+        run_limit=run_limit,
+        delay_limit_us=delay_limit_us,
+        drop_speeches=True,
+        not_built=not_built,
+    )
 
 
 def metamorphic(
@@ -367,6 +439,7 @@ def metamorphic(
     shrink: bool = True,
     max_runs: int | None = None,
     wait_us: int = WAIT_US,
+    delay_limit_us: int = DELAY_LIMIT_US,
 ) -> MetamorphicReport:
     """Evaluate zero-config metamorphic relations on ``case`` and shrink any violation."""
     chosen: Sequence[str] = tuple(relations)
@@ -382,17 +455,31 @@ def metamorphic(
     if base_events is None:
         outcome = runner.outcome(case)
         err = f"baseline run could not be judged: {outcome.reason}"
-        return MetamorphicReport(case, (), runner.runs - start_runs, (err,))
+        failed = tuple(MetamorphicFinding(rel, "invalid_baseline", (err,)) for rel in chosen)
+        return MetamorphicReport(case, failed, runner.runs - start_runs, (err,))
     results: list[MetamorphicFinding] = []
     for rel in chosen:
         if rel == "noise-invariance":
             results.append(
-                _run_noise_invariance(case, base_events, runner, shrink=shrink, run_limit=run_limit)
+                _run_noise_invariance(
+                    case,
+                    base_events,
+                    runner,
+                    shrink=shrink,
+                    run_limit=run_limit,
+                    delay_limit_us=delay_limit_us,
+                )
             )
         elif rel == "retry-idempotency":
             results.append(
                 _run_retry_idempotency(
-                    case, base_events, runner, wait_us=wait_us, shrink=shrink, run_limit=run_limit
+                    case,
+                    base_events,
+                    runner,
+                    wait_us=wait_us,
+                    shrink=shrink,
+                    run_limit=run_limit,
+                    delay_limit_us=delay_limit_us,
                 )
             )
     return MetamorphicReport(case, tuple(results), runner.runs - start_runs)

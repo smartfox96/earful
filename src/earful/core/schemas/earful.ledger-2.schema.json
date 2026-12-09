@@ -31,7 +31,8 @@
     "t_us": {
       "description": "Time of the event in microseconds since the run's event loop started. Never decreases.",
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 4611686018427387904
     },
     "source": {
       "description": "The witness that observed the event.",
@@ -75,6 +76,7 @@
             "playout.resumed",
             "playout.finished",
             "http.requested",
+            "http.client_closed",
             "effect.requested",
             "effect.committed",
             "effect.deduplicated",
@@ -657,6 +659,28 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "http.client_closed"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "backend"
+          },
+          "data": {
+            "$ref": "#/$defs/http.client_closed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "effect.requested"
           }
         },
@@ -900,7 +924,8 @@
     "microseconds": {
       "description": "A time or duration in microseconds.",
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 4611686018427387904
     },
     "count": {
       "type": "integer",
@@ -1122,6 +1147,8 @@
                   "backend.error",
                   "backend.timeout",
                   "backend.drop",
+                  "backend.stall",
+                  "backend.applied_then_error",
                   "stt.trailing_interim",
                   "stt.revise",
                   "llm.stall",
@@ -1132,6 +1159,8 @@
                   "tts.stall",
                   "tts.reconnect_delay",
                   "http.connection_reset",
+                  "http.connection_aborted",
+                  "http.connection_refused",
                   "turn.early_eou",
                   "turn.late_eou",
                   "user.mid_speech_hangup",
@@ -1296,7 +1325,7 @@
         "context_policy": {
           "description": "Declared intentional context transformations (ContextPolicy).",
           "type": "object",
-          "additionalProperties": true,
+          "additionalProperties": false,
           "properties": {
             "window": {
               "enum": [
@@ -2454,6 +2483,32 @@
               "type": "null"
             }
           ]
+        },
+        "client": {
+          "type": "string",
+          "description": "The client library and its release that sent the request, such as aiohttp 3.14.5."
+        },
+        "connection": {
+          "$ref": "#/$defs/ordinal",
+          "description": "The connection that carried it, counted from 1 over the run's connection attempts."
+        },
+        "retry_of": {
+          "$ref": "#/$defs/ordinal",
+          "description": "Present when the request repeats, in the same instant, one the server closed without an answer: the client library's retry."
+        }
+      }
+    },
+    "http.client_closed": {
+      "description": "The client closed a connection on which a request was still waiting for its answer, at the instant the server saw it.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "request"
+      ],
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/ordinal",
+          "description": "The http.requested it closed on."
         }
       }
     },
@@ -2500,6 +2555,10 @@
         "latency_us": {
           "$ref": "#/$defs/microseconds",
           "description": "Time the backend takes before the write is durable, as scripted."
+        },
+        "http": {
+          "$ref": "#/$defs/ordinal",
+          "description": "Present when an HTTP request made the write: its request number."
         }
       }
     },
@@ -2760,6 +2819,17 @@
         },
         "message": {
           "type": "string"
+        },
+        "mark": {
+          "enum": [
+            "refused",
+            "backend_fault",
+            "provider_fault",
+            "script_missing",
+            "contract_failure",
+            "harness_limit"
+          ],
+          "description": "Present when Earful raised the exception on purpose."
         }
       }
     },
@@ -2832,6 +2902,8 @@
             "tts.stall",
             "tts.reconnect_delay",
             "http.connection_reset",
+            "http.connection_aborted",
+            "http.connection_refused",
             "turn.early_eou",
             "turn.late_eou",
             "user.mid_speech_hangup",

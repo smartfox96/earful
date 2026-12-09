@@ -16,7 +16,17 @@ from .._diff_worker import diff_environments
 from ..core import bundle, crosscheck, diff, html, schema, timeline
 from ..core.ledger import write_jsonl
 from ..scripted.scaffold_target import FileTarget, entrypoint_kind
-from .common import BROKEN, NO_VERDICT, OK, Refused, _case, _ledger, _running, _scenario
+from .common import (
+    BROKEN,
+    NO_VERDICT,
+    OK,
+    Refused,
+    _case,
+    _ledger,
+    _outside,
+    _running,
+    _scenario,
+)
 
 
 def _record(args: argparse.Namespace) -> int:
@@ -43,6 +53,8 @@ def _looks_like_file(target: str) -> bool:
 
 def _diff(args: argparse.Namespace) -> int:
     aspects = tuple(a.strip() for a in args.aspects.split(",") if a.strip())
+    if not aspects:
+        raise Refused(f"--aspects must not be empty; choose from {list(diff.DIFF_ASPECTS)}")
     unknown = sorted(set(aspects) - set(diff.DIFF_ASPECTS))
     if unknown:
         raise Refused(f"unknown diff aspects {unknown}; choose from {list(diff.DIFF_ASPECTS)}")
@@ -90,6 +102,8 @@ def _diff(args: argparse.Namespace) -> int:
         for path, events in ((args.target, events_a), (args.other, events_b)):
             if errors := schema.validate(events):
                 raise Refused(f"{path}: {errors[0]}")
+            if invalid := schema.validity(events):
+                raise Refused(f"{path} is not a valid ledger: {invalid[0]}")
         found = diff.compare_ledgers(events_a, events_b, aspects=aspects)
         result = diff.DiffResult(
             diverged=bool(found),
@@ -139,6 +153,8 @@ def _diff(args: argparse.Namespace) -> int:
 
 def _crosscheck(args: argparse.Namespace) -> int:
     source = args.source
+    if args.out is not None and args.out.exists() and not args.out.is_dir():
+        raise Refused(f"--out needs a directory, got {args.out}")
     if args.case is not None and Path(source).is_dir():
         raise Refused("a bundle supplies its own case; omit --case")
     case = _case(args.case)
@@ -160,16 +176,16 @@ def _crosscheck(args: argparse.Namespace) -> int:
         for reason in exc.reasons:
             print(f"    {reason}")
         return NO_VERDICT
-    if args.out is not None:
-        write_jsonl(checked.virtual, args.out / "virtual.ledger.jsonl", normalized=True)
-        for number, events in enumerate(checked.real, 1):
-            write_jsonl(events, args.out / f"real-{number}.ledger.jsonl", normalized=True)
     if args.json:
         print(json.dumps(checked.to_json(), indent=2))
     else:
         print("\n".join(checked.lines()))
         if args.out is not None:
             print(f"\nledgers    {args.out}")
+    if args.out is not None:
+        write_jsonl(checked.virtual, args.out / "virtual.ledger.jsonl", normalized=True)
+        for number, events in enumerate(checked.real, 1):
+            write_jsonl(events, args.out / f"real-{number}.ledger.jsonl", normalized=True)
     if checked.agrees:
         return OK
     return NO_VERDICT if checked.unusable else BROKEN
@@ -225,26 +241,39 @@ def _ignored(directory: Path) -> str | None:
 def _named(reference: str) -> Any:
     """What ``module:name`` names, or None where it names nothing: the scaffold then says why."""
     module, _, name = reference.partition(":")
+    if not module or not name:
+        return None
     try:
-        return getattr(importlib.import_module(module), name) if module and name else None
+        mod = importlib.import_module(module)
     except ImportError as exc:
         raise Refused(f"cannot import module {module!r} for {reference!r}: {exc}") from exc
+    except Exception as exc:
+        where = _outside(exc)
+        if where is None:
+            raise
+        said = exc.msg if isinstance(exc, SyntaxError) else str(exc)
+        raise Refused(
+            f"cannot import module {module!r} for {reference!r}: "
+            f"{type(exc).__name__}: {said} ({where})"
+        ) from exc
+    try:
+        return getattr(mod, name)
     except (AttributeError, ValueError):
         return None
 
 
 def _init(args: argparse.Namespace) -> int:
     # A livekit-agents agent is a class; a Pipecat bot is the function that sets it up.
+    left, separator, right = args.agent.partition(":")
+    if not separator or not left or not right:
+        raise Refused(f"{args.agent!r} is named as module:Class, module:function, or file.py:name")
     file = FileTarget.read(args.agent)
     if file is not None:
         named = file.target
     else:
-        module, separator, _ = args.agent.partition(":")
-        if separator and not all(
-            part.isidentifier() and not keyword.iskeyword(part) for part in module.split(".")
-        ):
-            raise Refused(f"{module!r} is not a Python module name; use an importable dotted name")
-        if separator and keyword.iskeyword(args.agent.partition(":")[2]):
+        if not all(part.isidentifier() and not keyword.iskeyword(part) for part in left.split(".")):
+            raise Refused(f"{left!r} is not a Python module name; use an importable dotted name")
+        if keyword.iskeyword(right):
             raise Refused("the object name is a Python keyword and cannot appear in an import")
         named = _named(args.agent)
     bot = named is not None and not inspect.isclass(named) and callable(named)
@@ -269,8 +298,6 @@ def _init(args: argparse.Namespace) -> int:
             'pip install "earful[livekit]"'
         ) from exc
 
-    if bot and args.scripted_turns:
-        raise Refused("--scripted-turns applies to LiveKit agent classes")
     made = scaffold(
         file or args.agent, writes=tuple(args.write), directory=Path(args.output or ".").parent
     )

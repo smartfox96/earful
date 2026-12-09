@@ -166,6 +166,10 @@
             "type": "string"
           },
           "description": "Every way the reduced case differs from the scenario as its author wrote it. Empty: the author's scenario fails as written, or no author's scenario was given."
+        },
+        "fault_targets_changed": {
+          "type": "boolean",
+          "description": "True when what declared faults hit in the minimal case differs from what they hit in the found case."
         }
       }
     },
@@ -309,6 +313,13 @@
             "type": "string"
           },
           "description": "What the checker said about the rule in that run, in its own words. Side by side, the two show whether the reduction kept the same failure."
+        },
+        "fault_targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What each declared fault hit in that run, in words."
         }
       }
     }

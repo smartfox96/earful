@@ -83,15 +83,15 @@ MUTANTS = [
     Mutant(
         "init: an illegal module name is silently passed to import",
         "src/earful/_cli/ops.py",
-        "if separator and not all(",
-        "if False and not all(",
+        "        if not all(",
+        "        if False and not all(",
         first="coroutine_entrypoint_and_an_illegal_module",
     ),
     Mutant(
         "init: a Python keyword passes as an object name",
         "src/earful/_cli/ops.py",
-        'if separator and keyword.iskeyword(args.agent.partition(":")[2]):',
-        "if False:",
+        "        if keyword.iskeyword(right):",
+        "        if False:",
         first="coroutine_entrypoint_and_an_illegal_module",
     ),
     Mutant(
@@ -132,8 +132,8 @@ MUTANTS = [
     Mutant(
         "L1: a declared tool wait is ignored",
         "src/earful/core/checker/l1.py",
-        " + latency + wait",
-        " + latency",
+        "                + latency\n                + wait\n",
+        "                + latency\n",
         first="only_the_called_tools_wait",
     ),
     Mutant(
@@ -391,8 +391,8 @@ MUTANTS = [
     Mutant(
         "case: replay overwrites factory defaults",
         "src/earful/scripted/scenario.py",
-        "case = copy.copy(case)",
-        "pass",
+        "case = copy.copy(made)",
+        "case = made",
         first="rebuilding_a_saved_case_preserves",
     ),
     Mutant(
@@ -468,7 +468,7 @@ MUTANTS = [
     Mutant(
         "cli: framework debug messages reach the terminal",
         "src/earful/_cli/parser.py",
-        'os.environ.setdefault("LOGURU_LEVEL", "WARNING")',
+        'patches.setitem(os.environ, "LOGURU_LEVEL", "WARNING")',
         "pass",
         first="the_command_writes_none_of_pipecats_debug_log",
     ),
@@ -524,7 +524,7 @@ MUTANTS = [
     Mutant(
         "case: silence can owe a reply",
         "src/earful/scripted/parties/user.py",
-        "if speech.expects_reply and not speech.transcript.strip():",
+        "if speech.expects_reply and not has_transcript(speech.transcript):",
         "if False:",
         first="test_shape",
     ),
@@ -685,16 +685,16 @@ MUTANTS = [
     ),
     Mutant(
         "M2: the same arguments written out again are other arguments",
-        "src/earful/core/checker/m2_tools.py",
-        "    try:\n        return bool(json.loads(shown) == json.loads(asked))\n    except ValueError:\n        return False\n",
-        "    return False\n",
+        "src/earful/core/ledger.py",
+        "        try:\n            return same_value(json.loads(a), json.loads(b))\n        except ValueError:\n            return False\n",
+        "        return False\n",
         first="tool_item_is_not_the_call",
     ),
     Mutant(
         "M2: arguments that are no JSON equal any others",
-        "src/earful/core/checker/m2_tools.py",
-        "    except ValueError:\n        return False\n",
-        "    except ValueError:\n        return True\n",
+        "src/earful/core/ledger.py",
+        "        except ValueError:\n            return False\n",
+        "        except ValueError:\n            return True\n",
         first="tool_item_is_not_the_call",
     ),
     Mutant(
@@ -1130,15 +1130,15 @@ MUTANTS = [
     Mutant(
         "L1: the time the model takes to ask is not in the budget of its tool calls",
         "src/earful/core/checker/l1.py",
-        '            trace.elapsed += data["duration_us"] + audio + latency + wait\n',
-        "            trace.elapsed += audio + latency + wait\n",
+        '            trace.elapsed += (\n                data["duration_us"]\n                + l1_faults.call_fault_us(view, current.call)\n                + audio\n                + latency\n                + wait\n            )\n',
+        "            trace.elapsed += (\n                l1_faults.call_fault_us(view, current.call)\n                + audio\n                + latency\n                + wait\n            )\n",
         first="deadline_adds_the_delays",
     ),
     Mutant(
         "L1: the audio of a reply that asks for tools is not in the budget of what follows",
         "src/earful/core/checker/l1.py",
-        " + audio + latency + wait",
-        " + latency + wait",
+        "                + audio\n                + latency\n                + wait\n",
+        "                + latency\n                + wait\n",
         first="deadline_adds_the_delays",
     ),
     Mutant(
@@ -1179,8 +1179,8 @@ MUTANTS = [
     Mutant(
         "L1: a speech that starts at the deadline excuses the turn",
         "src/earful/core/checker/l1.py",
-        "            if nxt is not None and nxt.start < deadline:\n",
-        "            if nxt is not None and nxt.start <= deadline:\n",
+        "            if (\n                nxt is not None\n                and nxt.start < deadline\n                and (reached is None or nxt.start < reached)\n            ):\n",
+        "            if (\n                nxt is not None\n                and nxt.start <= deadline\n                and (reached is None or nxt.start < reached)\n            ):\n",
         first="starts_at_the_deadline or clock_restarts_after_noise",
     ),
     Mutant(
@@ -1468,8 +1468,8 @@ MUTANTS = [
     Mutant(
         "search: any ValueError a run raises is taken for a refusal",
         "src/earful/core/search/runner.py",
-        "(OSError, CaseRefused)",
-        "(OSError, ValueError)",
+        "except CaseRefused as exc:",
+        "except ValueError as exc:",
         first="one_bad_run_does_not_end_a_search or refused_only_if_the_adapter_refused_it",
     ),
     Mutant(
@@ -1931,13 +1931,6 @@ MUTANTS = [
         first="own_code_raises_during_a_run",
     ),
     Mutant(
-        "cli: a crash of the scenario's code in a replay is not caught",
-        "src/earful/_cli/commands.py",
-        '    with _running(kept.minimal["scenario"]):\n',
-        "    if True:\n",
-        first="scenario_raises_when_it_is_run",
-    ),
-    Mutant(
         "cli: a crash of the scenario's code in a cross-check is not caught",
         "src/earful/_cli/ops.py",
         "        with _running(reference):\n",
@@ -1982,8 +1975,8 @@ MUTANTS = [
     Mutant(
         "L1: the voice's default ttfb",
         "src/earful/core/checker/l1.py",
-        '        if item is not None and item.parts:\n            return int(item.parts[0].event["data"]["ttfb_us"])\n',
-        '        if False:\n            return int(item.parts[0].event["data"]["ttfb_us"])\n',
+        '        if item is not None and item.parts:\n            base = int(item.parts[0].event["data"]["ttfb_us"])\n',
+        '        if False:\n            base = int(item.parts[0].event["data"]["ttfb_us"])\n',
         first="test_l1_budgets_a_reply_with_the_delays_declared_for_it",
     ),
     Mutant(
@@ -2004,21 +1997,21 @@ MUTANTS = [
     Mutant(
         "backend: a timed-out write never commits",
         "src/earful/core/backend.py",
-        '        if fault != "backend.drop":\n',
-        '        if fault not in ("backend.drop", "backend.timeout"):\n',
+        '        outcome: asyncio.Future[str] = loop.create_future()\n        if fault != "backend.drop" and (fault != "backend.stall" or applied_stall):\n',
+        '        outcome: asyncio.Future[str] = loop.create_future()\n        if fault not in ("backend.drop", "backend.timeout") and (fault != "backend.stall" or applied_stall):\n',
         first="test_a_fault_on_the_write_is_what_the_tool_raises",
     ),
     Mutant(
         "backend: a rejected write commits",
         "src/earful/core/backend.py",
-        'rejected=fault == "backend.error"\n',
-        "rejected=False\n",
+        '                rejected=fault == "backend.error",\n                idempotent=idempotent,\n',
+        "                rejected=False,\n                idempotent=idempotent,\n",
         first="test_run_exits_1_when_the_scenario_breaks_a_rule_as_it_does_from_a_saved_case",
     ),
     Mutant(
         "backend: the caller is told at once",
         "src/earful/core/backend.py",
-        "            await asyncio.sleep(to_seconds(give_up_us))\n",
+        "            await asyncio.sleep(to_seconds(pending.give_up_us))\n",
         "            await asyncio.sleep(0)\n",
         first="test_a_caller_that_times_out_first_is_told_so_and_the_write_still_commits",
     ),
@@ -2067,8 +2060,8 @@ MUTANTS = [
     Mutant(
         "search: a second fault takes the place of the first",
         "src/earful/core/search/placer.py",
-        "            for two in faulted_versions(one.case, with_first, fault_kinds, wait_us, after=one.nth):\n",
-        "            for two in faulted_versions(case, with_first, fault_kinds, wait_us, after=one.nth):\n",
+        "            for two in faulted_versions(\n                one.case,\n                with_first,\n                fault_kinds,\n                wait_us,\n                after=one.nth,\n                delay_limit_us=self.delay_limit_us,\n                not_built=self.not_built,\n            ):\n",
+        "            for two in faulted_versions(\n                self.case,\n                with_first,\n                fault_kinds,\n                wait_us,\n                after=one.nth,\n                delay_limit_us=self.delay_limit_us,\n                not_built=self.not_built,\n            ):\n",
         first="test_pairs_put_faults_on_two_writes_and_move_speeches_under_each_fault",
     ),
     Mutant(
@@ -2250,7 +2243,7 @@ MUTANTS = [
     Mutant(
         "pipecat: a word written with audio missing is no error",
         "src/earful/pipecat/sink.py",
-        "        self._altered += words_altered(segment.runs, self._table)\n",
+        "        self._altered += words_altered(segment.runs, self._table, continued=self._prior_cut)\n",
         "",
         first="pipecat_a_word_written_with_audio_missing",
     ),
@@ -2308,7 +2301,12 @@ MUTANTS = [
         "src/earful/scripted/scenario.py",
         (
             "    case.faults = [\n"
-            '        Fault(f["of"], f["nth"], None if f["us"] is None else to_seconds(f["us"]))\n'
+            "        Fault(\n"
+            '            f["of"],\n'
+            '            f["nth"],\n'
+            '            None if f["us"] is None else to_seconds(f["us"]),\n'
+            '            f.get("applied", False),\n'
+            "        )\n"
             '        for f in data["faults"]\n'
             "    ]\n"
         ),
@@ -2359,8 +2357,14 @@ MUTANTS = [
     Mutant(
         "backend: a rejected write whose caller has gone is not recorded",
         "src/earful/core/backend.py",
-        ('        if fault != "backend.drop":\n            self._schedule('),
-        ('        if fault not in ("backend.drop", "backend.error"):\n            self._schedule('),
+        (
+            '        if fault != "backend.drop" and (fault != "backend.stall" or applied_stall):\n'
+            "            self._schedule("
+        ),
+        (
+            '        if fault not in ("backend.drop", "backend.error") and (fault != "backend.stall" or applied_stall):\n'
+            "            self._schedule("
+        ),
         first="test_run_exits_1_when_the_scenario_breaks_a_rule_as_it_does_from_a_saved_case",
     ),
     Mutant(
@@ -2440,22 +2444,22 @@ MUTANTS = [
     Mutant(
         "view: words finished after the hangup count as played",
         "src/earful/core/checker/playing.py",
-        "                if left is not None and at > left:\n",
+        "                if not word_heard(at, left):\n",
         "                if False:\n",
         first="test_m1_fails_when_the_output_plays_on_after_the_user_has_left",
     ),
     Mutant(
         "view: audio that starts after the hangup is audible",
         "src/earful/core/checker/playing.py",
-        "            return None if at is None or (left is not None and at >= left) else at\n",
+        "            return at if at is not None and audio_started_heard(at, left) else None\n",
         "            return at\n",
         first="test_audio_that_starts_as_the_user_leaves_was_never_audible",
     ),
     Mutant(
         "view: a text played in two segments is first audible when the last began",
         "src/earful/core/checker/playing.py",
-        "        first = heard(min(began, default=None))\n",
-        "        first = heard(max(began, default=None))\n",
+        "        earliest = min(began, default=None)\n",
+        "        earliest = max(began, default=None)\n",
         first="test_a_reply_played_in_two_segments_was_first_audible_when_the_first_began",
     ),
     Mutant(
@@ -2727,15 +2731,15 @@ MUTANTS = [
     Mutant(
         "clock: a default built without validation reads the real clock",
         "src/earful/scripted/clock.py",
-        "            _point_factories(model, _VIRTUAL_FOR)\n",
+        "            _point_factories(own, model)\n",
         "",
         first="built_without_validation",
     ),
     Mutant(
         "clock: a field keeps the virtual clock after the run",
         "src/earful/scripted/clock.py",
-        "            _point_factories(model, real_for)\n",
-        "",
+        "        own.undo()\n",
+        "        pass\n",
         first="built_without_validation",
     ),
     Mutant(
@@ -2748,14 +2752,14 @@ MUTANTS = [
     Mutant(
         "clock: a log record is stamped with the loop's time, behind reads already made",
         "src/earful/scripted/timers.py",
-        "            return max(now, self._read)\n",
-        "            return now\n",
+        "            return max(self._ticks, self._read_us) / _TICKS_PER_SECOND\n",
+        "            return self.time()\n",
         first="log_record_reads_the_clock_without_moving_it",
     ),
     Mutant(
         "clock: a logging handler that reads the clock moves it on",
         "src/earful/scripted/clock.py",
-        '        with mock.patch.object(logging.Logger, "handle", handle):\n',
+        '        with patches.attribute(logging.Logger, "handle", handle):\n',
         "        if True:\n",
         first="logging_handler_that_reads_the_clock",
     ),
@@ -3002,14 +3006,14 @@ MUTANTS = [
     Mutant(
         "L2: playing on after a gap in the buffer is a start",
         "src/earful/core/checker/playing.py",
-        "            if resumed is not None and self.asked_to_pause(paused, resumed)\n",
-        "            if resumed is not None\n",
+        "            and self.asked_to_pause(paused, resumed)\n",
+        "            and True\n",
         first="plays_on_after_a_gap_in_its_buffer",
     ),
     Mutant(
         "L2: a reply the framework resumes does not start",
         "src/earful/core/checker/l2.py",
-        "    starts = [s.started for s in view.segments.values() if s.started] + view.resumes()\n",
+        "    starts = view.heard_starts()\n",
         "    starts = [s.started for s in view.segments.values() if s.started]\n",
         first="framework_resumes_inside_the_floor_window",
     ),
@@ -3079,8 +3083,8 @@ MUTANTS = [
     Mutant(
         "L2: a reply that stops at the interruption point was not audible at it",
         "src/earful/core/checker/l2.py",
-        "            run = next((r for r in runs if r[0][0][0] <= point <= r[0][-1][1]), None)\n",
-        "            run = next((r for r in runs if r[0][0][0] <= point < r[0][-1][1]), None)\n",
+        "            under_way = [r for r in runs if r[0][0][0] <= point <= r[0][-1][1]]\n",
+        "            under_way = [r for r in runs if r[0][0][0] <= point < r[0][-1][1]]\n",
         first="stops_at_the_interruption_point",
     ),
     Mutant(
@@ -3107,14 +3111,14 @@ MUTANTS = [
     Mutant(
         "L2: a speech exactly as long as the threshold has no interruption point",
         "src/earful/core/checker/l2.py",
-        "        point = reached if reached <= speech.end else None\n",
-        "        point = reached if reached < speech.end else None\n",
+        "        point = reached if reached <= closed and (left is None or reached < left) else None\n",
+        "        point = reached if reached < closed and (left is None or reached < left) else None\n",
         first="as_long_as_the_threshold",
     ),
     Mutant(
         "L2: a speech shorter than the threshold has an interruption point",
         "src/earful/core/checker/l2.py",
-        "        point = reached if reached <= speech.end else None\n",
+        "        point = reached if reached <= closed and (left is None or reached < left) else None\n",
         "        point = reached\n",
         first="as_long_as_the_threshold or shorter_than_the_threshold",
     ),
@@ -3384,7 +3388,7 @@ MUTANTS = [
     Mutant(
         "adapter: a scenario that returns no Case is run",
         "src/earful/scripted/scenario.py",
-        "    if not isinstance(case, case_type):\n",
+        "    if not isinstance(made, case_type):\n",
         "    if False:\n",
         first="not_a_scenario_is_refused",
     ),
@@ -4008,7 +4012,7 @@ MUTANTS = [
     Mutant(
         "cli: what a run may break is checked once it has run",
         "src/earful/_cli/commands.py",
-        "    allow, require = _asked(args)\n    case = _case(args.case)\n    adapter, source = _scenario(args.scenario)\n    try:\n        with _running(args.scenario), warnings",
+        '    allow, require = _asked(args)\n    if args.ledger is not None and args.ledger.exists() and args.ledger.is_dir():\n        raise Refused(f"--ledger needs a file path, got directory {args.ledger}")\n    case = _case(args.case)\n    adapter, source = _scenario(args.scenario)\n    try:\n        with _running(args.scenario), warnings',
         "    case = _case(args.case)\n    adapter, source = _scenario(args.scenario)\n    allow, require = _asked(args)\n    try:\n        with _running(args.scenario), warnings",
         first="does_not_exist_is_refused_before_anything_runs",
     ),
@@ -4253,8 +4257,8 @@ MUTANTS = [
     Mutant(
         "api: a search lets the framework's log records through",
         "src/earful/livekit/api.py",
-        "    logger.propagate = False\n",
-        "    pass\n",
+        '    with patches.attribute(logging.getLogger("livekit"), "propagate", False):\n',
+        "    if True:\n",
         first="does_not_fill_the_log",
     ),
     Mutant(
@@ -4500,8 +4504,8 @@ MUTANTS = [
     Mutant(
         "cli: a virtual run that is not valid is cross-checked",
         "src/earful/_cli/ops.py",
-        "        return NO_VERDICT\n    if args.out is not None:\n",
-        "        return OK\n    if args.out is not None:\n",
+        "        return NO_VERDICT\n    if args.json:\n",
+        "        return OK\n    if args.json:\n",
         first="refused_or_has_no_verdict",
     ),
     # What a review found: retired intents, worker processes, copies and a manifest.
@@ -4670,8 +4674,8 @@ MUTANTS = [
     Mutant(
         "scaffold: an agent that needs arguments is given none",
         "src/earful/livekit/scaffold.py",
-        "        f\"        agent={'build' if needs else name},\",\n",
-        '        f"        agent={name},",\n',
+        "        f\"        agent={'build' if needs else ref},\",\n",
+        '        f"        agent={ref},",\n',
         first="cannot_be_built_without_arguments or init_writes_runs_as_it_is",
     ),
     Mutant(
@@ -4733,7 +4737,7 @@ MUTANTS = [
     Mutant(
         "pipecat: a direct function is not witnessed",
         "src/earful/pipecat/tools.py",
-        "            item.handler.function = witness.wrap(item.handler.function, direct=True)\n",
+        '            patches.wrap(item.handler, "function", lambda fn: witness.wrap(fn, direct=True))\n',
         "            pass\n",
         first="witnesses_a_tool_however_it_is_registered",
     ),
@@ -4768,15 +4772,15 @@ MUTANTS = [
     Mutant(
         "pipecat: a search prints what the framework logs",
         "src/earful/pipecat/api.py",
-        '    logger.disable("pipecat")\n',
-        "",
+        '        logger.disable("pipecat")\n',
+        "        pass\n",
         first="pipecat_search_is_quiet",
     ),
     Mutant(
         "pipecat: the framework stays quiet after a search",
         "src/earful/pipecat/api.py",
-        '            logger.enable("pipecat")\n',
-        "            pass\n",
+        "        seams.keep_log_activation(logger)\n",
+        "        pass\n",
         first="pipecat_search_is_quiet",
     ),
     Mutant(
@@ -4943,7 +4947,7 @@ MUTANTS = [
     Mutant(
         "tools: a tool the session gives every agent is not witnessed",
         "src/earful/livekit/tools.py",
-        "    session.tools[:] = [witness_tool(t) for t in originals]\n",
+        "    patches.replace_items(session.tools, [witness_tool(t) for t in originals])\n",
         "",
         first="session_gives_every_agent",
     ),
@@ -5083,8 +5087,8 @@ MUTANTS = [
     Mutant(
         "voice: a word is counted complete with only one sample played",
         "src/earful/scripted/parties/voice.py",
-        'if got >= table.words[stamp]["samples"]]',
-        "if got >= 1]",
+        'if got + prior.get(stamp, 0) >= table.words[stamp]["samples"]\n    ]',
+        "if got >= 1\n    ]",
         first="cancellation_counts_only_the_samples or sample_counts_once or last_sample_is_heard",
     ),
     Mutant(
@@ -5286,7 +5290,7 @@ MUTANTS = [
     Mutant(
         "L1: noise after the deadline restarts a turn's clock",
         "src/earful/core/checker/l1.py",
-        "            if nxt is not None and nxt.start < deadline:\n",
+        "            if (\n                nxt is not None\n                and nxt.start < deadline\n                and (reached is None or nxt.start < reached)\n            ):\n",
         "            if nxt is not None:\n",
         first="clock_restarts_after_noise",
     ),
@@ -5484,7 +5488,7 @@ MUTANTS = [
     Mutant(
         "L1: a turn that was spoken to is flagged as silenced by its tool",
         "src/earful/core/checker/l1.py",
-        "        silenced = trace.silenced and audio_reached is None\n",
+        '        silenced = name == "a tool asked for silence" and status == MET\n',
         "        silenced = trace.silenced\n",
         first="spoken_to_is_not_silenced or handed_over_to_answers_is_not_silenced",
     ),
@@ -5576,7 +5580,7 @@ MUTANTS = [
     Mutant(
         "livekit options: the header does not say an option is off",
         "src/earful/livekit/config.py",
-        "                **{name: off for name, off in _switches(case).items() if not off},\n",
+        "        **{name: off for name, off in _switches(case).items() if not off},\n",
         "",
         first="turns_interruptions_off or preemptive_generation_off",
     ),
@@ -6080,22 +6084,22 @@ MUTANTS = [
     Mutant(
         "L2: a reply that starts at the interruption point is not under way",
         "src/earful/core/checker/l2.py",
-        "            run = next((r for r in runs if r[0][0][0] <= point <= r[0][-1][1]), None)\n",
-        "            run = next((r for r in runs if r[0][0][0] < point <= r[0][-1][1]), None)\n",
+        "            under_way = [r for r in runs if r[0][0][0] <= point <= r[0][-1][1]]\n",
+        "            under_way = [r for r in runs if r[0][0][0] < point <= r[0][-1][1]]\n",
         first="held_to_the_bound",
     ),
     Mutant(
         "M1: a reply that played to its end and is absent from memory is within the tolerance",
         "src/earful/core/checker/m1.py",
-        "    if not cut_short and not text:\n",
+        "    if not cut_short and text is None:\n",
         "    if False:\n",
         first="absent_from_memory_fails_whatever",
     ),
     Mutant(
         "M1: a cut-off reply absent from memory fails whatever the tolerance",
         "src/earful/core/checker/m1.py",
-        "    if not cut_short and not text:\n",
-        "    if played and not text:\n",
+        "    if not cut_short and text is None:\n",
+        "    if played and text is None:\n",
         first="cut_off_reply",
     ),
     Mutant(
@@ -6389,15 +6393,15 @@ MUTANTS = [
     Mutant(
         "scope: the tests that read the pages have their own job beside the cells",
         "scripts/ci_scope.py",
-        '    if "prose" in result.jobs and frameworks == {"lk", "pc"}:',
+        '    if "prose" in result.jobs and has_slow_lk and has_pc:',
         "    if False:",
         first="read_the_pages_have_a_job_only_where_no_cell",
     ),
     Mutant(
         "scope: the tests that read the pages lose their job beside one framework's cells",
         "scripts/ci_scope.py",
-        '    if "prose" in result.jobs and frameworks == {"lk", "pc"}:',
-        '    if "prose" in result.jobs and frameworks:',
+        '    if "prose" in result.jobs and has_slow_lk and has_pc:',
+        '    if "prose" in result.jobs and (has_slow_lk or has_pc):',
         first="read_the_pages_have_a_job_only_where_no_cell",
     ),
     Mutant(
@@ -6735,8 +6739,8 @@ MUTANTS = [
     Mutant(
         "M1: undeclared lineage-stripped assistant text silently skips unobservable",
         "src/earful/core/checker/m1.py",
-        "                    if unmarked:\n                        unknown.append(\n",
-        "                    if False:\n                        unknown.append(\n",
+        "                        if unmarked:\n                            unknown.append(\n",
+        "                        if False:\n                            unknown.append(\n",
         first="m1_never_passes_on_lineage_stripped_truncated_reply",
     ),
     Mutant(
@@ -6756,7 +6760,7 @@ MUTANTS = [
     Mutant(
         "M1: non-prefix assistant text passes rule 1",
         "src/earful/core/checker/m1.py",
-        "    if text is not None and not plain(effective_text).startswith(plain(text)):\n",
+        "    if not prefix_ok:\n",
         "    if False:\n",
         first="m1_rule_1_catches_non_prefix_corrupted_reply",
     ),
@@ -6784,14 +6788,14 @@ MUTANTS = [
     Mutant(
         "M2: undeclared synthetic user turn passes instead of unobservable",
         "src/earful/core/checker/m2.py",
-        '        if item.get("context_op") or cp.allow_synthetic_turns:\n',
+        "        if cp.allow_synthetic_turns:\n",
         "        if True:\n",
         first="undeclared_synthetic_turns_and_tools_yield_unobservable_not_false_pass_or_fail",
     ),
     Mutant(
         "M2: correlated user text ignores redact_patterns",
         "src/earful/core/checker/m2.py",
-        "            ok = got == expected or (bool(cp.redact_patterns) and got == plain(cp.redact(raw)))\n",
+        "            ok = any(got == plain(form) for form in redact_forms(raw, cp))\n",
         "            ok = got == expected\n",
         first="redact_patterns_pass_when_valid_and_catch_framework_corruption",
     ),
@@ -6973,8 +6977,8 @@ MUTANTS = [
     Mutant(
         "pipecat container: virtualize_pipeline drops TTS text transformers",
         "src/earful/pipecat/container.py",
-        "            for text_type, transform in seams.tts_text_transforms(primary_tts):\n                voice.add_text_transformer(transform, text_type)\n",
-        "            for _text_type, _transform in ():\n                pass\n",
+        "    for text_type, transform in seams.tts_text_transforms(app_tts):\n        voice.add_text_transformer(transform, text_type)\n",
+        "    for _text_type, _transform in ():\n        pass\n",
         first="custom_processor_rtvi_greeting_and_tts_text_transformer",
     ),
     Mutant(
@@ -6987,7 +6991,7 @@ MUTANTS = [
     Mutant(
         "pipecat container: _forward_llm omits forwarding register_function",
         "src/earful/pipecat/seams/services.py",
-        "    app_llm.register_function = target_llm.register_function  # type: ignore[method-assign]\n",
+        "    _forward(app_llm, target_llm, LLMService)\n",
         "    pass\n",
         first="dynamic_multinode_flow_registers_tools_after_startup",
     ),
@@ -7036,7 +7040,7 @@ MUTANTS = [
     Mutant(
         "stt: trailing_interim fault is ignored",
         "src/earful/scripted/parties/stt.py",
-        "        if text and nth in trailing:\n",
+        "        if spoken and nth in trailing:\n",
         "        if False:\n",
         first="pipecat_provider_fault_stt_trailing_interim_red_and_green",
     ),
@@ -7120,8 +7124,8 @@ MUTANTS = [
     Mutant(
         "pipecat tools: tool.raised keeps memory addresses",
         "src/earful/pipecat/tools.py",
-        "                message=without_addresses(str(exc)),\n",
-        "                message=str(exc),\n",
+        "            message=without_addresses(str(exc)),\n",
+        "            message=str(exc),\n",
         first="tool_raised_with_object_address",
     ),
     Mutant(
@@ -7176,8 +7180,8 @@ MUTANTS = [
     Mutant(
         "livekit config: entrypoint allows mid-run turn_detection='manual'",
         "src/earful/livekit/config.py",
-        '            td == "manual" or (not allow_provider_substitution and td not in (None, "vad"))\n',
-        '            not allow_provider_substitution and td not in (None, "vad")\n',
+        '            if td == "manual" or turn_detector is None:\n',
+        "            if turn_detector is None:\n",
         first="manual_turn_detection_is_refused_in_entrypoint",
     ),
     Mutant(
@@ -7422,7 +7426,7 @@ MUTANTS = [
     Mutant(
         "backend: session.close_with_write_pending does not extend write latency",
         "src/earful/core/backend.py",
-        "            latency_us = max(latency_us, close_after_us + 100_000)\n",
+        "            latency_us = latency_us if at_once else max(latency_us, close_after_us + 100_000)\n",
         "            latency_us = latency_us\n",
         first="livekit_lifecycle_faults_and_realtime_tts_faults",
     ),
@@ -7506,8 +7510,8 @@ MUTANTS = [
     Mutant(
         "hardening: Always deduplicates distinct Implies trigger failures",
         "src/earful/core/temporal.py",
-        "                if not is_implies:\n",
-        "                if True:\n",
+        "                if res.seqs and res.seqs in seen:\n                    continue\n                if res.seqs:\n                    seen.add(res.seqs)\n",
+        "                tail = res.seqs[1:] if len(res.seqs) > 1 else ()\n                if tail and tail in seen:\n                    continue\n                if tail:\n                    seen.add(tail)\n",
         first="temporal_causal_ordering_at_equal_t_us_and_selectors_and_always",
     ),
     Mutant(
@@ -7520,8 +7524,8 @@ MUTANTS = [
     Mutant(
         "hardening: M1 skips unmatched realtime.truncated events",
         "src/earful/core/checker/m1.py",
-        '        played_us = sum(int(p["data"]["position_us"]) for p in matched)\n',
-        '        if not matched:\n            continue\n        played_us = sum(int(p["data"]["position_us"]) for p in matched)\n',
+        "        played_us = sum(seg.played_us for seg in matched)\n",
+        "        if not matched:\n            continue\n        played_us = sum(seg.played_us for seg in matched)\n",
         first="l2_dynamic_allow_interruptions_and_m1_unmatched_realtime_truncation",
     ),
     Mutant(
@@ -7611,8 +7615,8 @@ MUTANTS = [
     Mutant(
         "cli facade: main ignores arguments and returns OK",
         "src/earful/cli.py",
-        '__all__ = ["BROKEN", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
-        'main = lambda argv=None: OK  # noqa: E731\n__all__ = ["BROKEN", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
+        '__all__ = ["BROKEN", "INTERNAL", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
+        'main = lambda argv=None: OK  # noqa: E731\n__all__ = ["BROKEN", "INTERNAL", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
         first="test_check_exits_1_when_a_rule_broke_and_says_which",
     ),
     Mutant(
@@ -8010,29 +8014,29 @@ MUTANTS = [
     Mutant(
         "pipecat/seams/pipeline: replace_in_pipeline return False",
         "src/earful/pipecat/seams/pipeline.py",
-        "            pipeline._link_processors()  # type: ignore[no-untyped-call]\n            return True\n        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):\n",
-        "            pipeline._link_processors()  # type: ignore[no-untyped-call]\n            return False\n        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):\n",
+        "    _relinked(holder, lambda items: patches.replace(items, old, new))\n    return True\n",
+        "    _relinked(holder, lambda items: patches.replace(items, old, new))\n    return False\n",
         first="pipeline_and_worker_mutation_seams",
     ),
     Mutant(
         "pipecat/seams/pipeline: replace_in_pipeline return False (2)",
         "src/earful/pipecat/seams/pipeline.py",
-        "        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):\n            return True\n    return False\n",
-        "        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):\n            return False\n    return False\n",
+        "    nested = (_holding(proc, member) for proc in processors if isinstance(proc, Pipeline))\n    return next((found for found in nested if found is not None), None)\n",
+        "    return None\n",
         first="pipeline_and_worker_mutation_seams",
     ),
     Mutant(
         "pipecat/seams/pipeline: insert_after_in_pipeline return False",
         "src/earful/pipecat/seams/pipeline.py",
-        "            pipeline._link_processors()  # type: ignore[no-untyped-call]\n            return True\n        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):\n",
-        "            pipeline._link_processors()  # type: ignore[no-untyped-call]\n            return False\n        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):\n",
+        "    _relinked(holder, after_anchor)\n    return True\n",
+        "    _relinked(holder, after_anchor)\n    return False\n",
         first="pipeline_and_worker_mutation_seams",
     ),
     Mutant(
         "pipecat/seams/pipeline: insert_after_in_pipeline return False (2)",
         "src/earful/pipecat/seams/pipeline.py",
-        "        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):\n            return True\n    return False\n",
-        "        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):\n            return False\n    return False\n",
+        "    if holder is None:\n        return False\n\n    def after_anchor",
+        "    if holder is not None:\n        return False\n\n    def after_anchor",
         first="pipeline_and_worker_mutation_seams",
     ),
     Mutant(
@@ -8059,8 +8063,8 @@ MUTANTS = [
     Mutant(
         "pipecat/seams/pipeline: replace_in_pipeline reverse proc is old",
         "src/earful/pipecat/seams/pipeline.py",
-        "        if proc is old:\n",
-        "        if not (proc is old):\n",
+        "    if any(proc is member for proc in processors):\n",
+        "    if not any(proc is member for proc in processors):\n",
         first="entrypoint_accepts_module_function_string_and_runner_args_body",
     ),
     Mutant(
@@ -8087,15 +8091,15 @@ MUTANTS = [
     Mutant(
         "pipecat/seams/services: copy_llm_functions reverse name in src_cancel",
         "src/earful/pipecat/seams/services.py",
-        "        if name in src_cancel:\n",
-        "        if not (name in src_cancel):\n",
+        "        if name not in cancel:\n",
+        "        if name in cancel:\n",
         first="llm_service_private_function_registry_and_extensions",
     ),
     Mutant(
         "pipecat/seams/services: wrap_tool_registration reverse callable(orig_unreg)",
         "src/earful/pipecat/seams/services.py",
-        "    if callable(orig_unreg):\n",
-        "    if not (callable(orig_unreg)):\n",
+        "        if callable(getattr(service, name, None)):\n",
+        "        if not callable(getattr(service, name, None)):\n",
         first="service_forwarding_and_tool_registration",
     ),
     Mutant(
@@ -8255,14 +8259,14 @@ MUTANTS = [
     Mutant(
         "livekit/container: VirtualJobContext.wait_for_participant reverse identity is None or participant.identity == identity",
         "src/earful/livekit/container.py",
-        "            if identity is None or participant.identity == identity:\n",
-        "            if not (identity is None or participant.identity == identity):\n",
+        "            if (identity is None or participant.identity == identity) and (\n",
+        "            if not (identity is None or participant.identity == identity) and (\n",
         first="outbound_sip_entrypoint_uses_job_context_tool_wait_and_deletes_room",
     ),
     Mutant(
         "livekit/container: VirtualRoom construction drop self.remote_participants",
         "src/earful/livekit/container.py",
-        "        self.remote_participants: dict[str, VirtualParticipant] = {caller.sid: caller}\n",
+        "        self.remote_participants: dict[str, VirtualParticipant] = {caller.identity: caller}\n",
         "        self.remote_participants: dict[str, VirtualParticipant] = None\n",
         first="outbound_sip_entrypoint_uses_job_context_tool_wait_and_deletes_room",
     ),
@@ -8689,29 +8693,29 @@ MUTANTS = [
     Mutant(
         "livekit/seams/session: wrap_session_update_options reverse callable(orig)",
         "src/earful/livekit/seams/session.py",
-        '    orig = getattr(session, "update_options", None)\n    if callable(orig):\n        setattr(session, "update_options", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
-        '    orig = getattr(session, "update_options", None)\n    if not (callable(orig)):\n        setattr(session, "update_options", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
+        '    if callable(getattr(session, "update_options", None)):\n        patches.wrap(session, "update_options", make_wrapper)\n',
+        '    if not callable(getattr(session, "update_options", None)):\n        patches.wrap(session, "update_options", make_wrapper)\n',
         first="session_methods_wrap_the_bound_original",
     ),
     Mutant(
         "livekit/seams/session: wrap_session_aclose reverse callable(orig)",
         "src/earful/livekit/seams/session.py",
-        '    orig = getattr(session, "aclose", None)\n    if callable(orig):\n        setattr(session, "aclose", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
-        '    orig = getattr(session, "aclose", None)\n    if not (callable(orig)):\n        setattr(session, "aclose", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
+        '    if callable(getattr(session, "aclose", None)):\n        patches.wrap(session, "aclose", make_wrapper)\n',
+        '    if not callable(getattr(session, "aclose", None)):\n        patches.wrap(session, "aclose", make_wrapper)\n',
         first="session_methods_wrap_the_bound_original",
     ),
     Mutant(
         "livekit/seams/session: wrap_session_update_agent reverse callable(orig)",
         "src/earful/livekit/seams/session.py",
-        '    orig = getattr(session, "update_agent", None)\n    if callable(orig):\n        setattr(session, "update_agent", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
-        '    orig = getattr(session, "update_agent", None)\n    if not (callable(orig)):\n        setattr(session, "update_agent", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
+        '    if callable(getattr(session, "update_agent", None)):\n        patches.wrap(session, "update_agent", make_wrapper)\n',
+        '    if not callable(getattr(session, "update_agent", None)):\n        patches.wrap(session, "update_agent", make_wrapper)\n',
         first="session_methods_wrap_the_bound_original",
     ),
     Mutant(
         "livekit/seams/session: wrap_session_say reverse callable(orig)",
         "src/earful/livekit/seams/session.py",
-        '    orig = getattr(session, "say", None)\n    if callable(orig):\n        setattr(session, "say", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
-        '    orig = getattr(session, "say", None)\n    if not (callable(orig)):\n        setattr(session, "say", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
+        '    if callable(getattr(session, "say", None)):\n        patches.wrap(session, "say", make_wrapper)\n',
+        '    if not callable(getattr(session, "say", None)):\n        patches.wrap(session, "say", make_wrapper)\n',
         first="session_methods_wrap_the_bound_original",
     ),
     Mutant(
@@ -8850,8 +8854,8 @@ MUTANTS = [
     Mutant(
         "core/metamorphic: _insert_noise omit out['speeches'].append({'start_us': start_us, 'end_us': start_us + duration_us,…",
         "src/earful/core/metamorphic.py",
-        '    out["speeches"].append(\n        {\n            "start_us": start_us,\n            "end_us": start_us + duration_us,\n            "transcript": "",\n            "stt_delay_us": 0,\n            "expects_reply": False,\n            "backchannel": False,\n            "retires": [],\n        }\n    )\n',
-        "    pass\n",
+        '    out = cases.with_speech_inserted(\n        case,\n        {\n            "start_us": start_us,\n            "end_us": start_us + duration_us,\n            "transcript": "",\n            "stt_delay_us": 0,\n            "expects_reply": False,\n            "backchannel": False,\n            "retires": [],\n        },\n    )\n',
+        "    out = copy.deepcopy(case)\n",
         first="metamorphic_noise_duration_respects_zero_and_equal_min_speech",
     ),
     Mutant(
@@ -8927,15 +8931,15 @@ MUTANTS = [
     Mutant(
         "scripted/entropy: _is_user_module reverse mod is None or not isinstance(mod, ModuleType)",
         "src/earful/scripted/entropy.py",
-        "    if mod is None or not isinstance(mod, ModuleType):\n",
-        "    if not (mod is None or not isinstance(mod, ModuleType)):\n",
+        "    if not isinstance(mod, ModuleType):\n",
+        "    if isinstance(mod, ModuleType):\n",
         first="virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restores",
     ),
     Mutant(
         "scripted/entropy: _is_user_module reverse top in _STDLIB_TOP and name != '__main__'",
         "src/earful/scripted/entropy.py",
-        '    if top in _STDLIB_TOP and name != "__main__":\n',
-        "    if not (top in _STDLIB_TOP and name != '__main__'):\n",
+        '    return top not in _STDLIB_TOP and top != "earful"\n',
+        '    return not (top not in _STDLIB_TOP and top != "earful")\n',
         first="virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restores",
     ),
     Mutant(
@@ -8962,29 +8966,29 @@ MUTANTS = [
     Mutant(
         "scripted/kernel/raised: Raised.flush omit observations.append((where, type(exc).__name__, without_addresses(str(exc))))",
         "src/earful/scripted/kernel/raised.py",
-        "                observations.append((where, type(exc).__name__, without_addresses(str(exc))))\n",
+        "                observations.append(\n                    (\n                        where,\n                        type(exc).__name__,\n                        without_addresses(safe_str(exc)),\n                        error_mark(exc),\n                        is_earful,\n                    )\n                )\n",
         "                pass\n",
         first="pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate",
     ),
     Mutant(
         "scripted/kernel/raised: Raised.flush omit self._ledger.append('application', 'app.raised', where=where, error=error,…",
         "src/earful/scripted/kernel/raised.py",
-        '            self._ledger.append(\n                "application", "app.raised", where=where, error=error, message=message\n            )\n',
+        '            self._ledger.append(\n                "application", "app.raised", where=where, error=error, message=message, **extra\n            )\n',
         "            pass\n",
         first="pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate",
     ),
     Mutant(
         "scripted/kernel/raised: Raised.flush omit self._errors.append(line)",
         "src/earful/scripted/kernel/raised.py",
-        "                self._errors.append(line)\n",
-        "                pass\n",
+        "                if not self._is_allowed(where, error, line) and line not in self._errors:\n                    self._errors.append(line)\n",
+        "                if not self._is_allowed(where, error, line) and line not in self._errors:\n                    pass\n",
         first="pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate",
     ),
     Mutant(
         "scripted/kernel/raised: Raised.capture reverse isinstance(exc, asyncio.CancelledError)",
         "src/earful/scripted/kernel/raised.py",
-        "        if isinstance(exc, asyncio.CancelledError):\n",
-        "        if not (isinstance(exc, asyncio.CancelledError)):\n",
+        "        if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt)):\n",
+        "        if not (isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt))):\n",
         first="pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate",
     ),
     Mutant(
@@ -9129,24 +9133,17 @@ MUTANTS = [
     ),
     Mutant(
         "HTTP routes: an idempotency header keeps its original casing",
-        "src/earful/scripted/http.py",
-        "key = req.headers.get(route.key_header.lower())",
-        "key = req.headers.get(route.key_header)",
-        first="backend_error_timeout_drop_and_idempotency",
+        "src/earful/scripted/http_server.py",
+        "key = request.headers.get(route.key_header.lower())",
+        "key = request.headers.get(route.key_header)",
+        first="backend_error_drop_and_idempotency",
     ),
     Mutant(
-        "HTTP routes: a reset never leaves a durable write in flight",
-        "src/earful/scripted/http.py",
-        "            if route.intent is not None and us is not None:",
-        "            if False:",
+        "HTTP routes: a reset with a time closes before it reads the request",
+        "src/earful/scripted/http_server.py",
+        "        if nth in self.resets and self.resets[nth] is None:",
+        "        if nth in self.resets:",
         first="connection_reset_and_setup_ledger",
-    ),
-    Mutant(
-        "aiohttp response stream: reading a chunk does not advance the cursor",
-        "src/earful/scripted/http_aiohttp.py",
-        "        self._offset = end",
-        "        self._offset = len(self._body)",
-        first="http_response_stream_reads_and_yields_the_remaining_body",
     ),
     Mutant(
         "cassette: a missing recording delegates to the fallback",
@@ -9186,8 +9183,8 @@ MUTANTS = [
     Mutant(
         "caught socket errors lose the destination",
         "src/earful/scripted/socket_guard.py",
-        "        on_violation(detail)\n",
-        "",
+        '        detail = f"synchronous socket connect to {target}"\n        on_violation(detail)\n',
+        '        detail = f"synchronous socket connect to {target}"\n',
         first="caught_synchronous_socket_errors",
     ),
     Mutant(

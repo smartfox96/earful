@@ -80,6 +80,14 @@ def _user_event(walk: Walk, e: Event, where: str) -> None:
         walk.delivered.add(d["speech"])
 
 
+def _user_interim(walk: Walk, e: Event, where: str) -> None:
+    d, errors = e["data"], walk.errors
+    if d["speech"] >= len(walk.speeches):
+        errors.append(f"{where}: speech {d['speech']} is not declared")
+    if walk.origin_seq is None or walk.origin_seq > e["seq"]:
+        errors.append(f"{where}: comes before user.origin")
+
+
 def _llm_request(walk: Walk, e: Event, where: str) -> None:
     d = e["data"]
     if d["call"] in walk.requests:
@@ -253,6 +261,7 @@ def _realtime_truncated(walk: Walk, e: Event, where: str) -> None:
 BY_KIND: dict[str, Callable[[Walk, Event, str], None]] = {
     "user.vad_start": _user_event,
     "user.vad_end": _user_event,
+    "user.transcript_interim": _user_interim,
     "user.transcript_final": _user_event,
     "llm.request": _llm_request,
     "llm.response": _llm_response,
@@ -280,15 +289,27 @@ BY_KIND: dict[str, Callable[[Walk, Event, str], None]] = {
 def check_references(walk: Walk) -> None:
     # A streaming utterance is recorded after its first audio, so playouts are resolved last.
     errors, synthesis = walk.errors, walk.synthesis
+    played_stamps: set[int] = set()
+    cut_stamps: set[int] = set()
     for e in walk.playouts:
         d, where = e["data"], locate(e["seq"], e)
         if e["kind"] == "playout.started":
             numbers = [] if d["utterance"] is None else [d["utterance"]]
         else:
             numbers = d["utterances"]
-            stamps = [*d["words_played"], *([d["word_cut"]] if d["word_cut"] is not None else [])]
-            if len(stamps) != len(set(stamps)):
+            played = d["words_played"]
+            cut = d["word_cut"]
+            stamps = [*played, *([cut] if cut is not None else [])]
+            if (
+                len(stamps) != len(set(stamps))
+                or any(s in played_stamps for s in played)
+                or (cut is not None and (cut in played_stamps or cut in cut_stamps))
+            ):
                 errors.append(f"{where}: one word stamp occurs more than once")
+            played_stamps.update(played)
+            cut_stamps.difference_update(played)
+            if cut is not None:
+                cut_stamps.add(cut)
             if any(walk.stamp_owner.get(stamp) not in numbers for stamp in stamps):
                 errors.append(
                     f"{where}: a word played or cut belongs to none of the segment's utterances"

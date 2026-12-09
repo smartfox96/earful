@@ -9,6 +9,7 @@ from typing import Any
 from ..context_policy import ContextPolicy
 from .memory import Holds, holds
 from .playing import Playing
+from .policy import PolicyError
 from .records import (
     Effect,
     Event,
@@ -21,6 +22,10 @@ from .records import (
     Utterance,
     unseeded,
 )
+
+# Client libraries whose request reaches the server after a same-instant event of the
+# caller's step: httpx on httpcore 1 (measured on 0.28.1); aiohttp and httpx2 order as the step.
+UNORDERED_HTTP_CLIENTS = ("httpx",)
 
 
 @dataclass(frozen=True)
@@ -55,9 +60,12 @@ class View(Playing):
         self.stalled_reason: str | None = (
             self.end["data"].get("stalled_reason") if self.end["kind"] == "run.end" else None
         )
-        self.context_policy: ContextPolicy = ContextPolicy.from_json(
-            self.scenario.get("context_policy")
-        )
+        try:
+            self.context_policy: ContextPolicy = ContextPolicy.from_json(
+                self.scenario.get("context_policy")
+            )
+        except ValueError as exc:
+            raise PolicyError(str(exc)) from exc
         self.origin: Event | None = None
         self.hangup: Event | None = None
         self.calls: dict[int, ModelCall] = {}
@@ -65,10 +73,12 @@ class View(Playing):
         self.segments: dict[int, Segment] = {}
         self.tools: dict[int, ToolInvocation] = {}
         self.effects: dict[int, Effect] = {}
+        self.http_requests: dict[int, Event] = {}
         self.commands: list[Event] = []
         self.commits: list[Event] = []
         self.raised: list[Event] = []
         self.config_changes: list[Event] = []
+        self.faults_injected: list[Event] = []
         self.history: Event | None = None
         self.seeded: list[dict[str, Any]] = [dict(i) for i in self.scenario.get("history", [])]
         self.intents: dict[str, dict[str, Any]] = {
@@ -119,6 +129,8 @@ class View(Playing):
                 self.tools[d["tool"]] = ToolInvocation(d["tool"], d["name"], d["call_id"], e)
             elif kind in ("tool.returned", "tool.raised", "tool.cancelled"):
                 self.tools[d["tool"]].outcome = e
+            elif kind == "http.requested":
+                self.http_requests[d["request"]] = e
             elif kind == "effect.requested":
                 self.effects[d["request"]] = Effect(d["request"], d["intent"], e)
             elif kind in ("effect.committed", "effect.deduplicated", "effect.failed"):
@@ -131,6 +143,8 @@ class View(Playing):
                 self.raised.append(e)
             elif kind == "app.config_changed" and d.get("what") == "options":
                 self.config_changes.append(e)
+            elif kind == "provider.fault_injected":
+                self.faults_injected.append(e)
             elif kind == "history.final":
                 self.history = e
 
@@ -270,6 +284,18 @@ class View(Playing):
         wrote = {e.requested["data"]["tool"] for e in self.effects.values()}
         tools = self.intents[intent]["tools"]
         return [t.called for t in self.tools.values() if t.name in tools and t.tool not in wrote]
+
+    def requests_for(self, intent: str) -> list[Event]:
+        """The HTTP requests naming the intent's route that the server accepted a connection
+        for: received, whether or not the server read them."""
+        return [e for e in self.http_requests.values() if e["data"]["intent"] == intent]
+
+    def write_order_unknown(self, effect: Effect) -> bool:
+        """Whether an HTTP write's instant may not order against events of the same instant
+        as its caller's step does: measured for each client release (tests/test_http_seam.py)."""
+        request = self.http_requests.get(effect.requested["data"].get("http", -1))
+        client = "" if request is None else str(request["data"].get("client", ""))
+        return client.split(" ")[0] in UNORDERED_HTTP_CLIENTS
 
     @cached_property
     def invocation_of(self) -> dict[str, ToolInvocation]:

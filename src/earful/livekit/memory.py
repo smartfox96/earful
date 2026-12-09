@@ -106,7 +106,7 @@ def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> N
             enter_reply_node(chat_ctx, agent_name)
             return wrapped_llm(chat_ctx, tools, model_settings)
 
-        agent.llm_node = llm_node
+        seams.set_agent_hook(agent, "llm_node", llm_node)
 
     orig_tts = seams.agent_hook(agent, "tts_node")
     if callable(orig_tts):
@@ -136,30 +136,32 @@ def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> N
 
 
 def watch_session_events(session: Any, raised: Raised) -> None:
-    """Wrap application callbacks registered via session.on / session.once to capture errors."""
-    wrapped: dict[Any, Any] = {}
+    """Wrap application callbacks registered via session.on / session.once to capture errors.
+    One wrapper per event and callback, so that the emitter's rules hold: registering a
+    callback twice registers it once, and ``off`` removes it from that event alone."""
+    wrapped: dict[tuple[Any, Any], Any] = {}
+
+    def _wrapper(event: Any, callback: Any) -> Any:
+        if (event, callback) not in wrapped:
+            wrapped[event, callback] = raised.wrap(callback, where=f"session.on({event})")
+        return wrapped[event, callback]
 
     def _wrap_reg(register: Any) -> Any:
         def reg(event: Any, callback: Any = None) -> Any:
-            where = f"session.on({event})"
             if callback is None:
 
                 def decorator(fn: Any) -> Any:
-                    w = raised.wrap(fn, where=where)
-                    wrapped[fn] = w
-                    register(event, w)
+                    register(event, _wrapper(event, fn))
                     return fn
 
                 return decorator
-            w = raised.wrap(callback, where=where)
-            wrapped[callback] = w
-            return register(event, w)
+            return register(event, _wrapper(event, callback))
 
         return reg
 
     def _wrap_off(orig_off: Any) -> Any:
         def off(event: Any, callback: Any) -> Any:
-            return orig_off(event, wrapped.get(callback, callback))
+            return orig_off(event, wrapped.get((event, callback), callback))
 
         return off
 
@@ -203,19 +205,19 @@ class Memory:
 
     def items(self, items: list[Any]) -> list[dict[str, Any]]:
         """A context's items, summarized with explicit parts and speeches lineage."""
-        out = [seams.summarize_item(item) for item in items]
+        out: list[dict[str, Any]] = [seams.summarize_item(item) for item in items]
         users = [
-            (item, summary)
-            for item, summary in zip(items, out)
+            n
+            for n, summary in enumerate(out)
             if summary["type"] == "message" and summary["role"] == "user"
         ]
         claimed: set[int] = set()
-        for item, _summary in users:
-            item_id = seams.item_id(item)
+        for n in users:
+            item_id = seams.item_id(items[n])
             if isinstance(item_id, str) and item_id in self._speeches:
                 claimed.update(self._speeches[item_id])
-        for item, summary in users:
-            summary["speeches"] = self._user(item, summary["text"] or "", claimed)
+        for n in users:
+            out[n]["speeches"] = self._user(items[n], out[n]["text"] or "", claimed)
         for item, summary in zip(items, out):
             if summary["type"] == "message" and summary["role"] == "assistant":
                 summary["parts"] = self._parts(item, summary["text"] or "")

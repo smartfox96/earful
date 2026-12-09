@@ -98,7 +98,7 @@ def render(
         expect = (frozen,)
     try:
         report = check(events, expect=expect)
-    except (PolicyError, ValueError) as exc:
+    except PolicyError as exc:
         report, error = None, str(exc)
     return _page(events, report, title=title, manifest=manifest, error=error)
 

@@ -51,6 +51,8 @@ def _check(args: argparse.Namespace) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     allow, require = _asked(args)
+    if args.ledger is not None and args.ledger.exists() and args.ledger.is_dir():
+        raise Refused(f"--ledger needs a file path, got directory {args.ledger}")
     case = _case(args.case)
     adapter, source = _scenario(args.scenario)
     try:
@@ -59,8 +61,6 @@ def _run(args: argparse.Namespace) -> int:
             result = adapter.run(source, data=case, seed=args.seed)
     except adapter.InvalidRun as exc:
         result = exc.result
-    if args.ledger is not None:
-        write_jsonl(result.events, args.ledger, normalized=True)
     report = result.report
     if args.json:
         summary = {"case": result.case, "hash": result.hash, **report.to_json()}
@@ -72,6 +72,8 @@ def _run(args: argparse.Namespace) -> int:
             print("\n" + "\n".join(unjudged))
         if args.ledger is not None:
             print(f"\nledger     {args.ledger}")
+    if args.ledger is not None:
+        write_jsonl(result.events, args.ledger, normalized=True)
     return _status([report], allow, require)
 
 
@@ -164,12 +166,18 @@ def _search(args: argparse.Namespace) -> int:
     if args.json:
         summary = {"scenario": args.scenario, **found.summary(), "coverage": found.coverage()}
         summary["unjudged"] = unjudged
-        for one in broken:
-            if not args.no_windows or one.predicate in keep:
-                entry = summary["found"][str(one.predicate)]
-                entry["windows"] = [w.to_json() for w in one.windows]
-                entry["unmeasured"] = one.unmeasured
-                entry["instants_only"] = one.instants_only
+        windows = {
+            str(one.predicate): {
+                "windows": [w.to_json() for w in one.windows],
+                "unmeasured": one.unmeasured,
+                "instants_only": one.instants_only,
+            }
+            for one in broken
+            if not args.no_windows or one.predicate in keep
+        }
+        summary["found"] = {
+            key: {**entry, **windows.get(key, {})} for key, entry in summary["found"].items()
+        }
         summary["bundles"] = kept
         summary["not_kept"] = not_kept
         print(json.dumps(summary, indent=2))

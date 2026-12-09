@@ -10,6 +10,7 @@ import math
 import multiprocessing
 import platform
 import re
+import sys
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
 from ..core import case as case_format
 from ..core.search import CaseRefused
 from ..core.timebase import seconds, to_seconds, to_us
-from .case import Case, Delay, Fault, check_case
+from .case import Case, Delay, Fault, check_case, encode_fault
 from .releases import SUPPORT, quiet_worker
 from .turns import resolve_turns
 from .world import UserSpeech
@@ -221,12 +222,7 @@ def describe(
             for delay in sorted(case.delays, key=lambda d: (d.of, d.nth))
         ],
         "faults": [
-            {
-                "of": fault.of,
-                "nth": fault.nth,
-                "us": None if fault.seconds is None else to_us(fault.seconds),
-            }
-            for fault in sorted(case.faults, key=lambda f: (f.of, f.nth))
+            encode_fault(fault) for fault in sorted(case.faults, key=lambda f: (f.of, f.nth))
         ],
         "settings": {
             **{name: to_us(seconds(attr, getattr(case, attr))) for name, attr in times.items()},
@@ -259,12 +255,12 @@ def build(
     if errors:
         raise CaseRefused("not an earful.case/1 document: " + "; ".join(errors))
     _check_settings(data["settings"], times, plain)
-    case = (make or resolve(data["scenario"]))()
-    if not isinstance(case, case_type):
+    made = (make or resolve(data["scenario"]))()
+    if not isinstance(made, case_type):
         raise CaseRefused(
-            f"scenario {data['scenario']!r} returned {type(case).__name__}, not a Case"
+            f"scenario {data['scenario']!r} returned {type(made).__name__}, not a Case"
         )
-    case = copy.copy(case)
+    case = copy.copy(made)
     case.speeches = [
         UserSpeech(
             start=to_seconds(speech["start_us"]),
@@ -280,7 +276,12 @@ def build(
     case.hangup = None if data["hangup_us"] is None else to_seconds(data["hangup_us"])
     case.delays = [Delay(d["of"], d["nth"], to_seconds(d["us"])) for d in data["delays"]]
     case.faults = [
-        Fault(f["of"], f["nth"], None if f["us"] is None else to_seconds(f["us"]))
+        Fault(
+            f["of"],
+            f["nth"],
+            None if f["us"] is None else to_seconds(f["us"]),
+            f.get("applied", False),
+        )
         for f in data["faults"]
     ]
     settings = {**_DEFAULT_OMITTED, **data["settings"]}
@@ -308,6 +309,61 @@ def pool(workers: int | None = None) -> ProcessPoolExecutor:
         mp_context=multiprocessing.get_context("spawn"),
         initializer=quiet_worker,
     )
+
+
+def _isolated_init(paths: tuple[str, ...]) -> None:
+    """Initialise a fresh spawned process with the parent's import path and quiet warnings."""
+    quiet_worker()
+    for entry in reversed(paths):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
+
+
+def run_isolated(
+    run_in_worker: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    data: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Run ``data`` once in its own fresh spawned Python process, so module-level state
+    (such as an aiohttp ClientSession or per-process entropy) starts clean."""
+    ctx = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(
+        max_workers=1,
+        mp_context=ctx,
+        initializer=_isolated_init,
+        initargs=(tuple(sys.path),),
+    ) as one:
+        return one.submit(run_in_worker, data).result()
+
+
+def is_unchanged_import(reference: str | None) -> bool:
+    """Whether ``reference`` currently resolves to the top-level function it names (False if
+    inline or monkeypatched in this process to a local function)."""
+    if not reference or reference == INLINE:
+        return False
+    try:
+        return reference_of(resolve(reference)) == reference
+    except ValueError:
+        return False
+
+
+def isolated_runner(
+    reference: str | None,
+    run_in_worker: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    fallback: Callable[[dict[str, Any]], list[dict[str, Any]]],
+) -> Callable[[dict[str, Any]], list[dict[str, Any]]] | None:
+    """A runner that executes each case in a fresh spawned process, or None when the scenario
+    cannot run cleanly in another process."""
+    if not is_unchanged_import(reference):
+        return None
+    from concurrent.futures.process import BrokenProcessPool
+
+    def run_one(data: dict[str, Any]) -> list[dict[str, Any]]:
+        try:
+            return run_isolated(run_in_worker, data)
+        except (OSError, NotImplementedError, BrokenProcessPool):
+            return fallback(data)
+
+    return run_one
 
 
 def environment(versions: dict[str, str]) -> dict[str, str]:

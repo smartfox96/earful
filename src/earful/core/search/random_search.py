@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING
 
 from .. import case as cases
 from ..case import Variable
+from ..case_rules import wrong_wait
 from ..shrink_diff import nearest
 from .runner import Event
-from .space import Candidate, delay_handles, provider_fault_specs
+from .space import Candidate, SearchSpace, delay_handles, provider_fault_specs
 
 if TYPE_CHECKING:
     from .coverage import Exploration
@@ -34,11 +35,9 @@ def sample_occurrences(
         if of in cases.PROVIDER_FAULT_KINDS or of in cases.LIFECYCLE_FAULT_KINDS
     )
     pool = [
-        (of, e["data"]["request"], None if of == "backend.error" else wait_us)
-        for e in events
-        if e["kind"] == "effect.requested"
-        for of in fault_kinds
-        if of in cases.FAULT_KINDS
+        (of, nth, None if wrong_wait(of, 0) else wait_us)
+        for nth, allowed in cases.backend_kinds(events, fault_kinds).items()
+        for of in allowed
     ]
     pool.extend(provider_fault_specs(case, events, provider))
     delays = list(
@@ -67,9 +66,7 @@ def sample_random_candidates(
         return []
     pool, delays = sample_occurrences(case, events, kinds, fault_kinds, wait_us)
     speech_slots = list(range(len(case["speeches"]))) if speeches is None else sorted(speeches)
-    horizon = min(
-        delay_limit_us, max(max((e["t_us"] for e in events), default=0) + 1_000_000, 3_000_000)
-    )
+    horizon = max(max((e["t_us"] for e in events), default=0) + 1_000_000, 3_000_000)
     seen, found = {cases.canonical(case)}, []
     for idx in range(1, samples + 1):
         rng = Random(f"{case['seed']}:random:{idx}")
@@ -88,7 +85,7 @@ def sample_random_candidates(
                 move(variable, rng.randrange(0, min(delay_limit_us, 2_500_000) + 1, 50_000))
         for kind, chance, limit, tick, affected in (
             ("speech.position", 0.7, horizon, 20_000, None),
-            ("speech.stt_delay", 0.5, 1_200_000, 50_000, {"transcript"}),
+            ("speech.stt_delay", 0.5, min(delay_limit_us, 1_200_000), 50_000, {"transcript"}),
             ("speech.end", 0.5, horizon, 20_000, {"transcript", "vad_end", "turn_end"}),
         ):
             if (
@@ -123,11 +120,20 @@ def _faults(
     count = rng.randint(1, min(3, len(pool)))
     shuffled = list(pool)
     rng.shuffle(shuffled)
+    space = SearchSpace(limit_us)
     for of, nth, us in shuffled:
         if of in ("backend.timeout", "backend.drop"):
-            us = rng.choice((200_000, 500_000, wait_us, 1_500_000))
+            choices = [c for c in (200_000, 500_000, wait_us, 1_500_000) if space.allows(c)]
+            if not choices:
+                continue
+            us = rng.choice(choices)
         elif us:
-            us = rng.randrange(50_000, max(2 * us, 600_000) + 1, 50_000)
+            hi = min(limit_us, max(2 * us, 600_000))
+            if hi < 50_000:
+                continue
+            us = rng.randrange(50_000, hi + 1, 50_000)
+        if not space.allows(us):
+            continue
         changed = cases.with_fault(case, of, nth, us)
         if changed is None:
             continue
@@ -160,5 +166,12 @@ def minimize_random_breaks(case: cases.Case, found: Exploration, *, max_runs: in
         if budget <= 0:
             break
         with found.runner.counting("reduce"):
-            shrunk = shrink(start, found.runner, predicate, author=case, max_runs=budget)
+            shrunk = shrink(
+                start,
+                found.runner,
+                predicate,
+                author=case,
+                max_runs=budget,
+                delay_limit_us=found.delay_limit_us,
+            )
         found.shrunk[predicate] = shrunk

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from .checker.playing import audio_started_heard, word_heard
+
 if TYPE_CHECKING:
     from .temporal_trace import Formula
 
@@ -23,8 +25,12 @@ class Trace:
         self.audible: list[bool] = []
         self.claim_plays: dict[int, set[str]] = {}
         self.word_prefix: dict[int, tuple[str, str]] = {}  # idx -> (prev_prefix, curr_prefix)
+        self.heard_starts: set[int] = set()
         self.call_agent: dict[int, str | None] = {}
-        self._index_cache: dict[int, list[int]] = {}
+        self._index_cache: dict[Formula, list[int]] = {}
+        hangup_us = next((int(e["t_us"]) for e in raw_events if e["kind"] == "user.hangup"), None)
+        self.hangup_us: int | None = hangup_us
+        seg_started_us: dict[int, int] = {}
 
         claims_by_call: dict[int, list[tuple[str, int, int]]] = {}
         stamps_by_call: dict[int, list[tuple[int, list[int]]]] = {}
@@ -33,6 +39,8 @@ class Trace:
             kind, data = e["kind"], e["data"]
             if kind == "llm.request":
                 self.call_agent[int(data["call"])] = data.get("agent")
+            elif kind == "playout.started":
+                seg_started_us[int(data["segment"])] = int(e["t_us"])
             elif kind == "llm.response":
                 call = data["call"]
                 claims = data.get("claims") or ()
@@ -59,10 +67,11 @@ class Trace:
                     stamp_to_intents.setdefault(ordered_stamps[last], set()).add(intent)
 
         # Build timeline merging real ledger events with per-word playout completion points
-        # at their exact words_completed_us[pos] timestamps.
+        # at their exact words_completed_us[pos] timestamps, clipped to what the user heard.
         entries: list[
             tuple[tuple[int, int, int, int], Event, set[str], tuple[str, str] | None]
         ] = []
+        seen_stamps: set[int] = set()
         for e in raw_events:
             kind, data = e["kind"], e["data"]
             t_us, seq = int(e["t_us"]), int(e["seq"])
@@ -75,6 +84,9 @@ class Trace:
                     built: list[str] = []
                     for pos, stamp in enumerate(words_played):
                         w_t = completed[pos] if pos < len(completed) else t_us
+                        if not word_heard(w_t, hangup_us) or stamp in seen_stamps:
+                            continue
+                        seen_stamps.add(stamp)
                         word_text = stamp_to_word.get(
                             stamp, fallback_words[pos] if pos < len(fallback_words) else ""
                         )
@@ -94,15 +106,23 @@ class Trace:
                         )
                         prev_prefix = curr_prefix
                 elif data.get("text_played"):
-                    text_played = str(data["text_played"])
-                    synth = {
-                        "seq": seq,
-                        "t_us": t_us,
-                        "source": e.get("source", "sink"),
-                        "kind": _WORD_EVENT,
-                        "data": {"stamp": None, "word": text_played, "text_played": text_played},
-                    }
-                    entries.append(((t_us, seq, 0, 0), synth, set(), ("", text_played)))
+                    seg_start = seg_started_us.get(int(data.get("segment", -1)))
+                    if (
+                        seg_start is None or audio_started_heard(seg_start, hangup_us)
+                    ) and word_heard(t_us, hangup_us):
+                        text_played = str(data["text_played"])
+                        synth = {
+                            "seq": seq,
+                            "t_us": t_us,
+                            "source": e.get("source", "sink"),
+                            "kind": _WORD_EVENT,
+                            "data": {
+                                "stamp": None,
+                                "word": text_played,
+                                "text_played": text_played,
+                            },
+                        }
+                        entries.append(((t_us, seq, 0, 0), synth, set(), ("", text_played)))
                 entries.append(((t_us, seq, 1, 0), e, set(), None))
             else:
                 entries.append(((t_us, seq, 1, 0), e, set(), None))
@@ -135,6 +155,8 @@ class Trace:
                 state = "listening"
             elif kind == "playout.started":
                 seg = int(data["segment"])
+                if audio_started_heard(int(e["t_us"]), hangup_us):
+                    self.heard_starts.add(idx)
                 active_segments.add(seg)
                 paused_segments.discard(seg)
             elif kind == "playout.paused":
@@ -146,7 +168,10 @@ class Trace:
                 active_segments.discard(seg)
                 paused_segments.discard(seg)
             self.agent_states.append(state)
-            self.audible.append(bool(active_segments - paused_segments))
+            self.audible.append(
+                bool(active_segments - paused_segments)
+                and audio_started_heard(int(e["t_us"]), hangup_us)
+            )
 
         self.events: tuple[Event, ...] = tuple(timeline)
 
@@ -155,9 +180,8 @@ class Trace:
 
     def matches(self, formula: Formula) -> list[int]:
         """Sorted indices where ``formula`` holds (cached per formula object for this trace)."""
-        key = id(formula)
-        found = self._index_cache.get(key)
+        found = self._index_cache.get(formula)
         if found is None:
             found = [i for i in range(len(self.events)) if formula.eval_at(self, i).ok]
-            self._index_cache[key] = found
+            self._index_cache[formula] = found
         return found

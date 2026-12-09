@@ -16,7 +16,7 @@ import livekit.agents as lk
 from test_cli import BOOKED_TWICE, BUNDLES, CLEAN, GOLDEN, KEPT_3702, earful
 
 from earful import __version__
-from earful.cli import BROKEN, NO_VERDICT, OK, REFUSED, main
+from earful.cli import BROKEN, INTERNAL, NO_VERDICT, OK, REFUSED
 from earful.core import bundle
 from earful.core import case as cases
 from earful.core.ledger import ledger_hash, read_jsonl, session_scope
@@ -243,8 +243,8 @@ def test_what_earful_itself_raises_while_a_scenario_is_built_is_not_made_a_refus
     from earful import _adapters
 
     monkeypatch.setattr(_adapters, "_ADAPTERS", None)  # select then fails in Earful's own code
-    with pytest.raises(AttributeError):
-        main(["run", "earful.livekit.cases:barge_in_mid_word"])
+    status, out, err = earful(capsys, "run", "earful.livekit.cases:barge_in_mid_word")
+    assert status == INTERNAL and out == "" and "AttributeError" in err
 
 
 CRASHES = """
@@ -315,12 +315,12 @@ def test_a_scenario_whose_own_code_raises_during_a_run_is_refused_in_one_line(
         assert err.startswith(f"earful: scenario 'crashes:{scenario}' could not be run: ")
 
 
-def test_what_earful_itself_raises_during_a_run_is_not_made_a_refusal(crashes, monkeypatch):
-    with pytest.raises(TypeError, match="NoneType"):  # under the scenario's code, in Earful's
-        main(["run", "crashes:misuses_earful"])
+def test_what_earful_itself_raises_during_a_run_is_not_made_a_refusal(capsys, crashes, monkeypatch):
+    status, out, err = earful(capsys, "run", "crashes:misuses_earful")
+    assert status == INTERNAL and out == "" and "TypeError" in err and "NoneType" in err
     monkeypatch.setattr("earful.scripted.kernel.run.validity", None)  # no code of the scenario's
-    with pytest.raises(TypeError, match="not callable"):
-        main(["run", "earful.livekit.cases:barge_in_mid_word"])
+    status, out, err = earful(capsys, "run", "earful.livekit.cases:barge_in_mid_word")
+    assert status == INTERNAL and out == "" and "TypeError" in err and "not callable" in err
 
 
 class _NoDatabase(lk.Agent):
@@ -341,13 +341,15 @@ def test_a_kept_failure_whose_scenario_raises_when_it_is_run_is_refused_in_one_l
     kept = tmp_path / "kept"
     shutil.copytree(KEPT_3702, kept)
     monkeypatch.setattr(shipped, "book_then_interrupt", crashes_when_run)
-    for command in ("replay", "crosscheck"):
-        status, out, err = earful(capsys, command, kept)
-        assert status == REFUSED and out == "", err
-        assert len(err.splitlines()) == 1 and err.startswith(
-            "earful: scenario 'earful.livekit.cases:book_then_interrupt' could not be run: "
-            "RuntimeError: no database (test_livekit_cli.py, line "
-        )
+    status, out, err = earful(capsys, "crosscheck", kept)
+    assert status == REFUSED and out == "", err
+    assert len(err.splitlines()) == 1 and err.startswith(
+        "earful: scenario 'earful.livekit.cases:book_then_interrupt' could not be run: "
+        "RuntimeError: no database (test_livekit_cli.py, line "
+    )
+    # TD13: replay records a raising run as an invalid replay (NO_VERDICT) instead of crashing.
+    status, out, err = earful(capsys, "replay", kept)
+    assert status == NO_VERDICT and "RuntimeError: no database" in out and err == ""
 
 
 def test_a_kept_failure_whose_scenario_no_longer_builds_is_refused_in_one_line(
@@ -760,9 +762,11 @@ def test_a_search_asked_for_a_fault_or_a_variable_there_is_not_is_told_which_the
     assert status == REFUSED and err == (
         "earful: unknown faults ['backend.melts']; choose from "
         "['backend.error', 'backend.timeout', 'backend.drop', "
+        "'backend.stall', 'backend.applied_then_error', "
         "'stt.trailing_interim', 'stt.revise', 'llm.stall', 'llm.cancelled_stream', "
         "'llm.tool_only', 'tts.drop_word_events', 'tts.burst', 'tts.stall', "
-        "'tts.reconnect_delay', 'http.connection_reset', 'turn.early_eou', 'turn.late_eou', "
+        "'tts.reconnect_delay', 'http.connection_reset', 'http.connection_aborted', "
+        "'http.connection_refused', 'turn.early_eou', 'turn.late_eou', "
         "'user.mid_speech_hangup', 'client.duplicate_write', "
         "'session.close_with_write_pending']\n"
     )

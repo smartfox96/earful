@@ -36,7 +36,7 @@ without touching code.
 | `speeches` | The scripted user's speeches, in order of their start. Per speech: `start_us`, `end_us`, `transcript` (empty for noise), `stt_delay_us`, `expects_reply` (null: yes, unless noise or a backchannel), `backchannel`, `retires` |
 | `hangup_us` | When the user hangs up, as an offset from the origin, or null if they stay. The session is closed at that time |
 | `delays` | Provider delays declared as data, each in place of what the scenario's code would ask for. Per delay: `of` (`llm.ttft`, `llm.duration`, `tts.ttfb` or `backend.latency`), `nth` (which model call, utterance or backend request, from 1) and `us` |
-| `faults` | Faults declared as data, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `http.connection_reset`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1) and `us` (timing parameter in microseconds; null for `backend.error`, `llm.tool_only` and `tts.burst`; optional for `http.connection_reset`, `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`) |
+| `faults` | Faults declared as data, each for one occurrence. Per fault: `of` (backend faults `backend.error`, `backend.timeout`, `backend.drop`, `backend.stall`, `backend.applied_then_error`; provider faults `stt.trailing_interim`, `stt.revise`, `llm.stall`, `llm.cancelled_stream`, `llm.tool_only`, `tts.drop_word_events`, `tts.burst`, `tts.stall`, `tts.reconnect_delay`, `http.connection_reset`, `http.connection_aborted`, `http.connection_refused`, `turn.early_eou`, `turn.late_eou`; lifecycle faults `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`), `nth` (which occurrence, from 1), `us` (timing parameter in microseconds; null for `backend.error`, `backend.stall`, `backend.applied_then_error`, `http.connection_refused`, `llm.tool_only` and `tts.burst`; optional for `http.connection_reset`, `llm.cancelled_stream`, `tts.drop_word_events`, `user.mid_speech_hangup`, `client.duplicate_write` and `session.close_with_write_pending`) and `applied` (`backend.stall` only, present when true: the server applies the write at read) |
 | `settings` | Timing and provider settings, by name. Times are integer microseconds |
 | `contracts` | Contract id to the policy values declared for it, as in the ledger header |
 
@@ -475,8 +475,8 @@ The manifest freezes the failure. Its shape is
 | `formats` | The versions of the `ledger`, `contracts` and `case` formats the bundle is written in |
 | `environment` | What it was made with, by name. The LiveKit adapter gives the framework, Earful, the interpreter, the platform, and a digest of every installed distribution and its version. For the record; a replay does not depend on it |
 | `scenario_digest` | SHA-256 of the source of the one module that defines the scenario's function. Empty if that source could not be read. What it covers is set out under Replaying |
-| `original`, `minimal` | Per case: the ledger `hash`, the `case_digest` of its case file, how many `speeches`, declared `delays` and `faults` it has, and the checker's `findings` for the frozen rule, in its own words |
-| `reduction` | `runs`: how many times the system was run. `complete`: false if the budget was spent first. `steps`: what was done, in order. `differences`: every way the reduced case differs from the author's scenario |
+| `original`, `minimal` | Per case: the ledger `hash`, the `case_digest` of its case file, how many `speeches`, declared `delays` and `faults` it has, the checker's `findings` for the frozen rule in its own words, and (when faults are declared) `fault_targets` saying in words what each fault hit |
+| `reduction` | `runs`: how many times the system was run. `complete`: false if the budget was spent first. `steps`: what was done, in order. `differences`: every way the reduced case differs from the author's scenario. `fault_targets_changed`: true when what declared faults hit in the minimal case differs from what they hit in the original case (Earful does not claim a fault in a derived case is the same fault) |
 | `windows` | For each speech of the reduced case, and each time the reduction settled: the `variable`, `lo_us`, `hi_us`, `width_us`, `lo_end`, `hi_end`, `resolution_us`, and whether it is an `instant` |
 | `replay` | `repeats`: how many times the reduced case was run again when the bundle was made. `distinct_hashes`: how many different ledgers that gave, always 1 |
 
@@ -578,10 +578,13 @@ the source could not be read when the bundle was kept, is reported as `not known
 **Trust.** A bundle names the code of its scenario and does not contain it. Replaying one
 imports and runs that code, so replay only bundles you trust.
 
-`tests/bundles/` holds two reference bundles, made on livekit-agents 1.5.6: the lost tool
-result (`A2/rule`) and the reply that starts over a new turn (`L2/rule b`). Every
-supported release replays both, in the tests and in CI. `scripts/check_all.sh --update` is
-the one way they change.
+`tests/bundles/` holds four reference bundles: three made on livekit-agents 1.5.6 —
+the lost tool result (`lk-1.5.6.book_then_interrupt.A2-rule`), the interrupted realtime tool
+result (`lk-1.5.6.realtime_book_then_interrupt.A2-rule`), and the reply that starts over a
+new turn (`lk-1.5.6.speak_over_new_turn.L2-rule-b`) — and one made on pipecat-ai 1.16.0
+(`pc-1.16.0.cough_during_tool_call.L1-milestone-3`). Every supported release replays its
+framework's bundles, in the tests and in CI. `scripts/check_all.sh --update` is the one way
+they change.
 
 ## 7. Limits
 

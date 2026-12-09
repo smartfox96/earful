@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ..core import case as cases
+from ..scripted import patches
 from ..scripted.api import AdapterAPI, WorkersUnavailable, function
 from . import scenario
 from .harness import Case, RunResult, run_case
@@ -16,13 +17,8 @@ from .harness import Case, RunResult, run_case
 @contextlib.contextmanager
 def _quiet_framework() -> Iterator[None]:
     # A search makes hundreds of runs, and the framework logs a traceback per tool error.
-    logger = logging.getLogger("livekit")
-    before = logger.propagate
-    logger.propagate = False
-    try:
+    with patches.attribute(logging.getLogger("livekit"), "propagate", False):
         yield
-    finally:
-        logger.propagate = before
 
 
 # At module level so that it can be sent to a worker process.

@@ -10,6 +10,7 @@ from typing import Any
 
 from ...core.ledger import Ledger
 from ...core.timebase import to_seconds, to_us
+from ...core.unicode import has_transcript
 from ..model import Claim, Policy, Replies, ToolCall
 from ..timing import WorldOrigin, sleep_until
 from ..voice import SHORTEST, StampTable
@@ -244,7 +245,7 @@ class ScriptedRealtimeServer:
             revise=self._revise,
         ):
             assert isinstance(tr, Transcript)
-            if not tr.text:
+            if not has_transcript(tr.text):
                 continue
             out.append(
                 ServerTimelineEvent(

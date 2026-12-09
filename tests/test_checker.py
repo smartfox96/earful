@@ -1746,9 +1746,18 @@ def _spoke_after_the_turn(events, start_us, **said):
     """Speech 1 ends at 6.0 s and its clock starts at 6.2 s, with nothing to spare: the model
     call at 6.5 s is late unless the speech at ``start_us`` excuses it."""
     speeches = events[0]["data"]["scenario"]["speeches"]
-    later = {**speeches[1], "speech": 2, "start_us": start_us, "end_us": start_us + 50_000}
-    speeches.append({**later, **said})
-    return check(_over_at_once(events)).results["L1"]
+    later = {**speeches[1], "speech": 2, "start_us": start_us, "end_us": start_us + 50_000, **said}
+    speeches.append(later)
+    out = _over_at_once(events)
+    if later["transcript"]:
+        delivered_at = of(out, "history.final")["t_us"] - 1
+        final = {
+            **of(out, "user.transcript_final", 1),
+            "t_us": delivered_at,
+            "data": {"speech": 2, "text": later["transcript"]},
+        }
+        out = _moved([*out, final], final, delivered_at)
+    return check(out).results["L1"]
 
 
 def _noise_after_the_turn(events, start_us, timeout_us):
@@ -2239,7 +2248,7 @@ def test_l1_a_speech_that_starts_at_the_deadline_does_not_carry_the_obligation(
 ):
     result = _spoke_after_the_turn(barge, start_us)
     if carried:
-        assert [v.instance for v in result.verdicts] == [{"speech": 0}]
+        assert [v.instance for v in result.verdicts] == [{"speech": 0}, {"speech": 2}]
         (note,) = result.notes
         assert note.startswith("speech 1: the user spoke again before a response was due;")
     else:
@@ -3074,3 +3083,648 @@ def test_l1_budget_reports_a_returned_tool_chain_without_a_followup_request(fixe
         "tool.called",
         "tool.returned",
     ]
+
+
+def test_l1_faults_and_reconnect_windows(fixed):
+    from earful.core.checker.l1_faults import (
+        call_cancelled_empty,
+        call_fault_us,
+        fault_end_us,
+        reconnect_fault_us,
+        turn_fault_us,
+        utterance_fault_us,
+    )
+    from earful.core.checker.records import ModelCall, Playout, Segment, Spoken, Utterance
+
+    view = View(fixed)
+    assert fault_end_us(view) is None
+    assert call_fault_us(view, 1) == 0
+    assert not call_cancelled_empty(view, 1)
+    assert utterance_fault_us(view, 1) == 0
+
+    view.faults_injected = [
+        {"seq": 2, "t_us": 200, "data": {"of": "session.close_with_write_pending", "nth": 1}},
+        {"seq": 3, "t_us": 100, "data": {"of": "session.close_with_write_pending", "nth": 2}},
+        {"seq": 4, "t_us": 150, "data": {"of": "llm.stall", "nth": 1, "us": 500}},
+        {"seq": 5, "t_us": 160, "data": {"of": "llm.stall", "nth": 1, "us": None}},
+        {"seq": 6, "t_us": 170, "data": {"of": "llm.stall", "nth": 2, "us": 900}},
+        {"seq": 7, "t_us": 180, "data": {"of": "tts.stall", "nth": 1, "us": 300}},
+        {"seq": 8, "t_us": 190, "data": {"of": "tts.stall", "nth": 2, "us": 700}},
+        {"seq": 9, "t_us": 210, "data": {"of": "llm.cancelled_stream", "nth": 2, "us": None}},
+        {"seq": 10, "t_us": 100, "data": {"of": "tts.reconnect_delay", "nth": 1, "us": 1000}},
+        {"seq": 11, "t_us": 120, "data": {"of": "tts.reconnect_delay", "nth": 1, "us": 400}},
+        {"seq": 12, "t_us": 130, "data": {"of": "tts.reconnect_delay", "nth": 2, "us": 200}},
+        {"seq": 13, "t_us": 140, "data": {"of": "tts.reconnect_delay", "nth": 3, "us": 999}},
+        {"seq": 14, "t_us": 500, "data": {"of": "turn.late_eou", "nth": 1, "us": 100}},
+        {"seq": 15, "t_us": 600, "data": {"of": "turn.late_eou", "nth": 9, "us": 250}},
+        {"seq": 16, "t_us": 500, "data": {"of": "turn.late_eou", "nth": 9, "us": 300}},
+        {"seq": 17, "t_us": 499, "data": {"of": "turn.late_eou", "nth": 9, "us": 400}},
+        {"seq": 18, "t_us": 601, "data": {"of": "turn.late_eou", "nth": 9, "us": 500}},
+    ]
+    assert fault_end_us(view) == 100
+    assert call_fault_us(view, 1) == 500
+    assert not call_cancelled_empty(view, 1) and call_cancelled_empty(view, 2)
+    assert utterance_fault_us(view, 1) == 300
+
+    speech = dataclasses.replace(
+        view.speeches[0],
+        index=0,
+        start=100,
+        end=500,
+        final={"seq": 5, "t_us": 500},
+        vad_end=None,
+    )
+    utt = Utterance(1, {"seq": 11}, 1, 0, ["ok"], [1])
+    spoken = Spoken("r1", {"reply": 1}, ["ok"], {"seq": 10}, 1, [utt])
+    seg = Segment(1, started={"seq": 12, "t_us": 100})
+    view.playouts["r1"] = Playout("r1", [utt], segments=[seg])
+    # start_seq=10, end_seq=min(12, 11)=11 when part seq=11, seg=12 -> includes seq 11!
+    assert reconnect_fault_us(view, speech, spoken) == 400
+    # When item has no call and no segments/parts, uses speech delivery (seq 5) to view.end.
+    direct_spoken = Spoken("d1", {"utterance": 1}, ["ok"], {"seq": 1}, None, [])
+    view.playouts["d1"] = Playout("d1", [])
+    view.end = {"seq": 12, "t_us": 999}
+    assert reconnect_fault_us(view, speech, direct_spoken) == 1600
+
+    req = {"t_us": 600, "seq": 20, "data": {}}
+    call = ModelCall(1, req)
+    assert turn_fault_us(view, speech, [call]) == 650
+    assert turn_fault_us(view, speech, []) == 100
+
+
+def test_redacted_word_mapping_and_unseeded_id_edge_cases():
+    from earful.core.checker.records import map_redacted_words, unseeded
+    from earful.core.context_policy import ContextPolicy
+
+    all_gone = ContextPolicy(redact_patterns=((r"\d+", ""),))
+    assert map_redacted_words(["123", "456"], "", all_gone, cut_short=True) == (0, 0, True)
+    assert map_redacted_words(["123", "456"], "", all_gone, cut_short=False) == (2, 0, False)
+    assert map_redacted_words([], "", all_gone, cut_short=True) == (0, 0, False)
+
+    collapsed = ContextPolicy(redact_patterns=((r"secret.*", "redacted"),))
+    assert map_redacted_words(["secret", "one"], "redacted", collapsed, cut_short=True) == (
+        0,
+        0,
+        True,
+    )
+    assert map_redacted_words(["secret", "one"], "redacted", collapsed, cut_short=False) == (
+        2,
+        0,
+        False,
+    )
+
+    partial = ContextPolicy(redact_patterns=((r"\d+", "redacted"),))
+    assert map_redacted_words(["call", "42", "now"], "call", partial, cut_short=True) == (
+        1,
+        0,
+        False,
+    )
+    assert map_redacted_words(
+        ["call", "42", "now"], "call redacted n", partial, cut_short=True
+    ) == (
+        2,
+        1,
+        False,
+    )
+
+    seeded = [{"type": "message", "role": "user", "text": "Hello"}]
+    items = [
+        {"type": "message", "role": "user", "text": "Hello", "id": "u-seed", "speeches": []},
+        {"type": "message", "role": "user", "text": "Next", "id": "u-next", "speeches": [0]},
+    ]
+    rem = unseeded(items, seeded, identify=True)
+    assert [i["id"] for i in rem] == ["u-next"]
+    assert seeded[0]["id"] == "u-seed"
+
+
+def test_heard_segments_clipping_and_word_start_pause_edges(barge):
+    from earful.core.checker.playing import clip_audible
+    from earful.core.checker.records import Playout, Segment, Utterance
+
+    assert clip_audible([(0, 100), (100, 200), (200, 300)], 200) == [(0, 100), (100, 200)]
+    assert clip_audible([(0, 100)], None) == [(0, 100)]
+
+    view = View(barge)
+    view.utterances = {1: Utterance(1, {"data": {}}, 1, 0, ["alpha", "beta"], [11, 12])}
+    seg1 = Segment(
+        1,
+        started={"t_us": 100, "seq": 1, "data": {"segment": 1, "utterance": 1}},
+        finished={
+            "t_us": 300,
+            "seq": 2,
+            "data": {
+                "utterances": [1],
+                "audible": True,
+                "interrupted": False,
+                "words_played": [11, 12],
+                "words_completed_us": [200, 250],
+                "position_us": 200,
+                "text_played": "alpha beta",
+            },
+        },
+    )
+    seg2 = Segment(
+        2,
+        started={"t_us": 260, "seq": 3, "data": {"segment": 2, "utterance": 1}},
+        finished={
+            "t_us": 400,
+            "seq": 4,
+            "data": {
+                "utterances": [1],
+                "audible": True,
+                "interrupted": False,
+                "words_played": [12],
+                "words_completed_us": [350],
+                "position_us": 140,
+            },
+        },
+    )
+    seg3 = Segment(
+        3,
+        started={"t_us": 320, "seq": 5, "data": {"segment": 3, "utterance": None}},
+        finished={
+            "t_us": 360,
+            "seq": 6,
+            "data": {
+                "utterances": [],
+                "audible": True,
+                "interrupted": False,
+                "position_us": 40,
+                "text_played": "  hi! ",
+            },
+        },
+    )
+    seg4 = Segment(4, started={"t_us": 450, "seq": 7, "data": {"segment": 4}})
+    seg1.pauses.append(({"t_us": 200}, {"t_us": 230}))
+    view.segments = {1: seg1, 2: seg2, 3: seg3, 4: seg4}
+    view.commands = [{"data": {"segment": 5}}]
+    view.hangup = {"t_us": 360}
+    heard = view.heard_segments()
+    assert [h.played for h in heard] == [2, 0, 0]
+    assert heard[0].played_us == 200 and heard[1].played_us < 140
+    assert heard[2].text_played == "hi!"
+    assert view.open_segments() == [4, 5]
+
+    playout = Playout("p1", [], segments=[seg1])
+    playout.first_audible_us = 100
+    playout.completed_us = {0: 200, 1: 250}
+    playout.word_segment = {0: seg1, 1: seg1}
+    assert view.word_start_us(playout, 0) == 100
+    assert view.word_start_us(playout, 1) == 230
+
+
+def test_m2_tools_batch_and_compact_edges(fixed):
+    from earful.core.checker.m2_tools import (
+        _batch_still_running,
+        _compact_matches,
+        _json_subset,
+        _str_prefix_match,
+    )
+    from earful.core.checker.records import ModelCall, ToolInvocation
+
+    assert _str_prefix_match("hel...", "hello world")
+    assert _str_prefix_match("   ", "")
+    assert not _str_prefix_match("hello world!", "hello")
+    assert _json_subset({"a": [1, "b"]}, {"a": [1, "b", "c"], "extra": 2})
+    assert not _json_subset({}, {"a": 1})
+    assert not _json_subset([], [1])
+    assert not _json_subset([1, 2], [1])
+    assert _compact_matches('{"k": "val..."}', '{"k": "value", "more": 1}')
+    assert _compact_matches("not-json...", "not-json full")
+    assert not _compact_matches("   ", "nonempty")
+
+    view = View(fixed)
+    assert not _batch_still_running(view, "missing", 10)
+    view.request_of["c1"] = ModelCall(1, {"seq": 1, "t_us": 0, "data": {}}, response=None)
+    assert not _batch_still_running(view, "c1", 10)
+    view.request_of["c1"] = ModelCall(
+        1,
+        {"seq": 1, "t_us": 0, "data": {}},
+        response={"seq": 2, "data": {"tool_calls": [{"call_id": "c1"}, {"call_id": "c2"}]}},
+    )
+    # c2 has no outcome yet -> running at cutoff 10
+    assert _batch_still_running(view, "c1", 10)
+    # c2 outcome at seq == cutoff (10 >= 10) -> still running before cutoff 10
+    view.invocation_of["c2"] = ToolInvocation(
+        2, "slow", "c2", {"seq": 3}, outcome={"seq": 10, "kind": "tool.returned"}
+    )
+    assert _batch_still_running(view, "c1", 10)
+    # c2 finished strictly before cutoff 11 -> False
+    assert not _batch_still_running(view, "c1", 11)
+
+
+def test_checker_edge_mutants_a1_l1_l2_m1_and_report(fixed, barge):
+    from earful.core.checker import a1 as a1_mod
+    from earful.core.checker import l2 as l2_mod
+    from earful.core.checker import m1 as m1_mod
+    from earful.core.checker.l1 import SUPERSEDED, _Budget
+    from earful.core.checker.memory import Holds
+    from earful.core.checker.records import Effect, Playout, Spoken, Utterance
+    from earful.core.checker.view import Shown
+
+    # __init__.py malformed tool.raised / app.raised filtering (lines 66, 74)
+    bad = copy.deepcopy(fixed)
+    bad[-1]["data"]["harness_errors"] = ["broken"]
+    bad.insert(-1, {"kind": "tool.raised", "data": "not-dict"})
+    bad.insert(-1, {"kind": "tool.raised", "data": {"name": "t", "error": "E", "message": 1}})
+    bad.insert(-1, {"kind": "app.raised", "data": "not-dict"})
+    bad.insert(-1, {"kind": "app.raised", "data": {"where": 1, "error": "E", "message": "m"}})
+    rep = check(bad)
+    assert not rep.valid and rep.tool_errors == () and rep.app_errors == ()
+
+    # a1.py line 37: exact t_us == point["t_us"] write order unknown vs !=
+    view = View(fixed)
+    sp = view.speeches[0]
+    sp.retires = ("book-table",)
+    sp.final = {"seq": 5, "t_us": 1_000_000, "source": "world"}
+    view.delivered = [sp]
+    view.effects = {
+        1: Effect(
+            1,
+            "book-table",
+            {"seq": 6, "t_us": 1_000_000, "source": "backend", "data": {"http_request": 1}},
+            None,
+        )
+    }
+    view.http_requests = {1: {"seq": 4, "t_us": 900_000, "data": {"client": "aiohttp"}}}
+    view.write_order_unknown = lambda e: e.request == 1
+    a1_res = a1_mod.check(view, parse("A1", {}))
+    assert a1_res.outcome == UNOBSERVABLE
+
+    # m1.py: rule 4, rule 3 no played yet remembered, behind_us boundary
+    v_m1 = View(fixed)
+    u = Utterance(
+        1,
+        {
+            "seq": 10,
+            "t_us": 1000,
+            "data": {"started_us": 1000, "word_samples": [24000, 24000], "sample_rate": 24000},
+        },
+        1,
+        0,
+        ["one", "two"],
+        [1, 2],
+    )
+    item = Spoken("k1", {"reply": 1}, ["one", "two"], {"seq": 10, "t_us": 1000}, 1, [u])
+    v_m1.spoken = [item]
+    v_m1.playouts["k1"] = Playout("k1", [u], played=0, first_audible_us=None)
+    ctx_ev = {
+        "seq": 20,
+        "t_us": 2000,
+        "kind": "history.final",
+        "data": {"read_from": "h", "items": []},
+    }
+    ctx = Shown(
+        label="final",
+        event=ctx_ev,
+        items=[{"role": "assistant", "text": "one two", "parts": [{"call": 1, "part": 0}]}],
+        holds=Holds(),
+    )
+    _row, found, lost = m1_mod._compare(
+        v_m1, parse("M1", {}), item, v_m1.playouts["k1"], "one two", False, ctx
+    )
+    assert not lost and any(f.rule == "rule 4" for f in found)
+
+    v_m1.playouts["k1"] = Playout(
+        "k1", [u], played=0, cut=0, first_audible_us=1000, completed_us={}
+    )
+    _row, found, _ = m1_mod._compare(
+        v_m1, parse("M1", {"ahead_us": 5_000_000}), item, v_m1.playouts["k1"], "one two", False, ctx
+    )
+    assert any(f.rule == "rule 3" for f in found)
+
+    # l1.py: superseded by later speech before reached (silenced_at)
+    v_l1 = View(barge)
+    b = _Budget(v_l1, parse("L1", {}), v_l1.speeches[0])
+    status, _ = b.settle(v_l1.speeches[1].start + 10, 10_000_000)
+    assert status == SUPERSEDED
+
+    # l2.py: hangup == opened boundary skips interruption check
+    v_l2 = View(barge)
+    v_l2.hangup = {"t_us": max(v_l2.speeches[1].vad_start["t_us"], v_l2.speeches[1].start)}
+    assert v_l2.hangup["t_us"] is not None
+    res_l2 = l2_mod.check(v_l2, parse("L2", {}))
+    assert any("hung up before the floor opened" in n for n in res_l2.notes)
+
+
+def test_extra_ast_mutation_killers(fixed, barge):
+    from earful.core.checker import l1 as l1_mod
+    from earful.core.checker import m1 as m1_mod
+    from earful.core.checker import m2_tools
+    from earful.core.checker.l1 import WITHDRAWN, _Budget, _TurnTrace, _walk_chain
+    from earful.core.checker.m2_context import M2Context
+    from earful.core.checker.memory import holds
+    from earful.core.checker.playing import word_heard
+    from earful.core.checker.records import (
+        ModelCall,
+        Playout,
+        Segment,
+        Spoken,
+        ToolInvocation,
+        Utterance,
+    )
+    from earful.core.context_policy import ContextPolicy
+    from earful.core.ledger import run_id
+
+    # view.py: non-run.end last event defaults closed_us/pending/stalled/stalled_reason cleanly
+    short_view = View(fixed[:-1])
+    assert short_view.closed_us is None and short_view.pending == []
+    assert short_view.stalled is False and short_view.stalled_reason is None
+
+    # m2_tools.tool_calls: window_cutoff_seq eviction, cross-agent skip, and D13 batch running
+    view = View(fixed)
+    called_ev = {"seq": 5, "t_us": 100, "source": "world"}
+    ret_ev = {
+        "seq": 8,
+        "t_us": 200,
+        "kind": "tool.returned",
+        "source": "world",
+        "data": {"output": "x", "text": "x", "handoff": False, "expects_reply": True},
+    }
+    inv_evict = ToolInvocation(1, "evicted", "ce", called_ev, outcome=ret_ev)
+    inv_batch = ToolInvocation(
+        2,
+        "fast",
+        "cf",
+        {"seq": 9, "t_us": 250, "source": "world"},
+        outcome={
+            "seq": 11,
+            "t_us": 300,
+            "kind": "tool.returned",
+            "source": "world",
+            "data": {"output": "ok", "text": "ok", "handoff": False, "expects_reply": True},
+        },
+    )
+    view.tools = {1: inv_evict, 2: inv_batch}
+    view.invocation_of = {"ce": inv_evict, "cf": inv_batch}
+    req1 = {
+        "seq": 4,
+        "t_us": 90,
+        "kind": "llm.request",
+        "data": {"call": 1, "agent": "A", "items": []},
+    }
+    ans1 = {"seq": 10, "data": {"tool_calls": [{"call_id": "cf"}, {"call_id": "cs"}]}}
+    req2 = {
+        "seq": 12,
+        "t_us": 350,
+        "kind": "llm.request",
+        "data": {"call": 2, "agent": "B", "items": []},
+    }
+    mc1 = ModelCall(1, req1, response=ans1)
+    view.calls = {1: mc1}
+    view.request_of = {"ce": mc1, "cf": mc1}
+    ctx = M2Context("call 2", req2, [], [], holds([]), window_cutoff_seq=6)
+    m2_tools.tool_calls(view, ctx, {})
+    assert ctx.findings == []  # evicted (seq 5 < 6), batch running (cs has no outcome)
+
+    # Same-agent cross-check: if agents match and cs is finished, rule d triggers
+    view.invocation_of["cs"] = ToolInvocation(
+        3, "slow", "cs", {"seq": 9, "t_us": 250, "source": "world"}, outcome=ret_ev
+    )
+    req2_same = {
+        "seq": 12,
+        "t_us": 350,
+        "kind": "llm.request",
+        "data": {"call": 2, "agent": "A", "items": []},
+    }
+    ctx2 = M2Context("call 2", req2_same, [], [], holds([]), window_cutoff_seq=None)
+    m2_tools.tool_calls(view, ctx2, {})
+    assert any(f.rule == "rule d" for f in ctx2.findings)
+
+    # playing.py: _account with multi-word offset position > 0 and word_cut == first_stamp
+    vp = View(barge)
+    seg = Segment(
+        1,
+        started={"t_us": 100, "seq": 1, "data": {"utterance": 1}},
+        finished={
+            "t_us": 400,
+            "seq": 2,
+            "data": {
+                "utterances": [1, 2, 3],
+                "audible": True,
+                "interrupted": True,
+                "words_played": [1, 2],
+                "words_completed_us": [200, 300],
+                "word_cut": 3,
+                "position_us": 300,
+            },
+        },
+    )
+    vp.segments = {1: seg}
+    u1 = Utterance(1, {"data": {}}, 1, 0, ["a"], [1])
+    u2 = Utterance(2, {"data": {}}, 1, 1, ["b"], [2])
+    u3 = Utterance(3, {"data": {}}, 1, 2, ["c"], [3])
+    p1 = Playout("start", [u1])
+    vp._account(p1, u1, 0)
+    assert p1.first_started_us == 100 and p1.first_audible_us == 100
+    p2 = Playout("mid", [u2])
+    vp._account(p2, u2, 0)
+    assert p2.first_started_us == 200 and p2.first_audible_us == 200
+    p3 = Playout("cut", [u3])
+    vp._account(p3, u3, 0)
+    assert p3.first_started_us == 300 and p3.cut == 1
+    assert word_heard(300, 300) and not word_heard(301, 300)
+
+    # m1.py: mark_context summary does not fail M1/rule 2
+    ev_sum = copy.deepcopy(fixed)
+    ev_sum[0]["data"]["scenario"]["context_policy"] = ContextPolicy(
+        allow_synthetic_turns=True
+    ).to_json()
+    for ev in ev_sum:
+        if ev["kind"] == "history.final":
+            for it in ev["data"]["items"]:
+                if it.get("role") == "assistant":
+                    it["parts"] = []
+                    it["text"] = "Agent summarized earlier reply."
+                    it["context_op"] = "summary"
+    rid = run_id(ev_sum[0]["data"])
+    for i, ev in enumerate(ev_sum):
+        ev["run"] = rid
+        ev["seq"] = i
+    m1_rep = m1_mod.check(View(ev_sum), parse("M1", {}))
+    assert m1_rep.outcome == PASS
+
+    # l1.py: _Budget exact boundary reached == nxt.start vs > nxt.start & direct speech before/after
+    vl1 = View(barge)
+    s0 = vl1.speeches[0]
+    s1 = dataclasses.replace(vl1.speeches[1], expects_reply=False, backchannel=False)
+    b_obj = _Budget(vl1, parse("L1", {}), s0)
+    b_obj._later = [s1]
+    assert b_obj.settle(s1.start + 1, 10_000_000)[0] == WITHDRAWN
+
+    direct_before = Spoken(
+        "d-old",
+        {"utterance": 9},
+        ["old"],
+        {"seq": 1, "t_us": 100},
+        None,
+        [Utterance(9, {"data": {"started_us": s0.segment_start - 1}}, None, 0, ["old"], [99])],
+    )
+    direct_after = Spoken(
+        "d-new",
+        {"utterance": 10},
+        ["new"],
+        {"seq": s0.delivery["seq"] + 1, "t_us": s0.end + 10},
+        None,
+        [Utterance(10, {"data": {"started_us": s0.segment_start}}, None, 0, ["new"], [100])],
+    )
+    vl1.spoken = [direct_before, direct_after]
+    trace = _TurnTrace(vl1, parse("L1", {}), s0, [], _Budget(vl1, parse("L1", {}), s0))
+    _walk_chain(trace, [])
+    assert [sp_item.key for sp_item, _ in trace.spoke] == ["d-new"]
+    assert l1_mod.check(View(fixed), parse("L1", {})).outcome in (PASS, FAIL)
+
+
+def test_more_ast_mutation_killers(fixed, barge):
+    from earful.core.checker import l1 as l1_mod
+    from earful.core.checker import m2_tools
+    from earful.core.checker.l1_faults import fault_end_us
+    from earful.core.checker.m2_context import M2Context
+    from earful.core.checker.memory import Holds, has_uncovered_text, holds
+    from earful.core.checker.records import ModelCall, Playout, Spoken, ToolInvocation, Utterance
+    from earful.core.checker.report import allowed
+
+    # report.py:89 & memory.py:29, 53
+    with pytest.raises(ValueError):
+        allowed("expect/")
+    assert Holds(speeches=[(1, 10), (3, 20)]).item_of(20) == 3
+    assert has_uncovered_text("x hi", [{"from": 2, "to": 4}]) is True
+
+    # l1_faults.py:29 fault_end_us ignores non-"ends" fault effect
+    vf = View(fixed)
+    vf.faults_injected = [{"t_us": 100, "data": {"of": "llm.http"}}]
+    assert fault_end_us(vf) is None
+
+    # m2_tools.py: counts, handed_over not owed, history.final, None agent, after_close
+    view = View(fixed)
+    view.closed_us = 200
+    ret_done = {
+        "seq": 10,
+        "t_us": 200,
+        "kind": "tool.returned",
+        "source": "world",
+        "data": {"output": "ok", "text": "ok", "handoff": False, "expects_reply": True},
+    }
+    inv_after = ToolInvocation(
+        1, "late", "c-late", {"seq": 5, "t_us": 100, "source": "world"}, outcome=ret_done
+    )
+    inv_handoff = ToolInvocation(
+        2,
+        "xfer",
+        "c-xfer",
+        {"seq": 6, "t_us": 110, "source": "world"},
+        outcome={
+            "seq": 7,
+            "t_us": 120,
+            "kind": "tool.returned",
+            "source": "world",
+            "data": {"output": "ok", "text": "ok", "handoff": True, "expects_reply": False},
+        },
+    )
+    inv_open = ToolInvocation(3, "open", "c-open", {"seq": 8, "t_us": 130, "source": "world"})
+    view.tools = {1: inv_after, 2: inv_handoff, 3: inv_open}
+    view.invocation_of = {"c-late": inv_after, "c-xfer": inv_handoff, "c-open": inv_open}
+    req_none_agent = {"seq": 4, "t_us": 90, "kind": "llm.request", "data": {"call": 1, "items": []}}
+    mc = ModelCall(
+        1, req_none_agent, response={"seq": 9, "data": {"tool_calls": [{"call_id": "c-fin"}]}}
+    )
+    view.calls = {1: mc}
+    view.request_of = {"c-late": mc, "c-xfer": mc, "c-open": mc}
+
+    ctx_late = M2Context(
+        "call 2",
+        {"seq": 12, "t_us": 300, "kind": "llm.request", "data": {"agent": "B", "items": []}},
+        [],
+        [],
+        holds([]),
+    )
+    # c-late >= closed_us, c-xfer not owed, c-open no outcome -> 0 stand-ins
+    assert m2_tools.tool_calls(view, ctx_late, {}) == 0
+    assert ctx_late.findings == []
+
+    # history.final does not skip missing tools; outcome=None with duplicate call -> "was called"
+    view.closed_us = None
+    view.tools = {3: inv_open}
+    view.invocation_of = {"c-open": inv_open}
+    open_item = {"type": "function_call", "call_id": "c-open"}
+    ctx_hist = M2Context(
+        "final",
+        {"seq": 12, "t_us": 300, "kind": "history.final", "data": {}},
+        [open_item, open_item],
+        [],
+        holds([]),
+    )
+    assert m2_tools.tool_calls(view, ctx_hist, {}) == 0
+    assert any("was called before this context" in f.detail for f in ctx_hist.findings)
+
+    # asked_agent None does NOT skip a finished tool on llm.request
+    inv_fin = ToolInvocation(
+        4,
+        "fin",
+        "c-fin",
+        {"seq": 6, "t_us": 110, "source": "world"},
+        outcome={
+            "seq": 7,
+            "t_us": 120,
+            "kind": "tool.returned",
+            "source": "world",
+            "data": {"output": "ok", "text": "ok", "handoff": False, "expects_reply": True},
+        },
+    )
+    view.tools = {4: inv_fin}
+    view.invocation_of = {"c-fin": inv_fin}
+    view.request_of["c-fin"] = mc
+    ctx_no_skip = M2Context(
+        "call 2",
+        {"seq": 12, "t_us": 300, "kind": "llm.request", "data": {"agent": "B", "items": []}},
+        [],
+        [],
+        holds([]),
+    )
+    m2_tools.tool_calls(view, ctx_no_skip, {})
+    assert any(f.rule == "rule d" for f in ctx_no_skip.findings)
+
+    # l1.py: open_deadline None on closed run, stalled default reason, hangup == speech.start
+    assert l1_mod.open_deadline(fixed[:-1], fixed[-1]["t_us"]) is None
+    stalled_events = copy.deepcopy(fixed)
+    stalled_events[-1]["data"] = {"stalled": True, "stalled_reason": ""}
+    stalled_rep = l1_mod.check(View(stalled_events), parse("L1", {}))
+    assert any(
+        f.rule == "stalled" and f.detail == "the run did not settle within the drain timeout"
+        for v in stalled_rep.verdicts
+        for f in v.findings
+    )
+
+    vh = View(barge)
+    s0 = vh.speeches[0]
+    pol = parse("L1", {})
+    vh.hangup = None
+    deadline0 = l1_mod._Budget(vh, pol, s0).settle(None, 0)[1]
+    vh.__dict__.pop("hangup_us", None)
+    vh.hangup = {"t_us": deadline0, "seq": 999}
+    u_hang = Utterance(
+        1,
+        {"seq": s0.delivery["seq"] + 1, "data": {"started_us": deadline0, "ttfb_us": 0}},
+        None,
+        0,
+        ["hi"],
+        [1],
+    )
+    sp_hang = Spoken(
+        "k-h",
+        {"utterance": 1},
+        ["hi"],
+        {"seq": s0.delivery["seq"] + 1, "t_us": deadline0},
+        None,
+        [u_hang],
+    )
+    vh.spoken = [sp_hang]
+    p_hang = Playout("k-h", [u_hang], first_started_us=deadline0, first_audible_us=None)
+    vh.playouts = {"k-h": p_hang}
+    trace_h, step_h = l1_mod._evaluate_turn(vh, pol, s0, [], list(vh.calls.values()))
+    assert step_h[1] == l1_mod.MET and step_h[2] == deadline0 and trace_h.used
+    # exact first_audible_us == speech.start boundary
+    p_aud = Playout("k-h", [u_hang], first_started_us=s0.start, first_audible_us=s0.start)
+    vh.playouts = {"k-h": p_aud}
+    _t_a, step_a = l1_mod._evaluate_turn(vh, pol, s0, [], list(vh.calls.values()))
+    assert step_a[1] == l1_mod.MET and step_a[2] == s0.start

@@ -19,11 +19,12 @@ from ..core.search.random_search import check_samples
 from ..core.shrink import nearest
 from ..core.temporal import Expectation
 from .case import Case as ScriptedCase
+from .case import WorkersUnavailable
 from .cassette import Claims
 from .kernel.run import REAL_CLOCK_TIMEOUT
 from .model import Reply
-from .scenario import same_scenario, seeded
-from .turns import record_case
+from .scenario import isolated_runner, same_scenario, seeded
+from .turns import record_case, turn_cache
 from .world import Turn
 
 # Named as an adapter names its own classes: help() prints these names.
@@ -44,10 +45,6 @@ class RunCase(Protocol[CaseT_contra, ResultT_co]):
     def __call__(
         self, case: CaseT_contra, seed: int = 0, *, virtual: bool = True, require_valid: bool = True
     ) -> ResultT_co: ...
-
-
-class WorkersUnavailable(RuntimeError):
-    """Worker processes could not be started, or one died before it ran a case."""
 
 
 def _run_for_scenario(fn: search.Run, ref: str, data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -76,10 +73,16 @@ class AdapterAPI(Generic[Case, RunResult]):
         run_in_worker: Callable[[dict[str, Any]], list[dict[str, Any]]],
         quiet: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
     ) -> None:
-        self.scenario = scenario
-        self.run_case = run_case
-        self.run_in_worker = run_in_worker
-        self.quiet = quiet
+        self.scenario, self._default_run = scenario, getattr(scenario, "run", None)
+        self.run_case, self.run_in_worker, self.quiet = run_case, run_in_worker, quiet
+
+    def _isolated(self, reference: str | None) -> search.Run | None:
+        if (
+            search.default_workers() == 0
+            or getattr(self.scenario, "run", None) is not self._default_run
+        ):
+            return None
+        return isolated_runner(reference, self.run_in_worker, self.scenario.run)
 
     def run(
         self,
@@ -190,12 +193,17 @@ class AdapterAPI(Generic[Case, RunResult]):
             if auto:
                 with contextlib.suppress(WorkersUnavailable):
                     return self.explore(source, workers=auto, **passed)
-            return self.explore(source, workers=0, **passed)
+                return self.explore(source, workers=0, **passed)
+            result = self.explore(source, workers=0, **passed)
+            if (isolated := self._isolated(found.reference)) is not None:
+                search.confirm_failures(result, isolated)
+            return result
         if workers < 0:
             raise ValueError(f"workers is a number of processes, 0 for this one; got {workers}")
         if workers:
             self.scenario.importable(found.reference, "search in worker processes")
-        start = found.default(seeded(None, seed)) if data is None else data
+        with turn_cache():
+            start = found.default(seeded(None, seed)) if data is None else data
         # Checked here too, before any worker process is started.
         variables, resolved_faults = search.check_arguments(
             start, variables, faults, fault_profile=fault_profile, preset=preset
@@ -246,7 +254,7 @@ class AdapterAPI(Generic[Case, RunResult]):
 
         try:
             with pool:
-                return search.explore(start, self.run_in_worker, each=counted, **options)
+                result = search.explore(start, self.run_in_worker, each=counted, **options)
         except BrokenProcessPool as exc:
             if ran:
                 raise WorkersUnavailable(
@@ -262,6 +270,9 @@ class AdapterAPI(Generic[Case, RunResult]):
                 "from standard input or an interactive session. workers=0 runs the search "
                 "in this process"
             ) from exc
+        if (isolated := self._isolated(found.reference)) is not None:
+            search.confirm_failures(result, isolated)
+        return result
 
     def _suited(self, reference: str | None) -> int:
         """Workers for a search that names no number: one per processor for a scenario that
@@ -362,7 +373,7 @@ class AdapterAPI(Generic[Case, RunResult]):
         )
         directory = Path(directory)
         reduced = found.shrunk.get(predicate)
-        with self.quiet():
+        with self.quiet(), turn_cache():
             bundle.capture(
                 directory,
                 reduced.case if reduced is not None else nearest(author, breaking),
@@ -373,6 +384,7 @@ class AdapterAPI(Generic[Case, RunResult]):
                 expect=found.runner.expect,
                 environment=self.scenario.environment(),
                 scenario_digest=self.scenario.fingerprint(reference),
+                confirm=self._isolated(reference),
             )
         return bundle.load(directory)
 
@@ -475,7 +487,11 @@ class AdapterAPI(Generic[Case, RunResult]):
         if its contract passes in every run. It imports and runs the bundle's scenario: replay
         only bundles you trust."""
         kept = directory if isinstance(directory, bundle.Bundle) else bundle.load(Path(directory))
+        runner = self._isolated(kept.minimal["scenario"]) or self.scenario.run
         with self.quiet():
             return bundle.replay(
-                kept, self.scenario.run, repeats=repeats, fingerprint=self.scenario.fingerprint
+                kept, runner, repeats=repeats, fingerprint=self.scenario.fingerprint
             )
+
+
+__all__ = ["AdapterAPI", "WorkersUnavailable", "function"]

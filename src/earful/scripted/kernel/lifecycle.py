@@ -4,7 +4,7 @@ Every wait on the framework is bounded and never waits on a cancellation."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ...core.checker import open_deadline
@@ -44,9 +44,7 @@ class _Ending:
         drain: DrainOptions,
         run: RunContext,
         ports: RunPorts,
-        settle_http: Callable[[], Awaitable[None]] | None,
     ) -> None:
-        self.settle_http = settle_http
         self.case, self.drain, self.run, self.ports = case, drain, run, ports
         self.timeout = drain.drain_timeout
         loop = asyncio.get_running_loop()
@@ -191,6 +189,7 @@ class _Ending:
             return
         loop = asyncio.get_running_loop()
         settle_by = loop.time() + self.timeout
+        prev_progress = self.ports.playout_progress()
         while not self.ended():
             quieted = asyncio.ensure_future(quiet(self.busy))
             await _first(
@@ -204,6 +203,11 @@ class _Ending:
             if self.ended():
                 return
             if not quieted.done() and self.busy():
+                cur_progress = self.ports.playout_progress()
+                if not livelocked(loop) and cur_progress != prev_progress:
+                    prev_progress = cur_progress
+                    settle_by = loop.time() + self.timeout
+                    continue
                 doing = self.doing()
                 msg = f"the agent was still busy {self.timeout:g} s after the scenario: {doing}"
                 if livelocked(loop):
@@ -228,12 +232,7 @@ class _Ending:
     async def writes(self, seconds: float) -> bool:
         """Whether every backend write under way had its outcome within ``seconds``."""
 
-        async def settle() -> None:
-            if self.settle_http is not None:
-                await self.settle_http()
-            await self.run.backend.settle_in_flight()
-
-        settled, _ = await within(settle(), seconds)
+        settled, _ = await within(self.run.backend.settle_in_flight(), seconds)
         if not settled:
             pending = ", ".join(str(n) for n in self.run.backend.in_flight())
             self.stopped(
@@ -265,12 +264,10 @@ async def drive(
     drain: DrainOptions,
     run: RunContext,
     ports: RunPorts,
-    *,
-    settle_http: Callable[[], Awaitable[None]] | None = None,
 ) -> Ended | None:
     """Run the scenario to its end. Returns the end the framework chose before Earful asked
     for one, if it did."""
-    ending = _Ending(case, drain, run, ports, settle_http)
+    ending = _Ending(case, drain, run, ports)
     try:
         if not await ending.start():
             return None

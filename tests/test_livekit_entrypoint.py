@@ -182,28 +182,31 @@ def test_outbound_sip_entrypoint_uses_job_context_tool_wait_and_deletes_room():
 
 def test_stateful_userdata_and_deterministic_entropy_yield_identical_hashes():
     """Shape 3: userdata + uuid4/secrets.choice/token_hex/datetime.now are 100% deterministic."""
+    import os
 
-    class OrderAgent(lk.Agent):
-        def __init__(self) -> None:
-            super().__init__(instructions="Take orders.")
+    def make_case(perturb_urandom: bool = False) -> Case:
+        class OrderAgent(lk.Agent):
+            def __init__(self) -> None:
+                super().__init__(instructions="Take orders.")
 
-        @lk.function_tool
-        async def create_order(self, context: lk.RunContext[_OrderState], item: str) -> str:
-            """Create a deterministic order id."""
-            code = secrets.choice(["ALPHA", "BETA", "GAMMA"])
-            token = secrets.token_hex(4)
-            order_uuid = str(uuid.uuid4())
-            stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
-            order_id = f"{code}-{token}-{order_uuid[:8]}@{stamp}"
-            context.userdata.orders.append(order_id)
-            return order_id
+            @lk.function_tool
+            async def create_order(self, context: lk.RunContext[_OrderState], item: str) -> str:
+                """Create a deterministic order id."""
+                if perturb_urandom:
+                    os.urandom(32)
+                code = secrets.choice(["ALPHA", "BETA", "GAMMA"])
+                token = secrets.token_hex(4)
+                order_uuid = str(uuid.uuid4())
+                stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                order_id = f"{code}-{token}-{order_uuid[:8]}@{stamp}"
+                context.userdata.orders.append(order_id)
+                return order_id
 
-    async def entrypoint(ctx: lk.JobContext) -> None:
-        await ctx.connect()
-        session = lk.AgentSession[_OrderState](userdata=_OrderState(), llm="openai/gpt-4o-mini")
-        await session.start(agent=OrderAgent(), room=ctx.room)
+        async def entrypoint(ctx: lk.JobContext) -> None:
+            await ctx.connect()
+            session = lk.AgentSession[_OrderState](userdata=_OrderState(), llm="openai/gpt-4o-mini")
+            await session.start(agent=OrderAgent(), room=ctx.room)
 
-    def make_case() -> Case:
         return Case(
             name="deterministic_orders",
             entrypoint=entrypoint,
@@ -214,7 +217,7 @@ def test_stateful_userdata_and_deterministic_entropy_yield_identical_hashes():
         )
 
     r1 = run_case(make_case(), seed=42)
-    r2 = run_case(make_case(), seed=42)
+    r2 = run_case(make_case(perturb_urandom=True), seed=42)
     r3 = run_case(make_case(), seed=99)
     assert r1.report.valid and r2.report.valid and r3.report.valid
     assert r1.hash == r2.hash
@@ -327,7 +330,7 @@ def _http_retry_case(key):
         async with aiohttp.ClientSession() as client:
             try:
                 response = await client.get("https://bistro.example/config")
-            except aiohttp.ServerDisconnectedError:
+            except aiohttp.ClientError:
                 pass  # the fixture has a usable local configuration
             else:
                 assert await response.json() == {"open": True}
@@ -394,8 +397,8 @@ def test_recording_replays_offered_tools_and_judges_an_optimistic_reply(tmp_path
     )
     fallback = case.policy
     case.policy = RecordedModel(path, fallback=fallback)
-    first = explore(case, workers=0, variables=(), faults=("backend.timeout",))
-    second = explore(case, workers=0, variables=(), faults=("backend.timeout",))
+    first = explore(case, workers=0, variables=(), faults=("backend.drop",))
+    second = explore(case, workers=0, variables=(), faults=("backend.drop",))
     assert any(str(predicate) == "A3/rule" for predicate in first.predicates())
     assert [t.outcome.hash for t in first.tried] == [t.outcome.hash for t in second.tried]
     assert not first.errored
@@ -515,3 +518,37 @@ def test_livekit_case_clock_allowances_round_trip_and_default_to_strict():
     from earful.livekit.cases import reserve_table
 
     assert_case_clock_settings(scenario, reserve_table)
+
+
+def test_threading_excepthook_and_marked_error_recorded_in_app_raised():
+    import threading
+
+    from earful import BackendError
+    from earful.core.schema import validate as validate_ledger
+
+    async def entry(ctx):
+        def worker():
+            raise BackendError("marked thread error")
+
+        t = threading.Thread(target=worker, name="bg-worker", daemon=True)
+        t.start()
+        t.join(timeout=2.0)
+        await lk.AgentSession().start(agent=lk.Agent(instructions="Hi."), room=ctx.room)
+
+    result = run_case(
+        Case(
+            name="thread_exc",
+            entrypoint=entry,
+            allow_daemon_threads=True,
+            policy=ScriptedModel().otherwise(say="Hi."),
+        ),
+        require_valid=False,
+    )
+    raised = [e["data"] for e in result.events if e["kind"] == "app.raised"]
+    assert any(
+        item["where"] == "thread bg-worker"
+        and item["error"] == "BackendError"
+        and item.get("mark") == "backend_fault"
+        for item in raised
+    ), raised
+    assert validate_ledger(result.events) == []

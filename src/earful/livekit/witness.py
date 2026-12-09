@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any
 
 import livekit.agents as lk
 
 from ..core.backend import BackendError, BackendTimeout
 from ..core.ledger import Ledger
+from ..scripted import patches
 from ..scripted.kernel.raised import Raised
 from . import options, seams
 from .memory import Handles, Memory, watch_agent
@@ -126,6 +128,15 @@ def _tap(
     on("error", lambda e: {"error": type(e.error).__name__})
 
 
+def _without_traceback(record: logging.LogRecord, raised: BaseException) -> logging.LogRecord:
+    """A copy of ``record`` that names the declared fault in place of its traceback."""
+    shown = logging.makeLogRecord(
+        {**record.__dict__, "msg": f"{record.getMessage()}: {raised}", "args": None}
+    )
+    shown.exc_info = shown.exc_text = None
+    return shown
+
+
 class _WarningCollector(logging.Handler):
     """Counts livekit-agents' warnings whatever level its loggers are set to, and passes on
     the records the application's handlers would have had."""
@@ -135,6 +146,7 @@ class _WarningCollector(logging.Handler):
         self.messages: list[str] = []
         self._logger = logger
         self._handlers, self._propagate = list(logger.handlers), logger.propagate
+        self._attached = ExitStack()
         # Each level that hides a warning, restored by ``close``.
         self._levels = {
             one: one.level
@@ -146,10 +158,11 @@ class _WarningCollector(logging.Handler):
     def open(self) -> None:
         for one in self._levels:
             one.setLevel(logging.WARNING)
-        self._logger.handlers, self._logger.propagate = [self], False
+        self._attached.enter_context(patches.attribute(self._logger, "handlers", [self]))
+        self._attached.enter_context(patches.attribute(self._logger, "propagate", False))
 
     def close(self) -> None:
-        self._logger.handlers, self._logger.propagate = self._handlers, self._propagate
+        self._attached.close()
         for one, level in self._levels.items():
             one.setLevel(level)
         super().close()
@@ -161,10 +174,7 @@ class _WarningCollector(logging.Handler):
             return
         raised = record.exc_info[1] if record.exc_info else None
         if isinstance(raised, (BackendError, BackendTimeout)):  # a fault the scenario declared
-            record = logging.makeLogRecord(
-                {**record.__dict__, "msg": f"{record.getMessage()}: {raised}", "args": None}
-            )
-            record.exc_info = record.exc_text = None
+            record = _without_traceback(record, raised)
         # As propagation would, with this handler found, so Python's last resort is not used.
         handlers, above = self._handlers, self._logger.parent if self._propagate else None
         while True:

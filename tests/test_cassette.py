@@ -80,8 +80,9 @@ def test_explicit_claims_and_tool_ids_roundtrip(tmp_path):
 def test_bad_cassette_format_names_the_file(tmp_path):
     path = tmp_path / "broken.json"
     path.write_text('{"schema":"earful.cassette/1","schema_minor":0,"model":"test","entries":[{}]}')
-    with pytest.raises(ValueError, match="invalid cassette .*broken.json"):
-        RecordedModel(path)
+    model = RecordedModel(path)
+    with pytest.raises(ValueError, match="invalid cassette .*broken.json.*missing field"):
+        model(_items())
 
 
 def test_live_completer_uses_actual_tool_schema_and_stream_timings(monkeypatch):

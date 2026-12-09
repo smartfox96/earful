@@ -19,6 +19,7 @@ from .core import case as cases
 from .core.diff import DiffResult, diff_runs
 from .core.search import DEFAULT_VARIABLES, OFFSETS_US, WAIT_US, CaseRefused, Run
 from .core.search.random_search import check_samples
+from .scripted import patches
 
 
 def _framework_info(adapter: Any) -> dict[str, Any]:
@@ -32,51 +33,101 @@ def _framework_info(adapter: Any) -> dict[str, Any]:
 
 def _serve(reference: str, seed: int) -> None:
     """Worker loop: read case JSON lines on stdin, write ledger JSON lines on stdout."""
-    protocol_out = sys.stdout
-    with contextlib.redirect_stdout(sys.stderr):
-        logging.getLogger("livekit").propagate = False
-        here = os.getcwd()
-        if here not in sys.path:
-            sys.path.insert(0, here)
-        from . import _adapters
+    with patches.scope():
+        _serve_cases(reference, seed)
 
-        adapter, source = _adapters.select(reference)
-        framework = _framework_info(adapter)
 
-    def send(payload: dict[str, Any]) -> None:
-        protocol_out.write(json.dumps(payload, separators=(",", ":")) + "\n")
-        protocol_out.flush()
+def _serve_cases(reference: str, seed: int) -> None:
+    sys.stdout.flush()
+    protocol_fd = os.dup(1)
+    os.dup2(2, 1)
+    protocol_out = os.fdopen(protocol_fd, "w", encoding="utf-8")
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            patches.setattr(logging.getLogger("livekit"), "propagate", False)
+            here = os.getcwd()
+            if here not in sys.path:
+                patches.insert(sys.path, 0, here)
+            from . import _adapters
 
-    default_case: cases.Case | None = None
-    send({"ok": True, "framework": framework})
-    for raw in sys.stdin:
-        line = raw.strip()
-        if not line:
-            continue
-        req = json.loads(line)
-        cmd = req.get("cmd")
-        if cmd == "quit":
-            break
-        if cmd == "default":
+            adapter, source = _adapters.select(reference)
+            framework = _framework_info(adapter)
+
+        def send(payload: dict[str, Any]) -> None:
+            protocol_out.write(json.dumps(payload, separators=(",", ":")) + "\n")
+            protocol_out.flush()
+
+        default_case: cases.Case | None = None
+        send({"ok": True, "framework": framework})
+        for raw in sys.stdin:
+            line = raw.strip()
+            if not line:
+                continue
+            req = json.loads(line)
+            req_id = req.get("id")
+            cmd = req.get("cmd")
+            if cmd == "quit":
+                break
+            id_field = {"id": req_id} if req_id is not None else {}
+            if cmd == "default":
+                try:
+                    if default_case is None:
+                        with contextlib.redirect_stdout(sys.stderr):
+                            default_case = source.default(seed)
+                    send({"ok": True, "default": default_case, **id_field})
+                except CaseRefused as exc:
+                    send({"ok": False, "refused": str(exc), **id_field})
+                except Exception as exc:  # noqa: BLE001
+                    send({"ok": False, "error": f"{type(exc).__name__}: {exc}", **id_field})
+                continue
+            case_data = req["case"]
             try:
-                if default_case is None:
-                    with contextlib.redirect_stdout(sys.stderr):
-                        default_case = source.default(seed)
-                send({"ok": True, "default": default_case})
+                with contextlib.redirect_stdout(sys.stderr):
+                    events = source.run(case_data)
+                send({"ok": True, "events": events, **id_field})
             except CaseRefused as exc:
-                send({"ok": False, "refused": str(exc)})
+                send({"ok": False, "refused": str(exc), **id_field})
             except Exception as exc:  # noqa: BLE001
-                send({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
-            continue
-        case_data = req["case"]
-        try:
-            with contextlib.redirect_stdout(sys.stderr):
-                events = source.run(case_data)
-            send({"ok": True, "events": events})
-        except CaseRefused as exc:
-            send({"ok": False, "refused": str(exc)})
-        except Exception as exc:  # noqa: BLE001
-            send({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+                send({"ok": False, "error": f"{type(exc).__name__}: {exc}", **id_field})
+    finally:
+        protocol_out.close()
+
+
+def _spawn_proc(
+    python: str | Path, scenario: str, seed: int, err_file: IO[str]
+) -> tuple[subprocess.Popen[str], dict[str, Any]]:
+    env = {**os.environ, "LOGURU_LEVEL": "WARNING"}
+    proc = subprocess.Popen(
+        [str(python), "-B", "-m", "earful._diff_worker", scenario, str(seed)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=err_file,
+        text=True,
+        env=env,
+    )
+    assert proc.stdout is not None
+    hello = proc.stdout.readline()
+    if not hello:
+        err_file.flush()
+        err_file.seek(0)
+        raise RuntimeError(f"worker {python} exited before startup: {err_file.read().strip()}")
+    msg = json.loads(hello)
+    if not msg.get("ok"):
+        raise RuntimeError(f"worker {python} failed startup: {msg}")
+    return proc, msg.get("framework") or {}
+
+
+def _shutdown_proc(proc: subprocess.Popen[str]) -> None:
+    with contextlib.suppress(OSError, ValueError):
+        if proc.stdin:
+            proc.stdin.write('{"cmd":"quit"}\n')
+            proc.stdin.flush()
+            proc.stdin.close()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=5)
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait()
 
 
 class VenvWorker:
@@ -88,11 +139,18 @@ class VenvWorker:
         proc: subprocess.Popen[str],
         err_file: IO[str],
         framework: dict[str, Any],
+        *,
+        scenario: str | None = None,
+        seed: int = 0,
     ) -> None:
         self.python = str(python)
         self._proc = proc
         self._err_file = err_file
         self.framework = framework
+        self._scenario = scenario
+        self._seed = seed
+        self._next_id = 0
+        self._crashes = 0
         self._default_case: cases.Case | None = None
 
     @property
@@ -106,15 +164,57 @@ class VenvWorker:
         self._err_file.seek(0)
         return self._err_file.read().strip()
 
-    def _rpc(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _restart(self) -> None:
+        if self._scenario is None:
+            return
+        _shutdown_proc(self._proc)
+        self._proc, self.framework = _spawn_proc(
+            self.python, self._scenario, self._seed, self._err_file
+        )
+
+    def _rpc(self, payload: dict[str, Any], *, _retried: bool = False) -> dict[str, Any]:
+        if (
+            hasattr(self._proc, "poll")
+            and self._proc.poll() is not None
+            and self._scenario is not None
+        ):
+            if self._crashes >= 2:
+                raise RuntimeError(f"worker {self.python} crashed repeatedly: {self._read_err()}")
+            self._restart()
+        self._next_id += 1
+        req_id = self._next_id
+        wire = {**payload, "id": req_id}
         proc = self._proc
         assert proc.stdin is not None and proc.stdout is not None
-        proc.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
-        proc.stdin.flush()
-        reply = proc.stdout.readline()
+        try:
+            proc.stdin.write(json.dumps(wire, separators=(",", ":")) + "\n")
+            proc.stdin.flush()
+            reply = proc.stdout.readline()
+        except OSError as exc:
+            reply = ""
+            if not self._read_err():
+                raise RuntimeError(f"worker {self.python} pipe failed: {exc}") from exc
         if not reply:
-            raise RuntimeError(f"worker {self.python} exited mid-run: {self._read_err()}")
-        msg: dict[str, Any] = json.loads(reply)
+            self._crashes += 1
+            stderr = self._read_err()
+            if self._scenario is not None and self._crashes < 2:
+                with contextlib.suppress(RuntimeError, OSError):
+                    self._restart()
+            raise RuntimeError(f"worker {self.python} exited mid-run: {stderr}")
+        try:
+            msg: dict[str, Any] = json.loads(reply)
+        except json.JSONDecodeError as exc:
+            if not _retried and self._scenario is not None:
+                self._restart()
+                return self._rpc(payload, _retried=True)
+            raise RuntimeError(f"worker {self.python} wrote invalid protocol line: {exc}") from exc
+        if msg.get("id") != req_id:
+            if not _retried and self._scenario is not None:
+                self._restart()
+                return self._rpc(payload, _retried=True)
+            raise RuntimeError(
+                f"worker {self.python} protocol desync: expected id {req_id}, got {msg.get('id')!r}"
+            )
         if msg.get("ok"):
             return msg
         if "refused" in msg:
@@ -135,40 +235,13 @@ class VenvWorker:
 @contextlib.contextmanager
 def open_worker(python: str | Path, scenario: str, *, seed: int = 0) -> Iterator[VenvWorker]:
     """Start a persistent diff worker subprocess and shut it down cleanly on exit."""
-    env = {**os.environ, "LOGURU_LEVEL": "WARNING"}
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as err_file:
-        proc = subprocess.Popen(
-            [str(python), "-B", "-m", "earful._diff_worker", scenario, str(seed)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=err_file,
-            text=True,
-            env=env,
-        )
+        proc, framework = _spawn_proc(python, scenario, seed, err_file)
+        worker = VenvWorker(python, proc, err_file, framework, scenario=scenario, seed=seed)
         try:
-            assert proc.stdout is not None
-            hello = proc.stdout.readline()
-            if not hello:
-                err_file.flush()
-                err_file.seek(0)
-                raise RuntimeError(
-                    f"worker {python} exited before startup: {err_file.read().strip()}"
-                )
-            msg = json.loads(hello)
-            if not msg.get("ok"):
-                raise RuntimeError(f"worker {python} failed startup: {msg}")
-            yield VenvWorker(python, proc, err_file, msg.get("framework") or {})
+            yield worker
         finally:
-            with contextlib.suppress(OSError, ValueError):
-                if proc.stdin:
-                    proc.stdin.write('{"cmd":"quit"}\n')
-                    proc.stdin.flush()
-                    proc.stdin.close()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(timeout=5)
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
+            _shutdown_proc(worker._proc)
 
 
 def diff_environments(

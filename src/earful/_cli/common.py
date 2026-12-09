@@ -21,8 +21,9 @@ from ..core.ledger import read_jsonl
 from ..core.outcome import reports_outcome
 from ..core.predicate import Predicate
 from ..core.search import CaseRefused
+from ..scripted import patches
 
-OK, BROKEN, REFUSED, NO_VERDICT = 0, 1, 2, 3
+OK, BROKEN, REFUSED, NO_VERDICT, INTERNAL = 0, 1, 2, 3, 4
 _PACKAGE = Path(__file__).resolve().parents[1]
 # The standard library and the installed packages: code there is not the scenario's.
 _INSTALLED = tuple(
@@ -39,12 +40,14 @@ _SHORT = {"livekit-agents": "lk", "pipecat-ai": "pc"}
 class Refused(Exception):
     """The command cannot be carried out as asked. Its text is what the user is told."""
 
+    earful_mark = "refused"
+
 
 def _scenario_path() -> None:
     # The installed script would not otherwise find a scenario's module in this directory.
     here = os.getcwd()
     if here not in sys.path:
-        sys.path.insert(0, here)
+        patches.insert(sys.path, 0, here)
 
 
 def _outside(exc: BaseException) -> str | None:
@@ -76,6 +79,8 @@ def _scenario(reference: str) -> tuple[Any, Any]:
 
 def _in_the_scenario(exc: BaseException) -> str | None:
     """The innermost line of the scenario's own code under ``exc``, unless Earful raised it."""
+    if isinstance(exc, SyntaxError):
+        return f"{Path(exc.filename or '?').name}, line {exc.lineno}"
     frames = traceback.extract_tb(exc.__traceback__)
     if not frames or Path(frames[-1].filename).resolve().is_relative_to(_PACKAGE):
         return None

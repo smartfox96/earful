@@ -7,10 +7,10 @@ import contextlib
 import sys
 from collections.abc import Awaitable, Iterator
 from typing import TypeVar
-from unittest import mock
 
 from pipecat.clocks.base_clock import BaseClock
 
+from ..scripted import patches
 from ..scripted.clock import now_us
 
 T = TypeVar("T")
@@ -52,5 +52,5 @@ _WAIT_FOR = asyncio.tasks.wait_for if sys.version_info >= (3, 12) else _wait_for
 @contextlib.contextmanager
 def wait_for_of_python_3_12() -> Iterator[None]:
     """``asyncio.wait_for`` is the standard library's of Python 3.12 and later in the block."""
-    with mock.patch.object(asyncio, "wait_for", _WAIT_FOR):
+    with patches.attribute(asyncio, "wait_for", _WAIT_FOR):
         yield

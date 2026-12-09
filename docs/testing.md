@@ -547,6 +547,7 @@ checked before anything runs.
 | 1 | A contract rule broke, the replay did not do what `--expect` names, or a real-clock run did not agree with the virtual one |
 | 2 | The command could not be carried out: bad arguments, a file that is not what it should be, a bundle with a file that is not what its manifest records, a scenario that does not exist, cannot be imported, built or run, or contradicts itself |
 | 3 | No verdict: evidence was lost without its code being allowed, a run was not valid evidence, did not repeat, or could not be compared, a required contract got no pass or fail, a case of a search raised, a search could judge none of the cases it tried, or its budget of runs cut it short |
+| 4 | An internal error in Earful; the command prints the traceback on standard error |
 
 A rule that broke outranks a run without a verdict.
 
@@ -699,11 +700,39 @@ http_booking = Case(
 )
 ```
 
-Existing `httpx.AsyncClient` and `aiohttp.ClientSession` calls use the first matching
-HTTP route. HTTP writes enter the same backend as `effect()`. With `backend_mode="keyed"`,
-a repeated `Idempotency-Key` returns the existing receipt once a write commits.
-Backend timeouts and drops surface as client timeout errors. A connection reset can
-leave the write in flight. To search for resets, add
+Earful is the server: `aiohttp`, `httpx` and `httpx2` run whole, and their connections
+reach a server on the run's clock that answers with the first matching HTTP route. The
+client's own timeouts, cookies, redirects, retries and connection pool all run. A request
+no route matches gets a 404 and makes the run invalid. A proxy, HTTP/2 and Unix sockets
+are not served. HTTP writes enter the same backend as `effect()`. With
+`backend_mode="keyed"`, a repeated `Idempotency-Key` returns the existing receipt once a
+write commits. A `PUT` or `DELETE` write is keyed by its route's key, or else by its
+method, path and body, and two applications of one key are one effect in either mode.
+
+A fault on an HTTP route is something a server does:
+
+| Fault | On an HTTP route |
+| --- | --- |
+| `backend.latency` | the write is applied at its scheduled time; the answer comes after the latency |
+| `backend.error` | the write is not applied; the server answers with the route's error status |
+| `backend.stall` | the server reads the request and never answers; the write is not applied, or applied at read when the fault says `applied=True` |
+| `backend.drop` with a time | the server reads the request, does not apply the write, and closes the connection without an answer after that time |
+| `http.connection_reset` without a time | the server closes the connection before it reads the request. The request still counts as received for A2 when its route names an intent: nothing was applied |
+| `http.connection_reset` with a time | the server reads the request, applies the write at read, and closes the connection without an answer after that time |
+| `backend.applied_then_error` | the write is applied and the server answers with the route's error status |
+| `http.connection_refused` | the connection attempt fails at the seam with the client's own connect error |
+| `http.connection_aborted` with a time | the server reads the request, applies the write at read, and the connection ends with a reset instead of an end of file |
+| `backend.timeout` | backend.timeout is refused on an HTTP route: a timeout is the client's. Declare `backend.stall` when the application has its own timeout and you want it to fire; `http.connection_reset` with a time for 'the write is applied and the caller is told of a failure' |
+| `client.duplicate_write` | client.duplicate_write is refused on an HTTP route: it is a client's act, and the client library's own retry is the real one |
+| `session.close_with_write_pending` | unchanged: the session is asked to close while the write is under way |
+
+A timeout is the client's: under `backend.stall` each client's own timer fires, in its own
+error class, at its own time. The client library's own retry is a request like any other,
+and the request after a close of the same method, URL and body in the same instant carries
+`retry_of`. `backend.*` faults count the backend's writes, shared with `effect()`;
+`http.connection_reset` and `http.connection_aborted` count the requests the server
+accepts a connection for, whether or not it reads them; `http.connection_refused` counts
+connection attempts. To search for these faults, add
 `explore(http_booking, fault_profile="all", random=60)`.
 
 Declare `Intent("book-table", tools=("create_reservation",))` when a tool can
@@ -715,6 +744,14 @@ names both its intent and its tools makes that association automatically.
 Read `result.events` directly to check requests and writes in a failing run.
 For example, select records whose `kind` is `http.requested`, then compare their
 tool ordinals with `effect.requested` and `effect.committed`.
+
+**Process isolation during search, keep and replay.** During a search, worker processes are
+reused across candidates for speed. Before a search reports a failure on an importable
+scenario, Earful confirms the failing case in a fresh spawned process so that cross-run
+process state (such as a module-level `aiohttp.ClientSession` bound to an earlier event loop
+or per-process entropy drawn at import) does not produce a false failure. Kept bundles
+(`keep`, `--keep`) and replays (`replay`) likewise confirm each run in a fresh spawned
+process unless `EARFUL_WORKERS=0` (or `workers=0` on `explore`) is set.
 
 ### Recording and replaying model replies
 
@@ -756,7 +793,7 @@ answer before a user message appears.
 When a tool returns another agent, keep the needed chat context on the receiving
 agent. Loss of history at the boundary can produce `M1/handoff-context`. If the
 handoff deliberately starts a fresh conversation, declare
-`ContextPolicy(fresh_on_handoff=True)`.
+`ContextPolicy(handoff="fresh_allowed")`.
 
 To exercise output behavior, subclass `ClockedSink` and pass the class as
 `Case(sink=YourSink)`. Set `sink_can_pause=False` for a nonpausable output.
