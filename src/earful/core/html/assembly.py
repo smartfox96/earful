@@ -97,7 +97,7 @@ class _Timeline(_ConversationLanes, _VoiceLane):
         for ev in self.run.evs:
             if ev.t is None or ev.i in self.placed:
                 continue
-            if ev.kind == "user.hangup":
+            if ev is self.run.hangup:
                 continue  # drawn across every lane
             elif ev.kind == "history.final":
                 label, sub = "history.final: the chat history, read back", harness
@@ -135,7 +135,9 @@ class _Timeline(_ConversationLanes, _VoiceLane):
                 group = self.sel.of_verdict[id(v)]
                 times = [ev.t for ev in (self.run.evs[s] for s in group.events) if ev.t is not None]
                 x = self.x(max(times)) if times else PAD_L
-                label = _clip(_instance(v.instance), 40)
+                label = (
+                    f"{OUTCOME_WORDS.get(v.outcome, v.outcome)}: {_clip(_instance(v.instance), 40)}"
+                )
                 if v.flags:
                     label += f" [{_plural(len(v.flags), 'flag')}]"
                 sub.items.append(self._verdict_mark(v, group, x, label))

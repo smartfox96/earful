@@ -31,7 +31,7 @@ def test_a_release_inside_the_range_and_not_tested_is_warned_about():
         f"The tested releases are: {', '.join(SUPPORT['livekit-agents'].tested)}"
     )
     assert _warned("livekit-agents", "1.8.999") == [said]
-    assert len(_warned("livekit-agents", "1.5.6rc1")) == 1
+    assert len(_warned("livekit-agents", "1.6.0rc1")) == 1
     assert len(_warned("pipecat-ai", "1.16")) == 1
     assert len(_warned("pipecat-ai", "1.16.1")) == 1
 
@@ -40,6 +40,7 @@ def test_a_release_inside_the_range_and_not_tested_is_warned_about():
     ("package", "installed"),
     [
         ("livekit-agents", "1.5.5"),
+        ("livekit-agents", "1.5.6rc1"),
         ("livekit-agents", "1.10"),
         ("livekit-agents", "1.10.0"),
         ("livekit-agents", "1.10.0rc1"),

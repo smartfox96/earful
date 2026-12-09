@@ -133,10 +133,9 @@ def scaffold(
     file = reference if isinstance(reference, FileTarget) else FileTarget.read(reference)
     if file is None:
         module, name, bot = _resolve(str(reference))
-        imports = [f"from {module} import {name}"]
     else:
+        module = None
         name, bot = file.name, file.target
-        imports = file.imports(directory)
         if inspect.isclass(bot) or not callable(bot):
             raise ValueError(f"{name} is not a function")
     entry = entrypoint_kind(bot) == "pipecat-ai"
@@ -173,6 +172,26 @@ def scaffold(
     scenario = f"{name}_scenario"
     speech = "Turn" if entry else "UserSpeech"
     uses = ["Case", "Effect", "ScriptedModel", speech] if selected else None
+    bound = set(uses or ["Case", "ScriptedModel", speech]) | {
+        "model",
+        scenario,
+        "REQUIRED",
+        f"test_{scenario}_passes_once",
+        f"test_{scenario}_holds_under_timing",
+    }
+    if selected:
+        bound |= {"tool_failed", "tool_succeeded", "user_said", "CALL"}
+    if needs:
+        bound.add("bot")
+    ref = "_target" if name in bound else name
+    if file is None:
+        imports = [
+            f"from {module} import {name} as {ref}"
+            if ref != name
+            else f"from {module} import {name}"
+        ]
+    else:
+        imports = file.imports(directory, alias=ref if ref != name else None)
     lines = [
         f'"""A first Earful test of {name}, written by `earful init`. Edit what is marked."""',
         "",
@@ -205,7 +224,7 @@ def scaffold(
             "def bot(llm):",
             f"    # {name} is called with: {', '.join(p.name for p in needs)}.",
             "    # Supply a stand-in for dependencies your test exercises.",
-            f"    return {name}(llm, {given})",
+            f"    return {ref}(llm, {given})",
             "",
             "",
         ]
@@ -213,7 +232,7 @@ def scaffold(
         f"def {scenario}() -> Case:",
         "    return Case(",
         f"        name={literal(name)},",
-        f"        entrypoint={name}," if entry else f"        bot={'bot' if needs else name},",
+        f"        entrypoint={ref}," if entry else f"        bot={'bot' if needs else ref},",
     ]
     if selected:
         lines += effects_lines(selected, noun="function", owner="the bot")

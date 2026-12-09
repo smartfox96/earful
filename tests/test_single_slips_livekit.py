@@ -206,3 +206,96 @@ def test_lk15_second_agent_session_in_entrypoint_is_refused():
                 policy=ScriptedModel().otherwise(say="Hello."),
             )
         )
+
+
+def test_cl7_and_cl14_scaffold_aliases_shadowed_name_and_uses_entrypoint_filename(
+    tmp_path, monkeypatch
+):
+    from earful.livekit.scaffold import scaffold
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    (tmp_path / "shadow_app.py").write_text(
+        "import livekit.agents as lk\n"
+        "class model(lk.Agent):\n"
+        "    def __init__(self):\n"
+        "        super().__init__(instructions='Help.')\n"
+        "async def run_entry(ctx: lk.JobContext):\n"
+        "    await lk.AgentSession().start(agent=model(), room=ctx.room)\n"
+    )
+    made_cls = scaffold("shadow_app.py:model", directory=tmp_path)
+    assert "from shadow_app import model as _target" in made_cls.source
+    assert "agent=_target," in made_cls.source
+
+    made_ep = scaffold("shadow_app.py:run_entry", directory=tmp_path)
+    assert made_ep.filename == "test_run_entry.py"
+
+
+def test_sa2_relative_turns_keep_case_delays():
+    from earful.livekit import Delay, Turn
+
+    class _Agent(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="Helper.")
+
+    no_delay = run_case(
+        Case(
+            name="sa2_no_delay",
+            agent=_Agent,
+            speeches=[UserSpeech(0.5, 1.0, "First."), Turn("Second.", gap=0.5)],
+            policy=ScriptedModel().otherwise(say="Sure."),
+        )
+    )
+    with_delay = run_case(
+        Case(
+            name="sa2_with_delay",
+            agent=_Agent,
+            speeches=[UserSpeech(0.5, 1.0, "First."), Turn("Second.", gap=0.5)],
+            policy=ScriptedModel().otherwise(say="Sure."),
+            delays=[Delay("llm.ttft", 1, 2.0)],
+        )
+    )
+    t0 = no_delay.events[0]["data"]["scenario"]["speeches"][1]["start_us"]
+    t1 = with_delay.events[0]["data"]["scenario"]["speeches"][1]["start_us"]
+    assert t1 - t0 >= 1_500_000
+
+
+def test_sa9_http_default_response_keeps_backend_receipt():
+    import aiohttp
+
+    from earful.livekit import HttpRoute
+
+    seen_receipts: list[Any] = []
+
+    class _HttpAgent(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="Helper.")
+
+        @lk.function_tool()
+        async def submit(self) -> str:
+            async with (
+                aiohttp.ClientSession() as client,
+                client.post(
+                    "https://api.example/orders",
+                    json={"item": "book", "receipt": "spoofed"},
+                ) as resp,
+            ):
+                body = await resp.json()
+                seen_receipts.append(body["receipt"])
+                return f"receipt {body['receipt']}"
+
+    res = run_case(
+        Case(
+            name="sa9_receipt",
+            agent=_HttpAgent,
+            speeches=[UserSpeech(0.5, 1.0, "Order a book.")],
+            policy=ScriptedModel()
+            .when(tool_returned("submit"), say="Ordered.", claims=["order"])
+            .otherwise(say="Ordering.", call=("submit", {})),
+            intents=[Intent("order", tools=("submit",))],
+            http=[HttpRoute("POST", "https://api.example/orders", intent="order")],
+        )
+    )
+    assert res.report.valid, res.report.invalid
+    assert len(seen_receipts) == 1
+    assert seen_receipts[0] != "spoofed"

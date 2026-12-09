@@ -530,7 +530,14 @@ _IN_THE_REPOSITORY = r"(?:scripts|tests|docs|src|compat|examples|skills|\.github
 def _anchors(page):
     """The anchor GitHub gives each heading of a Markdown page."""
     headings = re.findall(r"^#+ (.+)$", page, re.MULTILINE)
-    return {re.sub(r"[^a-z0-9 -]", "", heading.lower()).replace(" ", "-") for heading in headings}
+    seen: dict[str, int] = {}
+    anchors: set[str] = set()
+    for heading in headings:
+        base = re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-")
+        count = seen.get(base, 0)
+        anchors.add(base if count == 0 else f"{base}-{count}")
+        seen[base] = count + 1
+    return anchors
 
 
 def test_the_files_for_contributors_name_only_what_exists():
@@ -1115,3 +1122,8 @@ def test_troubleshooting_covers_runtime_diagnostics():
     assert (
         f"unknown faults ['backend.slow']; choose from {list(ALL_FAULT_KINDS)}" in TROUBLESHOOTING
     )
+
+
+def test_sc6_github_anchors_keep_underscores_and_number_duplicates():
+    anchors = _anchors("# my_section\n## sub_name\n## sub_name\n")
+    assert anchors == {"my_section", "sub_name", "sub_name-1"}

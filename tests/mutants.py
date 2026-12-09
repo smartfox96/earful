@@ -83,15 +83,15 @@ MUTANTS = [
     Mutant(
         "init: an illegal module name is silently passed to import",
         "src/earful/_cli/ops.py",
-        "if separator and not all(",
-        "if False and not all(",
+        "        if not all(",
+        "        if False and not all(",
         first="coroutine_entrypoint_and_an_illegal_module",
     ),
     Mutant(
         "init: a Python keyword passes as an object name",
         "src/earful/_cli/ops.py",
-        'if separator and keyword.iskeyword(args.agent.partition(":")[2]):',
-        "if False:",
+        "        if keyword.iskeyword(right):",
+        "        if False:",
         first="coroutine_entrypoint_and_an_illegal_module",
     ),
     Mutant(
@@ -4019,7 +4019,7 @@ MUTANTS = [
     Mutant(
         "cli: what a run may break is checked once it has run",
         "src/earful/_cli/commands.py",
-        "    allow, require = _asked(args)\n    case = _case(args.case)\n    adapter, source = _scenario(args.scenario)\n    try:\n        with _running(args.scenario), warnings",
+        '    allow, require = _asked(args)\n    if args.ledger is not None and args.ledger.exists() and args.ledger.is_dir():\n        raise Refused(f"--ledger needs a file path, got directory {args.ledger}")\n    case = _case(args.case)\n    adapter, source = _scenario(args.scenario)\n    try:\n        with _running(args.scenario), warnings',
         "    case = _case(args.case)\n    adapter, source = _scenario(args.scenario)\n    allow, require = _asked(args)\n    try:\n        with _running(args.scenario), warnings",
         first="does_not_exist_is_refused_before_anything_runs",
     ),
@@ -4511,8 +4511,8 @@ MUTANTS = [
     Mutant(
         "cli: a virtual run that is not valid is cross-checked",
         "src/earful/_cli/ops.py",
-        "        return NO_VERDICT\n    if args.out is not None:\n",
-        "        return OK\n    if args.out is not None:\n",
+        "        return NO_VERDICT\n    if args.json:\n",
+        "        return OK\n    if args.json:\n",
         first="refused_or_has_no_verdict",
     ),
     # What a review found: retired intents, worker processes, copies and a manifest.
@@ -4681,8 +4681,8 @@ MUTANTS = [
     Mutant(
         "scaffold: an agent that needs arguments is given none",
         "src/earful/livekit/scaffold.py",
-        "        f\"        agent={'build' if needs else name},\",\n",
-        '        f"        agent={name},",\n',
+        "        f\"        agent={'build' if needs else ref},\",\n",
+        '        f"        agent={ref},",\n',
         first="cannot_be_built_without_arguments or init_writes_runs_as_it_is",
     ),
     Mutant(
@@ -6400,15 +6400,15 @@ MUTANTS = [
     Mutant(
         "scope: the tests that read the pages have their own job beside the cells",
         "scripts/ci_scope.py",
-        '    if "prose" in result.jobs and frameworks == {"lk", "pc"}:',
+        '    if "prose" in result.jobs and has_slow_lk and has_pc:',
         "    if False:",
         first="read_the_pages_have_a_job_only_where_no_cell",
     ),
     Mutant(
         "scope: the tests that read the pages lose their job beside one framework's cells",
         "scripts/ci_scope.py",
-        '    if "prose" in result.jobs and frameworks == {"lk", "pc"}:',
-        '    if "prose" in result.jobs and frameworks:',
+        '    if "prose" in result.jobs and has_slow_lk and has_pc:',
+        '    if "prose" in result.jobs and (has_slow_lk or has_pc):',
         first="read_the_pages_have_a_job_only_where_no_cell",
     ),
     Mutant(

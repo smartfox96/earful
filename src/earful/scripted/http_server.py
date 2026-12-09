@@ -347,7 +347,7 @@ class Server:
         body = route.response
         if body is None:
             values = request.json_body if isinstance(request.json_body, dict) else {}
-            body = {"receipt": receipt, **values}
+            body = {**values, "receipt": receipt}
         connection.answer(
             *_response(route.status, body(request, receipt) if callable(body) else body)
         )

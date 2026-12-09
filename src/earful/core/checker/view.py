@@ -9,6 +9,7 @@ from typing import Any
 from ..context_policy import ContextPolicy
 from .memory import Holds, holds
 from .playing import Playing
+from .policy import PolicyError
 from .records import (
     Effect,
     Event,
@@ -59,9 +60,12 @@ class View(Playing):
         self.stalled_reason: str | None = (
             self.end["data"].get("stalled_reason") if self.end["kind"] == "run.end" else None
         )
-        self.context_policy: ContextPolicy = ContextPolicy.from_json(
-            self.scenario.get("context_policy")
-        )
+        try:
+            self.context_policy: ContextPolicy = ContextPolicy.from_json(
+                self.scenario.get("context_policy")
+            )
+        except ValueError as exc:
+            raise PolicyError(str(exc)) from exc
         self.origin: Event | None = None
         self.hangup: Event | None = None
         self.calls: dict[int, ModelCall] = {}

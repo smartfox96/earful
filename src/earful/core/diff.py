@@ -198,6 +198,8 @@ def compare_ledgers(
     aspects: Sequence[str] = ("effects",),
 ) -> list[AspectDiff]:
     """Compare two valid ledgers across the requested behavioral ``aspects``."""
+    if not aspects:
+        raise ValueError(f"aspects must not be empty; choose from {list(DIFF_ASPECTS)}")
     unknown = sorted(set(aspects) - set(DIFF_ASPECTS))
     if unknown:
         raise ValueError(f"unknown diff aspects {unknown}; choose from {list(DIFF_ASPECTS)}")
@@ -331,6 +333,8 @@ def diff_runs(
     """Search ``case`` for behavioral divergence between ``run_a`` and ``run_b``, then shrink."""
     check_samples(random)
     chosen = tuple(aspects)
+    if not chosen:
+        raise ValueError(f"aspects must not be empty; choose from {list(DIFF_ASPECTS)}")
     unknown = sorted(set(chosen) - set(DIFF_ASPECTS))
     if unknown:
         raise ValueError(f"unknown diff aspects {unknown}; choose from {list(DIFF_ASPECTS)}")

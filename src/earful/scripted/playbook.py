@@ -88,8 +88,14 @@ class Condition:
     def __and__(self, other: Test) -> Condition:
         return Condition(lambda c: self(c) and other(c), f"({self.name} and {_name(other)})")
 
+    def __rand__(self, other: Test) -> Condition:
+        return Condition(lambda c: other(c) and self(c), f"({_name(other)} and {self.name})")
+
     def __or__(self, other: Test) -> Condition:
         return Condition(lambda c: self(c) or other(c), f"({self.name} or {_name(other)})")
+
+    def __ror__(self, other: Test) -> Condition:
+        return Condition(lambda c: other(c) or self(c), f"({_name(other)} or {self.name})")
 
     def __invert__(self) -> Condition:
         return Condition(lambda c: not self(c), f"not {self.name}")

@@ -111,7 +111,7 @@ def resolve_turns(
         if isinstance(item, UserSpeech):
             resolved.append(item)
             continue
-        prefix = replace(case, speeches=list(resolved), hangup=None, delays=[], faults=[])
+        prefix = replace(case, speeches=list(resolved), hangup=None)
         events = prefix_run(prefix, seed)
         origin = next((e["t_us"] for e in events if e["kind"] == "user.origin"), 0)
         last = max((e["t_us"] for e in events if e["kind"] in _ACTIVE), default=origin)

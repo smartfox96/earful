@@ -168,6 +168,9 @@ class _Playout:
     finished: _Ev | None = None
 
 
+_MAX_T_US = 1 << 62
+
+
 class _Run:
     """A ledger indexed for drawing. Nothing here raises on a malformed line."""
 
@@ -176,6 +179,8 @@ class _Run:
         for i, raw in enumerate(events):
             line = raw if isinstance(raw, dict) else {}
             t = _int(line, "t_us")
+            if t is not None and abs(t) > _MAX_T_US:
+                t = None
             seq = line.get("seq")
             self.evs.append(
                 _Ev(
@@ -294,6 +299,22 @@ class _Run:
                 self.commands.append(ev)
             elif kind.startswith("fw."):
                 self.framework.append(ev)
+
+        self.heard_stamps: set[int] = set()
+        self.last_segment_of_utterance: dict[Any, Any] = {}
+        for seg in self.segments.values():
+            if seg.finished is None:
+                continue
+            fd = seg.finished.data
+            for stamp in _list(fd, "words_played"):
+                if isinstance(stamp, int):
+                    self.heard_stamps.add(stamp)
+            cut_stamp = fd.get("word_cut")
+            if isinstance(cut_stamp, int):
+                self.heard_stamps.add(cut_stamp)
+            for utt in _list(fd, "utterances"):
+                if isinstance(utt, (int, str)):
+                    self.last_segment_of_utterance[utt] = seg.number
 
         times = [ev.t for ev in self.evs if ev.t is not None]
         self.base = self.origin.t if self.origin and self.origin.t is not None else 0

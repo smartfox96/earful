@@ -264,10 +264,11 @@ def _selection_bars(run: _Run, selections: _Selections, timeline: _Timeline) -> 
         used = "".join(
             f' <a href="#{g.anchor}">{g.short}</a>' for g in selections.member.get(ev.i, [])
         )
+        raw_data = ev.raw.get("data") if isinstance(ev.raw, dict) else ev.raw
         out.append(
             f'<div class="sel" id="t{ev.i}" data-k="s{ev.i}"><p><b>{_e(ev.kind)}</b>, '
             f"seq {_e(ev.seq)}, {_e(ev.source)}, at {_e(timeline.at(ev.t))} "
-            f'<code>{_e(_clip(_json(ev.data), 260))}</code></p><p class="small">'
+            f'<code>{_e(_clip(_json(raw_data), 260))}</code></p><p class="small">'
             f'<a href="#e{ev.i}">row in the event table</a>'
             f"{' Used by:' + used if used else ' No verdict rests on it.'} {clear}</p></div>"
         )
@@ -372,7 +373,7 @@ def _verdicts(run: _Run, report: Report | None, selections: _Selections) -> str:
 def _table(run: _Run, selections: _Selections, timeline: _Timeline) -> str:
     rows = []
     for ev in run.evs:
-        data = _json(ev.data) if isinstance(ev.raw, dict) else _json(ev.raw)
+        data = _json(ev.raw.get("data")) if isinstance(ev.raw, dict) else _json(ev.raw)
         if _cells(data) > 150:
             shown = (
                 f"<details><summary><code>{_e(_clip(data, 140))}</code></summary>"

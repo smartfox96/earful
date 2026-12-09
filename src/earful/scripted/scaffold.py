@@ -80,10 +80,17 @@ def placeholder(schema: dict[str, Any], defs: dict[str, Any], depth: int = 0) ->
     if schema.get("enum"):
         return schema["enum"][0]
     for options in ("anyOf", "oneOf", "allOf"):
-        for option in schema.get(options, []):
-            if option.get("type") != "null":
-                return placeholder(option, defs, depth + 1)
+        variants = schema.get(options)
+        if variants:
+            for option in variants:
+                if option.get("type") != "null":
+                    return placeholder(option, defs, depth + 1)
+            return None
     kind = schema.get("type")
+    if isinstance(kind, list):
+        kind = next((item for item in kind if item != "null"), None)
+        if kind is None:
+            return None
     if kind == "object":
         properties = schema.get("properties", {})
         return {

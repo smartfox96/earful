@@ -69,6 +69,21 @@ def _numbers(version: str) -> tuple[int, ...] | None:
     return tuple(int(part) for part in leading.group().split(".")) if leading else None
 
 
+def _is_prerelease(version: str) -> bool:
+    match = re.match(r"\d+(?:\.\d+)*", version)
+    if not match:
+        return False
+    tail = version[match.end() :]
+    return bool(
+        re.match(r"(?:[.\-_]?(?:a|b|c|rc|alpha|beta|pre|preview|dev))(?:\d|$)", tail, re.IGNORECASE)
+    )
+
+
+def _same_release(a: tuple[int, ...], b: tuple[int, ...]) -> bool:
+    width = max(len(a), len(b))
+    return a + (0,) * (width - len(a)) == b + (0,) * (width - len(b))
+
+
 def framework_info(package: str, installed: str) -> dict[str, str]:
     info = {"name": package, "version": installed}
     if installed not in SUPPORT[package].tested:
@@ -82,7 +97,11 @@ def admit(package: str, installed: str) -> None:
     numbers = _numbers(installed)
     lowest, below = _numbers(support.lowest), _numbers(support.below)
     assert lowest is not None and below is not None
-    if numbers is None or not lowest <= numbers < below:
+    if (
+        numbers is None
+        or not lowest <= numbers < below
+        or (_same_release(numbers, lowest) and _is_prerelease(installed))
+    ):
         raise ImportError(
             f"{support.adapter} supports {package} from {support.lowest} up to, and not "
             f"including, {support.below}, and {installed} is installed. "

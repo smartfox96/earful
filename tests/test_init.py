@@ -20,7 +20,7 @@ def here(tmp_path, monkeypatch):
 
 
 def init(capsys, *argv):
-    status = main(["init", "--scripted-turns", *(str(arg) for arg in argv)])
+    status = main(["init", *(str(arg) for arg in argv)])
     captured = capsys.readouterr()
     return status, captured.out, captured.err
 
@@ -68,10 +68,8 @@ def test_the_test_init_writes_runs_as_it_is(here, capsys):
     """The tools of these agents fail a test that reaches their bodies."""
     for agent, tool in (("SupportAgent", "issue_refund"), ("BookingAgent", "create_reservation")):
         assert init(capsys, f"scaffolded:{agent}", "--write", tool)[0] == OK
-        module = written(here / scaffold(f"scaffolded:{agent}", scripted_turns=True).filename)
-        scenario = getattr(
-            module, scaffold(f"scaffolded:{agent}", scripted_turns=True).filename[5:-3]
-        )
+        module = written(here / scaffold(f"scaffolded:{agent}").filename)
+        scenario = getattr(module, scaffold(f"scaffolded:{agent}").filename[5:-3])
         result = run(scenario)
         assert module.REQUIRED == ["A2", "A3", "L1"]
         result.assert_contracts(require=module.REQUIRED)
@@ -112,9 +110,7 @@ def test_the_test_init_writes_fails_on_a_write_the_model_repeats_without_a_key(h
 
 def test_the_model_calls_a_tool_with_a_value_for_each_argument_the_tool_requires():
     """An argument that has a default is left out."""
-    source = scaffold(
-        "scaffolded:SupportAgent", scripted_turns=True, writes=("issue_refund",)
-    ).source
+    source = scaffold("scaffolded:SupportAgent", writes=("issue_refund",)).source
     assert 'CALL = ("issue_refund", {"order": "example", "amount": 1})\n' in source
     assert 'claims=["issue-refund"]' in source
     from scaffolded import SupportAgent
@@ -183,16 +179,14 @@ def test_a_tool_that_declares_its_own_schema_is_called_with_what_the_schema_take
 
 
 def test_the_model_calls_the_first_tool_a_call_can_be_written_for(here, capsys):
-    made = scaffold(
-        "scaffolded:DeclaresBoth", scripted_turns=True, writes=("redeem_coded", "redeem_plain")
-    )
+    made = scaffold("scaffolded:DeclaresBoth", writes=("redeem_coded", "redeem_plain"))
     assert made.tools == ("redeem_coded", "redeem_plain")
     assert 'CALL = ("redeem_plain", {"code": "example"})\n' in made.source
     assert '"redeem_coded": Effect("redeem-coded"),' in made.source
 
 
 def test_tools_handed_to_the_constructor_are_found(here, capsys):
-    made = scaffold("scaffolded:HandedItsTools", scripted_turns=True)
+    made = scaffold("scaffolded:HandedItsTools")
     assert made.tools == ("send_invoice",)
     assert init(capsys, "scaffolded:HandedItsTools")[0] == OK
     module = written(here / "test_handed_its_tools.py")
@@ -222,12 +216,12 @@ def test_unknown_declared_write_is_refused_before_writing(here, capsys):
 
 
 def test_an_agent_that_cannot_be_built_without_arguments_is_built_with_none_for_each():
-    made = scaffold("scaffolded:BookingAgent", scripted_turns=True)
+    made = scaffold("scaffolded:BookingAgent")
     assert made.tools == ("create_reservation",)  # found without building the agent
     assert "    return BookingAgent(None, greeting=None)\n" in made.source
     assert "        agent=build,\n" in made.source
     assert "is built with: reservations, greeting." in made.source
-    assert "agent=SupportAgent," in scaffold("scaffolded:SupportAgent", scripted_turns=True).source
+    assert "agent=SupportAgent," in scaffold("scaffolded:SupportAgent").source
 
 
 def test_init_does_not_write_over_a_file_and_writes_where_it_is_told(here, capsys):

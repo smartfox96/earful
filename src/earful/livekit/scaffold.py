@@ -14,7 +14,6 @@ import livekit.agents as lk
 import pydantic
 from livekit.agents import llm as lk_llm
 
-from ..core.search import CaseRefused
 from ..scripted.discovery import dry_boot
 from ..scripted.env import VirtualEnv
 from ..scripted.playbook import ScriptedModel
@@ -149,7 +148,6 @@ def _call(tools: list[Any]) -> tuple[str, dict[str, Any]]:
 def scaffold(
     reference: str | FileTarget,
     *,
-    scripted_turns: bool = True,
     writes: tuple[str, ...] = (),
     directory: Path = Path("."),
 ) -> Scaffold:
@@ -158,21 +156,15 @@ def scaffold(
     file = reference if isinstance(reference, FileTarget) else FileTarget.read(reference)
     if file is None:
         module, name, agent = _resolve(str(reference))
-        imports = [f"from {module} import {name}"]
     else:
+        module = None
         name, agent = file.name, file.target
-        imports = file.imports(directory)
         if (
             not (inspect.isclass(agent) and issubclass(agent, lk.Agent))
             and entrypoint_kind(agent) != "livekit-agents"
         ):
             raise ValueError(f"{name} must be a LiveKit Agent subclass or entrypoint")
     entry = inspect.iscoroutinefunction(agent)
-    if scripted_turns is not True:
-        raise CaseRefused(
-            "Earful builds its own LiveKit session and cannot verify the application's "
-            "turn detector. Pass --scripted-turns for silence-based turn detection."
-        )
     needs: list[inspect.Parameter] = []
     wrapper = False
     if entry:
@@ -206,10 +198,32 @@ def scaffold(
     tools = [tool for tool in offered if tool.info.name in selected]
     called, arguments = _call(tools) if tools else ("", {})
     scenario = snake(name)
-    if entry and scenario == name:
+    if scenario == name:
         scenario += "_scenario"
     speech = "Turn" if entry or wrapper else "UserSpeech"
     uses = ["Case", "Effect", "ScriptedModel", speech] if tools else None
+    bound = set(uses or ["Case", "ScriptedModel", speech]) | {
+        "model",
+        scenario,
+        "REQUIRED",
+        f"test_{scenario}_passes_once",
+        f"test_{scenario}_holds_under_timing",
+    }
+    if tools:
+        bound |= {"tool_failed", "tool_succeeded", "user_said", "CALL"}
+    if wrapper:
+        bound |= {"AgentSession", "_entrypoint"}
+    if needs:
+        bound.add("build")
+    ref = "_target" if name in bound else name
+    if file is None:
+        imports = [
+            f"from {module} import {name} as {ref}"
+            if ref != name
+            else f"from {module} import {name}"
+        ]
+    else:
+        imports = file.imports(directory, alias=ref if ref != name else None)
     lines = [
         f'"""A first Earful test of {name}, written by `earful init`. Edit what is marked."""',
         "",
@@ -236,10 +250,10 @@ def scaffold(
             for p in needs
         )
         lines += [
-            f"def build() -> {name}:",
+            f"def build() -> {ref}:",
             f"    # {name} is built with: {', '.join(p.name for p in needs)}.",
             "    # Supply a stand-in for dependencies your test exercises.",
-            f"    return {name}({given})",
+            f"    return {ref}({given})",
             "",
             "",
         ]
@@ -248,7 +262,7 @@ def scaffold(
         lines += [
             "async def _entrypoint(ctx):",
             "    session = AgentSession()",
-            f"    await session.start(agent={'build' if needs else name}(), room=ctx.room)",
+            f"    await session.start(agent={'build' if needs else ref}(), room=ctx.room)",
             "",
             "",
         ]
@@ -258,10 +272,10 @@ def scaffold(
         f"        name={literal(scenario)},",
     ]
     if entry or wrapper:
-        lines.append(f"        entrypoint={'_entrypoint' if wrapper else name},")
+        lines.append(f"        entrypoint={'_entrypoint' if wrapper else ref},")
     else:
         lines += [
-            f"        agent={'build' if needs else name},",
+            f"        agent={'build' if needs else ref},",
             "        scripted_turns=True,",
         ]
     if tools:
@@ -278,7 +292,7 @@ def scaffold(
         "",
         *tests_lines(scenario, ["A2", "A3", "L1"] if tools else ["L1"]),
     ]
-    return Scaffold(f"test_{scenario}.py", "\n".join(lines) + "\n", tuple(names))
+    return Scaffold(f"test_{snake(name)}.py", "\n".join(lines) + "\n", tuple(names))
 
 
 __all__ = ["Scaffold", "scaffold"]

@@ -78,11 +78,6 @@ def _parser() -> argparse.ArgumentParser:
         help="declare this tool a durable write in the generated test (repeatable)",
     )
     sub.add_argument(
-        "--scripted-turns",
-        action="store_true",
-        help="test a LiveKit agent with scripted providers and silence-based turn detection",
-    )
-    sub.add_argument(
         "-o", "--output", type=Path, metavar="FILE", help="write here, not test_<agent>.py"
     )
 

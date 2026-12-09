@@ -28,6 +28,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 from collections.abc import Iterable
@@ -207,13 +208,23 @@ def changed_since(commit: str, root: Path = ROOT) -> list[str] | None:
     if known.returncode != 0:
         return None
     done = subprocess.run(
-        ["git", "diff", "--no-renames", "--name-only", commit, "HEAD"],
+        [
+            "git",
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            commit,
+            "HEAD",
+        ],
         cwd=root,
         capture_output=True,
         text=True,
         check=True,
     )
-    return done.stdout.splitlines()
+    return [p for p in done.stdout.split("\0") if p]
 
 
 def chosen_since(commit: str, root: Path = ROOT) -> list[Mutant]:
@@ -281,6 +292,20 @@ def _copy(root: Path, copy: Path) -> None:
             shutil.copytree(cache, target, dirs_exist_ok=True)
 
 
+_LIVE_LOCK = threading.Lock()
+_LIVE_PROCS: set[subprocess.Popen[str]] = set()
+
+
+def _kill_live_procs() -> None:
+    with _LIVE_LOCK:
+        procs = list(_LIVE_PROCS)
+    for proc in procs:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def _pytest(copy: Path, *selection: str, timeout: float) -> tuple[int, str]:
     """Run the tests of the copy against the code of the copy. Status None: it timed out."""
     env = {**os.environ, "PYTHONPATH": f"{copy / 'src'}{os.pathsep}{copy / 'tests'}"}
@@ -294,12 +319,23 @@ def _pytest(copy: Path, *selection: str, timeout: float) -> tuple[int, str]:
         text=True,
         start_new_session=True,  # a search's own processes are stopped with it
     ) as process:
+        with _LIVE_LOCK:
+            _LIVE_PROCS.add(process)
         try:
             output, _ = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
             return -1, f"no result after {timeout:.0f} s"
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+        finally:
+            with _LIVE_LOCK:
+                _LIVE_PROCS.discard(process)
         return process.returncode, output
 
 
@@ -489,18 +525,23 @@ def main(argv: list[str]) -> int:
 
 def _breaks(picked: list[Mutant], workers: int, timeout: float) -> list[Result]:
     done: dict[int, Result] = {}
-    with (
-        tempfile.TemporaryDirectory(prefix="earful-mutate-") as scratch,
-        ThreadPoolExecutor(max(1, workers)) as pool,
-    ):
-        futures = {
-            pool.submit(run, mutant, Path(scratch), n, timeout): n
-            for n, mutant in enumerate(picked)
-        }
-        for future in as_completed(futures):
-            result = done[futures[future]] = future.result()
-            line = f"{result.outcome:9} {result.name}: {result.detail}".rstrip(": ")
-            print(f"{line} ({result.seconds:.0f} s)", flush=True)
+    with tempfile.TemporaryDirectory(prefix="earful-mutate-") as scratch:
+        pool = ThreadPoolExecutor(max(1, workers))
+        try:
+            futures = {
+                pool.submit(run, mutant, Path(scratch), n, timeout): n
+                for n, mutant in enumerate(picked)
+            }
+            for future in as_completed(futures):
+                result = done[futures[future]] = future.result()
+                line = f"{result.outcome:9} {result.name}: {result.detail}".rstrip(": ")
+                print(f"{line} ({result.seconds:.0f} s)", flush=True)
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            _kill_live_procs()
+            raise
+        else:
+            pool.shutdown(wait=True)
     return [done[n] for n in range(len(picked))]
 
 

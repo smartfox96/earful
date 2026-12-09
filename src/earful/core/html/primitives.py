@@ -259,7 +259,9 @@ def _legend_marks() -> list[tuple[str, str]]:
          "tool call that raised"),
         (swatch('<rect class="bar-tool-open" x="2" y="6" width="18" height="8"/>'
                 f'<g class="c-tool">{_glyph("open", 22, 5)}</g>'),
-         "tool call that was cancelled, or has no outcome"),
+         "tool call that was cancelled"),
+        (swatch('<rect class="bar-tool-open" x="2" y="6" width="18" height="8"/>'),
+         "tool call with no outcome"),
         (swatch('<rect class="bar-write-open bar-write" x="2" y="6" width="18" height="8"/>'
                 f'<g class="c-write">{_glyph("diamond", 22, 5)}</g>'),
          "write that committed"),

@@ -9,25 +9,34 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-_EARFUL = str(Path(__file__).resolve().parents[2])
+_EARFUL = Path(__file__).resolve().parents[2]
 # Code in these is the framework's, Earful's or Python's, never the application's.
 _NOT_THE_APPLICATION = tuple(
     {
-        str(Path(sysconfig.get_paths()[name]).resolve())
+        Path(sysconfig.get_paths()[name]).resolve()
         for name in ("stdlib", "platstdlib", "purelib", "platlib")
     }
     | {_EARFUL}
 )
+_PACKAGE_DIRS = frozenset({"site-packages", "dist-packages"})
 
 
 @functools.lru_cache(maxsize=256)
+def _is_application_file(filename: str) -> bool:
+    if filename.startswith("<"):
+        return False
+    where = Path(filename).resolve()
+    if any(where.is_relative_to(root) for root in _NOT_THE_APPLICATION):
+        return False
+    return not (_PACKAGE_DIRS & set(where.parts))
+
+
 def is_application_code(code: Any) -> bool:
     """Whether ``code`` (a Python code object) belongs to application code."""
     filename = getattr(code, "co_filename", None)
-    if not isinstance(filename, str) or filename.startswith("<"):
+    if not isinstance(filename, str):
         return False
-    where = str(Path(filename).resolve())
-    return not where.startswith(_NOT_THE_APPLICATION) and "-packages" not in where
+    return _is_application_file(filename)
 
 
 def error_location(tb: TracebackType | None) -> tuple[str | None, bool]:
@@ -50,8 +59,8 @@ def error_location(tb: TracebackType | None) -> tuple[str | None, bool]:
         return None, False
     code, lineno = innermost
     filename = getattr(code, "co_filename", "")
-    resolved = str(Path(filename).resolve()) if filename and not filename.startswith("<") else ""
-    is_earful = bool(resolved) and resolved.startswith(_EARFUL)
+    resolved = Path(filename).resolve() if filename and not filename.startswith("<") else None
+    is_earful = resolved is not None and resolved.is_relative_to(_EARFUL)
     if app is not None and not is_earful:
         return app, False
     qual = getattr(code, "co_qualname", code.co_name)

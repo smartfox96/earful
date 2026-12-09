@@ -51,6 +51,8 @@ def _check(args: argparse.Namespace) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     allow, require = _asked(args)
+    if args.ledger is not None and args.ledger.exists() and args.ledger.is_dir():
+        raise Refused(f"--ledger needs a file path, got directory {args.ledger}")
     case = _case(args.case)
     adapter, source = _scenario(args.scenario)
     try:
@@ -59,8 +61,6 @@ def _run(args: argparse.Namespace) -> int:
             result = adapter.run(source, data=case, seed=args.seed)
     except adapter.InvalidRun as exc:
         result = exc.result
-    if args.ledger is not None:
-        write_jsonl(result.events, args.ledger, normalized=True)
     report = result.report
     if args.json:
         summary = {"case": result.case, "hash": result.hash, **report.to_json()}
@@ -72,6 +72,8 @@ def _run(args: argparse.Namespace) -> int:
             print("\n" + "\n".join(unjudged))
         if args.ledger is not None:
             print(f"\nledger     {args.ledger}")
+    if args.ledger is not None:
+        write_jsonl(result.events, args.ledger, normalized=True)
     return _status([report], allow, require)
 
 

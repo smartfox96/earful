@@ -112,7 +112,7 @@ def test_a_realtime_provider_on_the_agent_or_case_is_refused_by_name(application
     case.session_kwargs["llm"] = application.VoiceModel()
     with pytest.raises(ValueError, match="VoiceModel is a speech-to-speech model"):
         run(case)
-    assert main(["init", "--scripted-turns", "session_app:OwnModel"]) == OK
+    assert main(["init", "session_app:OwnModel"]) == OK
     generated = importlib.import_module("test_own_model")
     result = run(generated.own_model)
     assert "OwnModel.realtime_model" in result.events[0]["data"]["scenario"]["substituted"]

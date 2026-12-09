@@ -31,7 +31,8 @@
     "t_us": {
       "description": "Time of the event in microseconds since the run's event loop started. Never decreases.",
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 4611686018427387904
     },
     "source": {
       "description": "The witness that observed the event.",
@@ -923,7 +924,8 @@
     "microseconds": {
       "description": "A time or duration in microseconds.",
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 4611686018427387904
     },
     "count": {
       "type": "integer",
