@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
 from functools import cache
@@ -15,6 +16,7 @@ from pipecat.processors.aggregators.llm_context import NOT_GIVEN
 from pipecat.services.llm_service import LLMService
 from pipecat.services.tts_service import TTSService
 
+from ...core.search import CaseRefused
 from ...scripted import patches
 from ...scripted.parties.model import ToolSpec
 
@@ -141,6 +143,19 @@ def keep_state(service: Any) -> None:
     """Put back every attribute of ``service`` as it is now when the run ends: Pipecat keeps
     a running service's state on it, and the application may run the service again."""
     patches.keep(service, *vars(service))
+
+
+def ensure_fresh_loop(service: Any) -> None:
+    """Refuse a Pipecat processor whose asyncio queues/events already bound to another loop."""
+    current = asyncio.get_running_loop()
+    for attr in vars(service).values():
+        bound = getattr(attr, "_loop", None)
+        if bound is not None and bound is not current:
+            name = type(service).__name__
+            raise CaseRefused(
+                f"{name} was reused across runs on a different event loop; "
+                "construct Pipecat realtime services inside the entrypoint"
+            )
 
 
 def attach_realtime_transport(

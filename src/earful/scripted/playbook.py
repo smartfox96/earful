@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -238,6 +239,10 @@ class ScriptedModel:
             raise TypeError(f"{name} is a condition factory; call it as {name}(...)")
         if not callable(condition):
             raise TypeError(f"when() condition must be callable, got {type(condition).__name__}")
+        try:
+            inspect.signature(condition).bind(None)
+        except TypeError as exc:
+            raise TypeError(f"when() condition must accept one Request argument: {exc}") from exc
         given = _given(answer, say, call, claims, ttft, duration)
         return ScriptedModel((*self.rules, Rule(condition, given)), None)
 

@@ -132,3 +132,96 @@ def test_pc11_tts_stall_over_3s_does_not_corrupt_stamps():
     assert res.report.valid, res.report.invalid
     assert res.report.outcome("L1") == PASS
     assert res.report.outcome("M1") == PASS
+
+
+def test_piece7_pipecat_realtime_reuse_refusal_sys_exit_and_enum_tool():
+    import enum
+
+    from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+    from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+    from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+
+    from earful.core.search import CaseRefused
+
+    module_rt = OpenAIRealtimeLLMService(api_key="test")
+
+    async def _reused_entry(transport: Any, _args: Any) -> None:
+        pair = LLMContextAggregatorPair(LLMContext())
+        pipeline = Pipeline(
+            [transport.input(), pair.user(), module_rt, transport.output(), pair.assistant()]
+        )
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.run(PipelineWorker(pipeline))
+
+    first = run_case(
+        Case(
+            name="pc_rt_reuse_1",
+            entrypoint=_reused_entry,
+            speeches=[UserSpeech(0.5, 1.0, "Hi.")],
+            policy=ScriptedModel().otherwise(say="Hello."),
+        )
+    )
+    assert first.report.valid, first.report.invalid
+
+    with pytest.raises(CaseRefused, match="reused across runs on a different event loop"):
+        run_case(
+            Case(
+                name="pc_rt_reuse_2",
+                entrypoint=_reused_entry,
+                speeches=[UserSpeech(0.5, 1.0, "Hi again.")],
+                policy=ScriptedModel().otherwise(say="Hello again."),
+            )
+        )
+
+    async def _exit_entry(_transport: Any, _args: Any) -> None:
+        raise SystemExit(1)
+
+    with pytest.raises(CaseRefused, match=r"sys\.exit\(1\)"):
+        run_case(
+            Case(
+                name="pc_sys_exit",
+                entrypoint=_exit_entry,
+                speeches=[UserSpeech(0.5, 1.0, "Hi.")],
+                policy=ScriptedModel().otherwise(say="Hello."),
+            )
+        )
+
+    class _Status(enum.Enum):
+        OK = "ok"
+
+    async def _enum_entry(transport: Any, _args: Any) -> None:
+        stt = _DummySTT()
+        llm = OpenAILLMService(api_key="test")
+
+        async def status_tool(params: Any) -> None:
+            await params.result_callback(_Status.OK)
+
+        llm.register_function("check_status", status_tool)
+        tools = ToolsSchema(
+            standard_tools=[
+                FunctionSchema(
+                    name="check_status", description="Status", properties={}, required=[]
+                )
+            ]
+        )
+        tts = CartesiaTTSService(
+            api_key="test",
+            settings=CartesiaTTSService.Settings(voice="test-voice"),
+        )
+        pair = LLMContextAggregatorPair(LLMContext(tools=tools))
+        pipeline = Pipeline(
+            [transport.input(), stt, pair.user(), llm, tts, transport.output(), pair.assistant()]
+        )
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.run(PipelineWorker(pipeline))
+
+    enum_res = run_case(
+        Case(
+            name="pc_enum_tool",
+            entrypoint=_enum_entry,
+            speeches=[UserSpeech(0.5, 1.0, "Check.")],
+            policy=ScriptedModel().otherwise(call=("check_status", {})),
+        ),
+        require_valid=False,
+    )
+    assert any(e["kind"] == "tool.returned" and e["data"]["text"] is None for e in enum_res.events)

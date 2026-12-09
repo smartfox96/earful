@@ -15,7 +15,7 @@ from pipecat.workers.runner import WorkerRunner
 from ..core.search import CaseRefused
 from ..core.timebase import to_us
 from ..scripted.case import check_intent_tools
-from ..scripted.entrypoint import await_ready, resolve_entrypoint
+from ..scripted.entrypoint import await_ready, call_guarded, resolve_entrypoint
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
 from ..scripted.parties.realtime import ScriptedRealtimeServer
@@ -125,6 +125,7 @@ async def start_entrypoint(
 
         rt_server: ScriptedRealtimeServer | None = None
         if vp.realtime_service is not None:
+            seams.ensure_fresh_loop(vp.realtime_service)
             rt_server = ScriptedRealtimeServer(
                 ledger,
                 case.policy,
@@ -195,10 +196,7 @@ async def start_entrypoint(
     stack.enter_context(seams.patch_runner_run(_on_run))
 
     async def _run_entry() -> Any:
-        result = _call_entrypoint(entry_fn, transport, runner_args)
-        if asyncio.iscoroutine(result):
-            return await result
-        return result
+        return await call_guarded(_call_entrypoint, entry_fn, transport, runner_args)
 
     entry_task: asyncio.Task[Any] = asyncio.create_task(_run_entry())
     await await_ready(

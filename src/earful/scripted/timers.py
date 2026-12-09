@@ -37,11 +37,12 @@ def _tick(t: float) -> int:
 
 
 class _VirtualClock:
-    __slots__ = ("_read", "_read_ns", "_ticks", "held")
+    __slots__ = ("_perf_us", "_read_ns", "_read_us", "_ticks", "held")
 
     def __init__(self) -> None:
         self._ticks = 0
-        self._read = 0.0
+        self._read_us = 0
+        self._perf_us = 0
         self._read_ns = 0
         self.held = 0  # above zero while a read must leave the next one as it would have been
 
@@ -58,15 +59,29 @@ class _VirtualClock:
         # A due time half a tick past a tick rounds down, and its timer would never be ready.
         if t >= tick / _TICKS_PER_SECOND + _HALF_TICK:
             tick += 1
+        old_ticks = self._ticks
         self._ticks = max(self._ticks, tick)
+        delta = self._ticks - old_ticks
+        if delta > 0:
+            # Keep perf_counter/ns sub-tick leads so interval (t1 - t0) across sleep never shrinks.
+            if self._perf_us > old_ticks:
+                self._perf_us += delta
+            if self._read_ns > old_ticks * 1000:
+                self._read_ns += delta * 1000
 
     def read(self) -> float:
         # Strictly increasing, even within one loop instant.
-        now = self.time()
         if self.held:
-            return max(now, self._read)
-        self._read = now if now > self._read else self._read + _TICK_EPSILON
-        return self._read
+            return max(self._ticks, self._read_us) / _TICKS_PER_SECOND
+        self._read_us = self._ticks if self._ticks > self._read_us else self._read_us + 1
+        return self._read_us / _TICKS_PER_SECOND
+
+    def perf_read(self) -> float:
+        # Strictly increasing interval clock whose offset stays intact across timer jumps.
+        if self.held:
+            return max(self._ticks, self._perf_us) / _TICKS_PER_SECOND
+        self._perf_us = self._ticks if self._ticks > self._perf_us else self._perf_us + 1
+        return self._perf_us / _TICKS_PER_SECOND
 
     def read_ns(self) -> int:
         # Strictly increasing by a count of its own, so that it never moves what read() returns.

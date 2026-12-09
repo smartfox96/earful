@@ -120,15 +120,15 @@ def test_playbook_rejects_uncalled_condition_factories_and_non_reply_answers():
         with pytest.raises(TypeError, match="condition factory"):
             model.when(factory, say="Hi.")
     with pytest.raises(TypeError, match="callable"):
-        model.when("hello", say="Hi.")  # type: ignore[arg-type]
+        model.when("hello", say="Hi.")
     with pytest.raises(TypeError, match="Reply"):
-        model.otherwise("plain text")  # type: ignore[arg-type]
+        model.otherwise("plain text")
     with pytest.raises(TypeError, match="Reply"):
-        model.when(user_said("hi"), "plain text")  # type: ignore[arg-type]
+        model.when(user_said("hi"), "plain text")
     with pytest.raises(TypeError, match="strings"):
-        user_said(123)  # type: ignore[arg-type]
+        user_said(123)
     with pytest.raises(TypeError, match="strings"):
-        user_ever_said(123)  # type: ignore[arg-type]
+        user_ever_said(123)
     assert model.when(user_said("hi"), reply("Hello.")).otherwise(say="Bye.") is not None
 
 
@@ -194,7 +194,7 @@ def test_within_rejects_negative_infinite_and_nan_bounds():
                     "formula": {"op": "within", "bound_s": bad, "target": ev.to_json()},
                 }
             )
-    assert expect.within(0.0, ev).bound_us == 0  # type: ignore[attr-defined]
+    assert expect.within(0.0, ev).bound_us == 0
 
 
 def test_ledger_schema_rejects_unknown_context_policy_keys():

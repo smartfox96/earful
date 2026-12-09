@@ -14,7 +14,8 @@ from earful.core import diff, html, schema
 from earful.core.ledger import read_jsonl
 from earful.scripted.cassette import RecordedModel, _claims
 from earful.scripted.kernel.pending import is_application_code
-from earful.scripted.playbook import Context, Reply, user_said
+from earful.scripted.model import Reply
+from earful.scripted.playbook import Context, user_said
 from earful.scripted.releases import admit
 from earful.scripted.scaffold import placeholder
 from earful.scripted.scaffold_target import FileTarget, entrypoint_kind

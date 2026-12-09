@@ -96,6 +96,36 @@ def _key_norm(value: Any) -> Any:
     return value
 
 
+_VIRTUAL_ISO_RE = re.compile(
+    r"^2023-11-1[45][T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$"
+)
+_VIRTUAL_EPOCH_STR_RE = re.compile(r"^1700\d{6,15}(?:\.\d+)?$")
+_VIRTUAL_EPOCH_RANGES = (
+    (1_700_000_000, 1_701_000_000),  # seconds around virtual epoch
+    (1_700_000_000_000, 1_701_000_000_000),  # milliseconds
+    (1_700_000_000_000_000, 1_701_000_000_000_000),  # microseconds
+    (1_700_000_000_000_000_000, 1_701_000_000_000_000_000),  # nanoseconds
+)
+
+
+def normalize_payload(val: Any) -> Any:
+    """Replace virtual wall-clock timestamps in an effect payload with a constant placeholder."""
+    if isinstance(val, dict):
+        return {k: normalize_payload(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [normalize_payload(v) for v in val]
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        for lo, hi in _VIRTUAL_EPOCH_RANGES:
+            if lo <= val < hi:
+                return "<virtual-timestamp>"
+        return val
+    if isinstance(val, str) and (_VIRTUAL_ISO_RE.match(val) or _VIRTUAL_EPOCH_STR_RE.match(val)):
+        return "<virtual-timestamp>"
+    return val
+
+
 def value_key(value: Any) -> str:
     """Canonical grouping key for parsed JSON values that agrees with ``same_value``."""
     return _canonical(_key_norm(value))

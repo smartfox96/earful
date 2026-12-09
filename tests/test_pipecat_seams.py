@@ -480,3 +480,18 @@ async def test_observe_tasks_and_observers_seams():
 
     assert ("ValueError", "task probe") in seen
     assert ("RuntimeError", "observer BrokenObserver") in seen
+
+
+@pytest.mark.asyncio
+async def test_ensure_fresh_loop_rejects_service_bound_to_prior_loop():
+    import asyncio
+    from types import SimpleNamespace
+
+    from earful.core.search import CaseRefused
+
+    fresh = SimpleNamespace(q=asyncio.Queue())
+    seams.ensure_fresh_loop(fresh)
+
+    stale = SimpleNamespace(q=SimpleNamespace(_loop=object()))
+    with pytest.raises(CaseRefused, match="reused across runs"):
+        seams.ensure_fresh_loop(stale)

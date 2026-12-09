@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import unicodedata
+from .unicode_alnum import is_alnum
 
 
 def has_transcript(text: str | None) -> bool:
@@ -12,7 +12,7 @@ def has_transcript(text: str | None) -> bool:
     """
     if not text:
         return False
-    return any(unicodedata.category(ch)[0] in ("L", "N") for ch in text)
+    return any(is_alnum(ch) for ch in text)
 
 
 __all__ = ["has_transcript"]

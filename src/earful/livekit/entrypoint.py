@@ -16,7 +16,7 @@ from ..core.timebase import to_us
 from ..scripted import patches
 from ..scripted.case import check_intent_tools
 from ..scripted.ceilings import cancel
-from ..scripted.entrypoint import await_ready, resolve_entrypoint
+from ..scripted.entrypoint import await_ready, call_guarded, resolve_entrypoint
 from ..scripted.kernel.ports import Ended, RunPorts
 from ..scripted.kernel.run import RunContext
 from ..scripted.parties.realtime import ScriptedRealtimeServer
@@ -180,7 +180,7 @@ async def _start_entrypoint_body(
             kwargs["vad"] = None
             kwargs["stt"] = None
             kwargs["llm"] = rt_model
-            kwargs["tts"] = None
+            kwargs["tts"] = captured["rt_tts"] if "tts" in substituted else None
             kwargs["aec_warmup_duration"] = None
             orig_init(session, *args, **kwargs)
             _route(session, kit.microphone, rt_sync)
@@ -254,13 +254,8 @@ async def _start_entrypoint_body(
 
     async def _run_entry() -> Any:
         if prewarm_fn is not None:
-            pre = prewarm_fn(vctx.proc)
-            if asyncio.iscoroutine(pre):
-                await pre
-        res = entry_fn(vctx)
-        if asyncio.iscoroutine(res):
-            return await res
-        return res
+            await call_guarded(prewarm_fn, vctx.proc)
+        return await call_guarded(entry_fn, vctx)
 
     entry_task: asyncio.Task[Any] = asyncio.create_task(_run_entry())
     try:
@@ -300,6 +295,8 @@ async def _start_entrypoint_body(
             entry_exc_captured = True
             if isinstance(exc, CaseRefused):
                 raise exc
+            if isinstance(exc, SystemExit):
+                raise CaseRefused(f"entrypoint called sys.exit({exc.code!r})") from exc
             context.raised.capture(exc, where="entrypoint")
 
     async def on_start() -> None:

@@ -358,3 +358,514 @@ def test_td5_td6_td8_td10_td12_td13_td14_fixes(tmp_path):
     c1 = len(expect.never(u & expect.eventually(f)).check(trace))
     c2 = len(expect.always(u >> ~expect.eventually(f)).check(trace))
     assert c1 == c2 == 1
+
+
+def test_piece7_core_and_checker_defects(monkeypatch):
+    import os
+    import time
+
+    from earful.core.ledger import SCHEMA
+    from earful.core.unicode import has_transcript
+    from earful.scripted.clock import run_virtual
+    from earful.scripted.entrypoint import await_ready, call_guarded
+    from earful.scripted.env import VirtualEnv
+    from earful.scripted.parties.voice import letters
+
+    # 1. Fixed Unicode 15.1 alnum ranges across Python versions (0x088E added in Unicode 14/15).
+    assert letters("\u088e") == 1
+    assert letters("...") == 1
+    assert has_transcript("\u088e")
+    assert not has_transcript("\u200b")
+
+    # 2. VirtualEnv overwrites preset shell API keys instead of leaking them.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-real-secret")
+    with VirtualEnv():
+        assert os.environ["OPENAI_API_KEY"] != "sk-real-secret"
+    assert os.environ["OPENAI_API_KEY"] == "sk-real-secret"
+
+    # 3. when() rejects zero-arg conditions.
+    with pytest.raises(TypeError, match="one Request argument"):
+        ScriptedModel().when(lambda: True, say="No.")
+
+    # 4. sleep(1) after setup wall_read() calls still measures >= 1.0 s on monotonic/perf_counter.
+    async def _measure_sleep() -> tuple[float, float]:
+        for _ in range(31):
+            time.time()
+            time.perf_counter()
+        m0, p0 = time.monotonic(), time.perf_counter()
+        await asyncio.sleep(1.0)
+        return time.monotonic() - m0, time.perf_counter() - p0
+
+    dm, dp = run_virtual(_measure_sleep)
+    assert dm >= 1.0 and dp >= 1.0
+
+    # 5. mark_context summary replacing a spoken reply does not fail M1/rule 2.
+    events = read_jsonl(GOLDEN)
+    events[0]["data"]["scenario"]["context_policy"] = ContextPolicy(
+        allow_synthetic_turns=True
+    ).to_json()
+    for ev in events:
+        if ev["kind"] == "history.final":
+            for item in ev["data"]["items"]:
+                if item.get("role") == "assistant":
+                    item["parts"] = []
+                    item["text"] = "Agent summarized earlier reply."
+                    item["context_op"] = "summary"
+    rep = check(_rehash(events))
+    assert rep.outcome("M1") == PASS and rep.outcome("M2") == PASS
+    assert "M1/rule 2" not in rep.broken()
+
+    # 6. L1 silenced_by_a_tool does not fire when the next user turn starts before silence.
+    g0 = copy.deepcopy(events[0])
+    gend = copy.deepcopy(events[-1])
+    g0["data"]["scenario"]["speeches"] = [
+        {
+            "speech": 0,
+            "start_us": 500_000,
+            "end_us": 1_000_000,
+            "transcript": "Hi",
+            "stt_delay_us": 0,
+            "expects_reply": True,
+            "backchannel": False,
+            "retires": [],
+        },
+        {
+            "speech": 1,
+            "start_us": 2_000_000,
+            "end_us": 2_500_000,
+            "transcript": "Wait",
+            "stt_delay_us": 0,
+            "expects_reply": True,
+            "backchannel": False,
+            "retires": [],
+        },
+    ]
+    g0["data"]["scenario"]["witnessed_tools"] = ["quiet_tool"]
+
+    def _ev(t_us: int, source: str, kind: str, **data: object) -> dict:
+        return {
+            "schema": SCHEMA,
+            "run": g0["run"],
+            "seq": 0,
+            "t_us": t_us,
+            "source": source,
+            "kind": kind,
+            "data": data,
+        }
+
+    usage = {"input_tokens": 1, "output_tokens": 1}
+    tool_events = [
+        copy.deepcopy(g0),
+        _ev(0, "world", "user.origin", by="microphone"),
+        _ev(550_000, "world", "user.vad_start", speech=0),
+        _ev(1_000_000, "world", "user.transcript_final", speech=0, text="Hi"),
+        _ev(1_500_000, "world", "user.vad_end", speech=0),
+        _ev(
+            1_500_000,
+            "llm",
+            "llm.request",
+            agent="A",
+            call=1,
+            handle=1,
+            step=1,
+            items=[
+                {
+                    "type": "message",
+                    "id": "u0",
+                    "role": "user",
+                    "text": "Hi",
+                    "interrupted": False,
+                    "speeches": [0],
+                }
+            ],
+        ),
+        _ev(
+            1_500_000,
+            "llm",
+            "llm.response",
+            call=1,
+            text="",
+            tool_calls=[{"call_id": "c1", "name": "quiet_tool", "arguments": "{}"}],
+            claims=[],
+            ttft_us=0,
+            duration_us=0,
+            usage=usage,
+        ),
+        _ev(
+            1_600_000,
+            "world",
+            "tool.called",
+            tool=1,
+            name="quiet_tool",
+            call_id="c1",
+            arguments={},
+        ),
+        _ev(2_050_000, "world", "user.vad_start", speech=1),
+        _ev(2_500_000, "world", "user.transcript_final", speech=1, text="Wait"),
+        _ev(
+            2_800_000,
+            "world",
+            "tool.returned",
+            tool=1,
+            name="quiet_tool",
+            output=None,
+            text="COMPLETED",
+            expects_reply=False,
+        ),
+        _ev(3_000_000, "world", "user.vad_end", speech=1),
+        _ev(
+            3_100_000,
+            "llm",
+            "llm.request",
+            agent="A",
+            call=2,
+            handle=2,
+            step=1,
+            items=[
+                {
+                    "type": "message",
+                    "id": "u0",
+                    "role": "user",
+                    "text": "Hi",
+                    "interrupted": False,
+                    "speeches": [0],
+                },
+                {
+                    "type": "function_call",
+                    "id": "fc1",
+                    "call_id": "c1",
+                    "name": "quiet_tool",
+                    "arguments": "{}",
+                },
+                {
+                    "type": "function_call_output",
+                    "id": "fo1",
+                    "call_id": "c1",
+                    "name": "quiet_tool",
+                    "output": "COMPLETED",
+                    "is_error": False,
+                },
+                {
+                    "type": "message",
+                    "id": "u1",
+                    "role": "user",
+                    "text": "Wait",
+                    "interrupted": False,
+                    "speeches": [1],
+                },
+            ],
+        ),
+        _ev(
+            3_100_000,
+            "llm",
+            "llm.response",
+            call=2,
+            text="Okay.",
+            tool_calls=[],
+            claims=[],
+            ttft_us=0,
+            duration_us=0,
+            usage=usage,
+        ),
+        _ev(
+            3_200_000,
+            "harness",
+            "history.final",
+            read_from="AgentSession.history",
+            items=[
+                {
+                    "type": "message",
+                    "id": "u0",
+                    "role": "user",
+                    "text": "Hi",
+                    "interrupted": False,
+                    "speeches": [0],
+                },
+                {
+                    "type": "function_call",
+                    "id": "fc1",
+                    "call_id": "c1",
+                    "name": "quiet_tool",
+                    "arguments": "{}",
+                },
+                {
+                    "type": "function_call_output",
+                    "id": "fo1",
+                    "call_id": "c1",
+                    "name": "quiet_tool",
+                    "output": "COMPLETED",
+                    "is_error": False,
+                },
+                {
+                    "type": "message",
+                    "id": "u1",
+                    "role": "user",
+                    "text": "Wait",
+                    "interrupted": False,
+                    "speeches": [1],
+                },
+            ],
+        ),
+        {**copy.deepcopy(gend), "t_us": 4_000_000},
+    ]
+    assert schema.validate(_rehash(tool_events)) == []
+    l1_verdicts = check(tool_events).results["L1"].verdicts
+    assert "silenced_by_a_tool" not in l1_verdicts[0].flags
+
+    # 7. noise_diverges ignores virtual clock timestamps inside effect payloads.
+    base_fx = read_jsonl(GOLDEN)
+    noisy_fx = read_jsonl(GOLDEN)
+    for ev_list, ts in ((base_fx, "2023-11-14T22:13:21Z"), (noisy_fx, "2023-11-14T22:13:23Z")):
+        ev_list.insert(
+            -1,
+            {
+                "schema": SCHEMA,
+                "run": ev_list[0]["run"],
+                "seq": 0,
+                "t_us": ev_list[-1]["t_us"] - 10,
+                "source": "backend",
+                "kind": "effect.requested",
+                "data": {
+                    "request": 1,
+                    "intent": "log",
+                    "payload": {"at": ts, "epoch": 1700000001.5, "ok": True},
+                    "idempotency_key": "k1",
+                },
+            },
+        )
+        ev_list.insert(
+            -1,
+            {
+                "schema": SCHEMA,
+                "run": ev_list[0]["run"],
+                "seq": 0,
+                "t_us": ev_list[-1]["t_us"] - 5,
+                "source": "backend",
+                "kind": "effect.committed",
+                "data": {"request": 1, "intent": "log"},
+            },
+        )
+        _rehash(ev_list)
+    assert noise_diverges(base_fx, noisy_fx) == []
+
+    # 8. D13: finished tool while a parallel sibling is still running is tolerated on intermediate
+    # llm.request.
+    p0 = copy.deepcopy(g0)
+    p0["data"]["scenario"]["speeches"] = [
+        {
+            "speech": 0,
+            "start_us": 500_000,
+            "end_us": 1_000_000,
+            "transcript": "Both",
+            "stt_delay_us": 0,
+            "expects_reply": True,
+            "backchannel": False,
+            "retires": [],
+        },
+        {
+            "speech": 1,
+            "start_us": 1_800_000,
+            "end_us": 2_300_000,
+            "transcript": "Hurry",
+            "stt_delay_us": 0,
+            "expects_reply": True,
+            "backchannel": False,
+            "retires": [],
+        },
+    ]
+    p0["data"]["scenario"]["witnessed_tools"] = ["fast_tool", "slow_tool"]
+    parallel_events = [
+        p0,
+        _ev(0, "world", "user.origin", by="microphone"),
+        _ev(550_000, "world", "user.vad_start", speech=0),
+        _ev(1_000_000, "world", "user.transcript_final", speech=0, text="Both"),
+        _ev(1_500_000, "world", "user.vad_end", speech=0),
+        _ev(
+            1_500_000,
+            "llm",
+            "llm.request",
+            agent="A",
+            call=1,
+            handle=1,
+            step=1,
+            items=[
+                {
+                    "type": "message",
+                    "id": "u0",
+                    "role": "user",
+                    "text": "Both",
+                    "interrupted": False,
+                    "speeches": [0],
+                }
+            ],
+        ),
+        _ev(
+            1_500_000,
+            "llm",
+            "llm.response",
+            call=1,
+            text="",
+            tool_calls=[
+                {"call_id": "fast", "name": "fast_tool", "arguments": "{}"},
+                {"call_id": "slow", "name": "slow_tool", "arguments": "{}"},
+            ],
+            claims=[],
+            ttft_us=0,
+            duration_us=0,
+            usage=usage,
+        ),
+        _ev(
+            1_550_000,
+            "world",
+            "tool.called",
+            tool=1,
+            name="fast_tool",
+            call_id="fast",
+            arguments={},
+        ),
+        _ev(
+            1_550_000,
+            "world",
+            "tool.called",
+            tool=2,
+            name="slow_tool",
+            call_id="slow",
+            arguments={},
+        ),
+        _ev(
+            1_600_000,
+            "world",
+            "tool.returned",
+            tool=1,
+            name="fast_tool",
+            output="fast",
+            text="fast",
+            expects_reply=True,
+        ),
+        _ev(1_850_000, "world", "user.vad_start", speech=1),
+        _ev(2_300_000, "world", "user.transcript_final", speech=1, text="Hurry"),
+        _ev(2_800_000, "world", "user.vad_end", speech=1),
+        _ev(
+            2_800_000,
+            "llm",
+            "llm.request",
+            agent="A",
+            call=2,
+            handle=2,
+            step=1,
+            items=[
+                {
+                    "type": "message",
+                    "id": "u0",
+                    "role": "user",
+                    "text": "Both",
+                    "interrupted": False,
+                    "speeches": [0],
+                },
+                {
+                    "type": "message",
+                    "id": "u1",
+                    "role": "user",
+                    "text": "Hurry",
+                    "interrupted": False,
+                    "speeches": [1],
+                },
+            ],
+        ),
+        _ev(
+            2_800_000,
+            "llm",
+            "llm.response",
+            call=2,
+            text="Waiting.",
+            tool_calls=[],
+            claims=[],
+            ttft_us=0,
+            duration_us=0,
+            usage=usage,
+        ),
+        _ev(
+            3_200_000,
+            "world",
+            "tool.returned",
+            tool=2,
+            name="slow_tool",
+            output="slow",
+            text="slow",
+            expects_reply=True,
+        ),
+        _ev(
+            3_300_000,
+            "harness",
+            "history.final",
+            read_from="AgentSession.history",
+            items=[
+                {
+                    "type": "message",
+                    "id": "u0",
+                    "role": "user",
+                    "text": "Both",
+                    "interrupted": False,
+                    "speeches": [0],
+                },
+                {
+                    "type": "function_call",
+                    "id": "fc1",
+                    "call_id": "fast",
+                    "name": "fast_tool",
+                    "arguments": "{}",
+                },
+                {
+                    "type": "function_call_output",
+                    "id": "fo1",
+                    "call_id": "fast",
+                    "name": "fast_tool",
+                    "output": "fast",
+                    "is_error": False,
+                },
+                {
+                    "type": "function_call",
+                    "id": "fc2",
+                    "call_id": "slow",
+                    "name": "slow_tool",
+                    "arguments": "{}",
+                },
+                {
+                    "type": "function_call_output",
+                    "id": "fo2",
+                    "call_id": "slow",
+                    "name": "slow_tool",
+                    "output": "slow",
+                    "is_error": False,
+                },
+                {
+                    "type": "message",
+                    "id": "u1",
+                    "role": "user",
+                    "text": "Hurry",
+                    "interrupted": False,
+                    "speeches": [1],
+                },
+            ],
+        ),
+        {**copy.deepcopy(gend), "t_us": 4_000_000},
+    ]
+    assert schema.validate(_rehash(parallel_events)) == []
+    assert check(parallel_events).outcome("M2") == PASS
+
+    # 9. Entrypoint sys.exit() converts to CaseRefused cleanly inside await_ready.
+    async def _exits() -> None:
+        raise SystemExit(2)
+
+    async def _check_exit() -> None:
+        task = asyncio.create_task(call_guarded(_exits))
+        with pytest.raises(CaseRefused, match=r"sys\.exit\(2\)"):
+            await await_ready(
+                task,
+                asyncio.Event(),
+                timeout=1.0,
+                not_called="not called",
+                timed_out="timed out",
+            )
+
+    asyncio.run(_check_exit())

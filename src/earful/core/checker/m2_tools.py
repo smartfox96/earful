@@ -122,6 +122,20 @@ def _tool_output_matches(view: View, shown: dict[str, Any], expected: str) -> bo
     return False
 
 
+def _batch_still_running(view: View, call_id: str, cutoff_seq: int) -> bool:
+    asked = view.request_of.get(call_id)
+    if asked is None or asked.answer is None:
+        return False
+    for tc in asked.answer["data"]["tool_calls"]:
+        sib_id = tc["call_id"]
+        if sib_id == call_id or view.refusal(sib_id) is not None:
+            continue
+        sib = view.invocation_of.get(sib_id)
+        if sib is None or sib.outcome is None or sib.outcome["seq"] >= cutoff_seq:
+            return True
+    return False
+
+
 def _tool_call(
     view: View,
     context: M2Context,
@@ -160,6 +174,8 @@ def _tool_call(
         asked_agent = view.agent_of(asked.request) if asked is not None else None
         ctx_agent = view.agent_of(event)
         if asked_agent is not None and ctx_agent is not None and asked_agent != ctx_agent:
+            return False
+        if returned is not None and _batch_still_running(view, call_id, cutoff_seq):
             return False
     context.used += [tool.called, done]
     seqs = tuple(e["seq"] for e in (tool.called, done, event) if e is not None)

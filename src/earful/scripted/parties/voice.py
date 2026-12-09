@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...core.ledger import Ledger
+from ...core.unicode_alnum import is_alnum
 from ..clock import now_us
 from ..timing import sleep_until
 
@@ -276,7 +277,7 @@ def words_altered(
 
 def letters(word: str) -> int:
     """How long a word is to say, counted in letters and digits; never less than one."""
-    return sum(ch.isalnum() for ch in word) or 1
+    return sum(is_alnum(ch) for ch in word) or 1
 
 
 @dataclass

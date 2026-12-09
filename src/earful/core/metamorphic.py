@@ -12,7 +12,7 @@ from .case import Variable
 from .checker import FAIL, check
 from .checker.records import plain
 from .checker.view import View
-from .ledger import value_key
+from .ledger import normalize_payload, value_key
 from .predicate import Predicate
 from .reduce import reduce_case
 from .search import DELAY_LIMIT_US, WAIT_US, Event, Run, Runner, Window, transitions
@@ -100,7 +100,10 @@ class MetamorphicReport:
 
 def _committed_effects(events: list[Event]) -> Counter[tuple[str, str]]:
     req = {
-        e["data"]["request"]: (e["data"]["intent"], value_key(e["data"]["payload"]))
+        e["data"]["request"]: (
+            e["data"]["intent"],
+            value_key(normalize_payload(e["data"]["payload"])),
+        )
         for e in events
         if e["kind"] == "effect.requested"
     }

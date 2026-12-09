@@ -18,7 +18,13 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import ceilings, patches
 from .ceilings import _AutojumpSelector, finish
-from .entropy import patch_entropy
+from .entropy import (
+    _REAL_DATE,
+    _REAL_DATETIME,
+    _VirtualDate,
+    _VirtualDatetime,
+    patch_entropy,
+)
 from .guards import STARTED, alone, threads_counted
 from .socket_guard import sockets_guarded
 from .timers import (
@@ -96,6 +102,9 @@ class VirtualTimeLoop(asyncio.SelectorEventLoop):
 
     def wall_read(self) -> float:
         return self._virtual_clock.read()
+
+    def perf_read(self) -> float:
+        return self._virtual_clock.perf_read()
 
     def read_ns(self) -> int:
         return self._virtual_clock.read_ns()
@@ -217,7 +226,7 @@ def _now() -> float:
 
 def _perf() -> float:
     loop = _virtual_loop()
-    return loop.wall_read() if loop is not None else _REAL_PERF()
+    return loop.perf_read() if loop is not None else _REAL_PERF()
 
 
 def _now_ns() -> int:
@@ -251,7 +260,10 @@ VIRTUAL_READS: dict[str, Callable[[], Any]] = {
     "monotonic_ns": _monotonic_ns,
 }
 _VIRTUAL_FOR: dict[Any, Callable[[], Any]] = {
-    getattr(time, name): virtual for name, virtual in VIRTUAL_READS.items()
+    **{getattr(time, name): virtual for name, virtual in VIRTUAL_READS.items()},
+    _REAL_DATETIME.now: _VirtualDatetime.now,
+    _REAL_DATETIME.utcnow: _VirtualDatetime.utcnow,
+    _REAL_DATE.today: _VirtualDate.today,
 }
 
 

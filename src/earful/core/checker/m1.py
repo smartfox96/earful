@@ -352,25 +352,38 @@ def check(view: View, policy: policies.M1) -> ContractResult:
                 if marked_match is not None:
                     text = marked_match.get("text")
                     marked = bool(marked_match.get("interrupted"))
-                elif not cp.allow_synthetic_turns:
-                    unmarked = [
-                        i
-                        for i in context.holds.unsaid
-                        if not context.items[i].get("context_op") and context.items[i].get("text")
-                    ]
-                    if unmarked:
-                        unknown.append(
-                            (
-                                "undeclared-context-transform",
-                                (
-                                    f"{context.label}: uncorrelated assistant message(s) "
-                                    f"{unmarked} prevent checking whether this spoken reply was "
-                                    "preserved; mark intentional replacements with "
-                                    "earful.mark_context()"
-                                ),
-                            )
+                else:
+                    marked_summary = any(
+                        context.items[i].get("context_op")
+                        and plain(context.items[i].get("text") or "")
+                        and not any(
+                            plain(f).startswith(plain(context.items[i].get("text") or ""))
+                            for f in forms
                         )
+                        for i in context.holds.unsaid
+                    )
+                    if marked_summary:
                         continue
+                    if not cp.allow_synthetic_turns:
+                        unmarked = [
+                            i
+                            for i in context.holds.unsaid
+                            if not context.items[i].get("context_op")
+                            and context.items[i].get("text")
+                        ]
+                        if unmarked:
+                            unknown.append(
+                                (
+                                    "undeclared-context-transform",
+                                    (
+                                        f"{context.label}: uncorrelated assistant message(s) "
+                                        f"{unmarked} prevent checking whether this spoken reply "
+                                        "was preserved; mark intentional replacements with "
+                                        "earful.mark_context()"
+                                    ),
+                                )
+                            )
+                            continue
             row, found, lost = _compare(view, policy, item, playout, text, marked, context)
             if lost:
                 unknown.extend(lost)

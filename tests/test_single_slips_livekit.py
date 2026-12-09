@@ -299,3 +299,71 @@ def test_sa9_http_default_response_keeps_backend_receipt():
     assert res.report.valid, res.report.invalid
     assert len(seen_receipts) == 1
     assert seen_receipts[0] != "spoofed"
+
+
+def test_piece7_livekit_realtime_say_with_tts_and_sys_exit_entrypoint():
+    class _StubRealtime(lk.llm.RealtimeModel):
+        def __init__(self) -> None:
+            super().__init__(
+                capabilities=lk.llm.RealtimeCapabilities(
+                    message_truncation=True,
+                    turn_detection=True,
+                    user_transcription=True,
+                    auto_tool_reply_generation=False,
+                    audio_output=True,
+                    manual_function_calls=True,
+                )
+            )
+
+        @property
+        def model(self) -> str:
+            return "gpt-realtime-test"
+
+        @property
+        def provider(self) -> str:
+            return "openai"
+
+        def session(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise AssertionError("real realtime session must not open")
+
+        async def aclose(self) -> None:
+            pass
+
+    class _SayAgent(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="Greeter.")
+
+        async def on_enter(self) -> None:
+            self.session.say("Welcome aboard.")
+
+    async def _rt_say_entry(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        session: lk.AgentSession[Any] = lk.AgentSession(llm=_StubRealtime(), tts="cartesia/sonic-2")
+        await session.start(agent=_SayAgent(), room=ctx.room)
+
+    res = run_case(
+        Case(
+            name="lk_rt_say_with_tts",
+            entrypoint=_rt_say_entry,
+            speeches=[UserSpeech(1.5, 2.0, "Hello.")],
+            policy=ScriptedModel().otherwise(say="Good to meet you."),
+        )
+    )
+    assert res.report.valid, res.report.invalid
+    assert any(
+        e["kind"] == "tts.synthesized" and e["data"]["text"] == "Welcome aboard."
+        for e in res.events
+    )
+
+    async def _exits(_ctx: lk.JobContext) -> None:
+        raise SystemExit(1)
+
+    with pytest.raises(CaseRefused, match=r"sys\.exit\(1\)"):
+        run_case(
+            Case(
+                name="lk_sys_exit",
+                entrypoint=_exits,
+                speeches=[UserSpeech(0.5, 1.0, "Hi.")],
+                policy=ScriptedModel().otherwise(say="Hello."),
+            )
+        )

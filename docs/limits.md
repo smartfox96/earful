@@ -182,6 +182,15 @@ What the contracts leave alone:
 - L2 computes the interruption point from the declared threshold. If a release counts
   speech another way, the point is wrong. The `reference_in_doubt` flag and the decision
   lag on every verdict are there to show it.
+- When LiveKit runs parallel tool calls from one model response, it waits for the entire
+  batch before committing `function_call` and `function_call_output` items into the chat
+  context. While a sibling call in the batch is still running, M2 does not fault an earlier
+  completed call in that batch for missing items on intermediate requests.
+- In stock `pipecat-ai` (`1.16.0`, `1.17.0`), `FunctionCallCancelFrame` is a `SystemFrame`
+  that jumps ahead of `FunctionCallInProgressFrame` (`ControlFrame`) when the user barges in
+  before `LLMAssistantAggregator` processes the in-progress frame; the aggregator ignores
+  the early cancel and leaves `"IN_PROGRESS"` (or an async-tool status message) in
+  `LLMContext`, which M2 legitimately reports against the framework.
 
 ## The search
 

@@ -50,12 +50,12 @@ class _Budget:
         """Status and deadline of the external response; ``chain_us`` sums scripted delays."""
         while True:
             deadline = self._base + self._end_of_turn + chain_us + self._slack
-            if reached is not None and reached <= deadline:
-                return MET, deadline
-            if at_hangup is not None and at_hangup == deadline:
-                return MET, deadline
             nxt = self._later[self._used] if self._used < len(self._later) else None
-            if nxt is not None and nxt.start < deadline:
+            if (
+                nxt is not None
+                and nxt.start < deadline
+                and (reached is None or nxt.start < reached)
+            ):
                 if nxt.expects_reply and nxt.final is not None:
                     return SUPERSEDED, deadline
                 if (
@@ -69,6 +69,10 @@ class _Budget:
                 self._used += 1
                 self._base = max(self._base, nxt.end + self._resume)
                 continue
+            if reached is not None and reached <= deadline:
+                return MET, deadline
+            if at_hangup is not None and at_hangup == deadline:
+                return MET, deadline
             if self._left is not None and self._left < deadline:
                 return LEFT, deadline
             if self._closed is not None and self._closed < deadline:
@@ -365,7 +369,7 @@ def check(view: View, policy: policies.L1) -> ContractResult:
                 }
             ],
         }
-        silenced = trace.silenced and audio_reached is None
+        silenced = name == "a tool asked for silence" and status == MET
         flags = ["silenced_by_a_tool"] if silenced else []
 
         if status == MISSED or (status == "run-ended" and view.stalled):

@@ -111,13 +111,20 @@ class ToolWitness:
 
     @witness
     def _tool_returned(self, tool: int, name: str, result: Any, properties: Any) -> None:
+        if result is None:
+            text: str | None = "COMPLETED"
+        else:
+            try:
+                text = json.dumps(result, ensure_ascii=False)
+            except TypeError:
+                text = None
         self._ledger.append(
             "world",
             "tool.returned",
             tool=tool,
             name=name,
             output=json_value(result),
-            text=json.dumps(result, ensure_ascii=False) if result is not None else "COMPLETED",
+            text=text,
             expects_reply=seams.tool_expects_reply(result, properties),
         )
 

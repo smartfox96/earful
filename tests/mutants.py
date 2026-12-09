@@ -1179,8 +1179,8 @@ MUTANTS = [
     Mutant(
         "L1: a speech that starts at the deadline excuses the turn",
         "src/earful/core/checker/l1.py",
-        "            if nxt is not None and nxt.start < deadline:\n",
-        "            if nxt is not None and nxt.start <= deadline:\n",
+        "            if (\n                nxt is not None\n                and nxt.start < deadline\n                and (reached is None or nxt.start < reached)\n            ):\n",
+        "            if (\n                nxt is not None\n                and nxt.start <= deadline\n                and (reached is None or nxt.start < reached)\n            ):\n",
         first="starts_at_the_deadline or clock_restarts_after_noise",
     ),
     Mutant(
@@ -2759,8 +2759,8 @@ MUTANTS = [
     Mutant(
         "clock: a log record is stamped with the loop's time, behind reads already made",
         "src/earful/scripted/timers.py",
-        "            return max(now, self._read)\n",
-        "            return now\n",
+        "            return max(self._ticks, self._read_us) / _TICKS_PER_SECOND\n",
+        "            return self.time()\n",
         first="log_record_reads_the_clock_without_moving_it",
     ),
     Mutant(
@@ -5297,7 +5297,7 @@ MUTANTS = [
     Mutant(
         "L1: noise after the deadline restarts a turn's clock",
         "src/earful/core/checker/l1.py",
-        "            if nxt is not None and nxt.start < deadline:\n",
+        "            if (\n                nxt is not None\n                and nxt.start < deadline\n                and (reached is None or nxt.start < reached)\n            ):\n",
         "            if nxt is not None:\n",
         first="clock_restarts_after_noise",
     ),
@@ -5495,7 +5495,7 @@ MUTANTS = [
     Mutant(
         "L1: a turn that was spoken to is flagged as silenced by its tool",
         "src/earful/core/checker/l1.py",
-        "        silenced = trace.silenced and audio_reached is None\n",
+        '        silenced = name == "a tool asked for silence" and status == MET\n',
         "        silenced = trace.silenced\n",
         first="spoken_to_is_not_silenced or handed_over_to_answers_is_not_silenced",
     ),
@@ -6746,8 +6746,8 @@ MUTANTS = [
     Mutant(
         "M1: undeclared lineage-stripped assistant text silently skips unobservable",
         "src/earful/core/checker/m1.py",
-        "                    if unmarked:\n                        unknown.append(\n",
-        "                    if False:\n                        unknown.append(\n",
+        "                        if unmarked:\n                            unknown.append(\n",
+        "                        if False:\n                            unknown.append(\n",
         first="m1_never_passes_on_lineage_stripped_truncated_reply",
     ),
     Mutant(

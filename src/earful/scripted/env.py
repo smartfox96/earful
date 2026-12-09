@@ -36,8 +36,7 @@ class VirtualEnv:
     def __enter__(self) -> None:
         self._patches = Patches()
         for key, value in self._defaults.items():
-            if not os.environ.get(key):
-                self._patches.setitem(os.environ, key, value)
+            self._patches.setitem(os.environ, key, value)
 
     def __exit__(self, *_exc: object) -> None:
         self._patches.undo()
