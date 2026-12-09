@@ -71,8 +71,12 @@ class SupportAgent(lk.Agent):
 '''
 
 
-def test_the_test_the_skill_shows_a_coding_assistant_runs_as_written(pytester):
+def test_the_test_the_skill_shows_a_coding_assistant_runs_as_written(pytester, monkeypatch):
     """The skill's search is green on the release used in the walkthrough."""
+    import sys
+
+    for module in ("myapp", "myapp.agent"):
+        monkeypatch.delitem(sys.modules, module, raising=False)
     (shown, *_others) = re.findall(r"```python\n(.*?)```", SKILL.read_text(), flags=re.DOTALL)
     (pytester.path / "myapp").mkdir()
     (pytester.path / "myapp" / "__init__.py").write_text("")
