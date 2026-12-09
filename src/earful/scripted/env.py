@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 
+from .patches import Patches
+
 VIRTUAL_ENV_DEFAULTS: dict[str, str] = {
     "LIVEKIT_API_KEY": "earful-virtual-livekit-api-key",
     "LIVEKIT_API_SECRET": "earful-virtual-livekit-api-secret-key-000000",
@@ -24,22 +26,21 @@ VIRTUAL_ENV_DEFAULTS: dict[str, str] = {
 
 
 class VirtualEnv:
-    """Context manager supplying dummy provider API keys only when absent from ``os.environ``."""
+    """Context manager supplying dummy provider API keys where ``os.environ`` has none or an
+    empty one. On exit each variable is as it was, absent or empty."""
 
     def __init__(self, extra: dict[str, str] | None = None) -> None:
         self._defaults = {**VIRTUAL_ENV_DEFAULTS, **(extra or {})}
-        self._added: list[str] = []
+        self._patches = Patches()
 
     def __enter__(self) -> None:
+        self._patches = Patches()
         for key, value in self._defaults.items():
             if not os.environ.get(key):
-                os.environ[key] = value
-                self._added.append(key)
+                self._patches.setitem(os.environ, key, value)
 
     def __exit__(self, *_exc: object) -> None:
-        for key in self._added:
-            os.environ.pop(key, None)
-        self._added.clear()
+        self._patches.undo()
 
 
 __all__ = ["VIRTUAL_ENV_DEFAULTS", "VirtualEnv"]

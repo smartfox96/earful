@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .patches import Patches
+
 
 @dataclass(frozen=True)
 class FileTarget:
@@ -37,7 +39,8 @@ class FileTarget:
             raise ValueError(f"cannot load Python module from {path}")
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
-        sys.path.insert(0, str(path.parent))
+        on_path = Patches()
+        on_path.insert(sys.path, 0, str(path.parent))
         try:
             spec.loader.exec_module(module)
             return cls(path, name, getattr(module, name))
@@ -45,7 +48,7 @@ class FileTarget:
             sys.modules.pop(spec.name, None)
             raise ValueError(f"cannot load {reference!r}: {exc}") from exc
         finally:
-            sys.path.remove(str(path.parent))
+            on_path.undo()
 
     def imports(self, directory: Path) -> list[str]:
         if (

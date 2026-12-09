@@ -13,6 +13,7 @@ from .. import __version__
 from ..core import bundle, diff
 from ..core import case as cases
 from ..core.checker.report import RULES
+from ..scripted import patches
 from .commands import _check, _replay, _run, _search
 from .common import REFUSED, Refused, _scenario_path
 from .ops import _crosscheck, _diff, _init, _record, _report
@@ -319,8 +320,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    if argv is None:
-        os.environ.setdefault("LOGURU_LEVEL", "WARNING")
+    with patches.scope():
+        return _main(argv)
+
+
+def _main(argv: Sequence[str] | None) -> int:
+    if argv is None and "LOGURU_LEVEL" not in os.environ:
+        patches.setitem(os.environ, "LOGURU_LEVEL", "WARNING")
     args = _parser().parse_args(argv)
     try:
         if args.run in (_init, _run, _record, _search, _replay, _crosscheck, _diff):

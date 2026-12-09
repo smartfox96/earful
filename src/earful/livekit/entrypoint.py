@@ -12,6 +12,7 @@ from livekit.agents.utils import is_given
 
 from ..core.backend import Effect
 from ..core.timebase import to_us
+from ..scripted import patches
 from ..scripted.case import check_intent_tools
 from ..scripted.ceilings import cancel
 from ..scripted.entrypoint import await_ready, resolve_entrypoint
@@ -29,6 +30,7 @@ from .seams import TranscriptSynchronizer
 from .substitution import (
     ScriptedTurnDetector,
     describe_provider,
+    realtime_turn_handling,
     substitute_agent_providers,
     substitute_session_kwargs,
 )
@@ -37,6 +39,15 @@ from .wiring import NullTextOutput, build_kit, register_sync, session_ports
 from .witness import _tap
 
 _ROOM_START_KWARGS = ("room", "room_options", "room_input_options", "room_output_options")
+
+
+def _route(session: Any, microphone: Any, sync: TranscriptSynchronizer) -> None:
+    """For the run, the application's session hears Earful's microphone and speaks into
+    Earful's sink and transcript, as a room would give it."""
+    if microphone is not None:
+        patches.setattr(session.input, "audio", microphone)
+    patches.setattr(session.output, "audio", sync.audio_output)
+    patches.setattr(session.output, "transcription", sync.text_output)
 
 
 async def start_entrypoint(
@@ -159,29 +170,14 @@ async def _start_entrypoint_body(
                 if opt in kwargs and is_given(kwargs[opt]) and kwargs[opt] is not None:
                     substituted[opt] = describe_provider(kwargs[opt])
             rt_model, rt_sync = _install_realtime()
-            kwargs.pop("turn_detection", None)
-            kwargs["turn_handling"] = {
-                "turn_detection": "realtime_llm",
-                "interruption": lk.InterruptionOptions(
-                    enabled=kwargs.pop("allow_interruptions", True),
-                    mode="vad",
-                    min_duration=kwargs.pop(
-                        "min_interruption_duration", case.min_interruption_duration
-                    ),
-                    false_interruption_timeout=kwargs.pop(
-                        "false_interruption_timeout", case.false_interruption_timeout
-                    ),
-                ),
-            }
+            kwargs["turn_handling"] = realtime_turn_handling(case, kwargs, substituted)
             kwargs["vad"] = None
             kwargs["stt"] = None
             kwargs["llm"] = rt_model
             kwargs["tts"] = None
             kwargs["aec_warmup_duration"] = None
             orig_init(session, *args, **kwargs)
-            session.input.audio = kit.microphone
-            session.output.audio = rt_sync.audio_output
-            session.output.transcription = rt_sync.text_output
+            _route(session, kit.microphone, rt_sync)
             watch_session_events(session, context.raised)
             captured["session"] = session
             return
@@ -193,9 +189,7 @@ async def _start_entrypoint_body(
         kwargs["tts"] = kit.tts
         kwargs["aec_warmup_duration"] = None
         orig_init(session, *args, **kwargs)
-        session.input.audio = kit.microphone
-        session.output.audio = kit.sync.audio_output
-        session.output.transcription = kit.sync.text_output
+        _route(session, kit.microphone, kit.sync)
         watch_session_events(session, context.raised)
         captured["session"] = session
 
@@ -209,8 +203,7 @@ async def _start_entrypoint_body(
             rt_model, rt_sync = _install_realtime()
             interruption = {**session.options.interruption, "mode": "vad"}
             seams.upgrade_session_to_realtime(session, rt_model, interruption)
-            session.output.audio = rt_sync.audio_output
-            session.output.transcription = rt_sync.text_output
+            _route(session, None, rt_sync)
         if any(k == "turn_detection" or k.endswith(".turn_detection") for k in substituted):
             kit.vad.clear_late_eou()
         checked.append(agent)
@@ -233,7 +226,7 @@ async def _start_entrypoint_body(
             turn_detector=turn_detector,
         )
         session.on("close", lambda ev: _finish_closed(seams.close_reason(ev.reason)))
-        watch_session_options(session, ledger, witness, allow_provider_substitution=True)
+        watch_session_options(session, ledger, witness, turn_detector=turn_detector)
         watch_session_say(session, captured.get("rt_tts", kit.tts), kit.handles)
         watch_agent(agent, context.raised, kit.handles)
         active_memory.seed(list(agent.chat_ctx.items))

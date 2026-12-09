@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
-from unittest.mock import patch
 
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -19,6 +18,8 @@ from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
 from pipecat.utils.base_object import BaseObject
 from pipecat.workers.runner import WorkerRunner
 
+from ...scripted import patches
+
 
 @contextmanager
 def invoke_handlers(witness: Callable[[BaseObject, str, Any], Any]) -> Iterator[None]:
@@ -27,7 +28,7 @@ def invoke_handlers(witness: Callable[[BaseObject, str, Any], Any]) -> Iterator[
     async def run(obj: BaseObject, name: str, handler: Any, *args: Any, **kwargs: Any) -> None:
         await invoke(obj, name, witness(obj, name, handler), *args, **kwargs)
 
-    with patch.object(BaseObject, "_run_handler", run):
+    with patches.attribute(BaseObject, "_run_handler", run):
         yield
 
 
@@ -40,7 +41,7 @@ def patch_runner_run(on_run: Callable[..., Awaitable[None]]) -> Iterator[None]:
         await on_run(self, orig_run, worker, auto_end=auto_end)
 
     if PipelineRunner.run is WorkerRunner.run:
-        with patch.object(WorkerRunner, "run", patched_run):
+        with patches.attribute(WorkerRunner, "run", patched_run):
             yield
     else:
         orig_pipeline_run = PipelineRunner.run
@@ -51,8 +52,8 @@ def patch_runner_run(on_run: Callable[..., Awaitable[None]]) -> Iterator[None]:
             await on_run(self, orig_pipeline_run, worker, auto_end=auto_end)
 
         with (
-            patch.object(WorkerRunner, "run", patched_run),
-            patch.object(PipelineRunner, "run", patched_pipeline_run),
+            patches.attribute(WorkerRunner, "run", patched_run),
+            patches.attribute(PipelineRunner, "run", patched_pipeline_run),
         ):
             yield
 
@@ -103,54 +104,65 @@ def worker_rtvis(worker: PipelineWorker) -> list[Any]:
 
 
 def configure_worker(worker: PipelineWorker, *, clock: Any | None, sample_rate: int) -> None:
-    """Attach Earful's clock, disable idle timeout, and match output sample rate."""
+    """For the run: Earful's clock, and the output sample rate the sink plays at."""
     if clock is not None:
-        worker._clock = clock
-    worker._idle_timeout_secs = None
+        patches.setattr(worker, "_clock", clock)
     params = getattr(worker, "_params", None)
     if params is not None:
-        params.audio_out_sample_rate = sample_rate
+        patches.setattr(params, "audio_out_sample_rate", sample_rate)
+
+
+def _holding(pipeline: Pipeline, member: FrameProcessor) -> Pipeline | None:
+    """The ``Pipeline`` whose own list holds ``member``, searched through nested pipelines."""
+    processors = getattr(pipeline, "_processors", None)
+    if not isinstance(processors, list):
+        return None
+    if any(proc is member for proc in processors):
+        return pipeline
+    nested = (_holding(proc, member) for proc in processors if isinstance(proc, Pipeline))
+    return next((found for found in nested if found is not None), None)
+
+
+def _relinked(pipeline: Pipeline, change: Callable[[list[Any]], None]) -> None:
+    """Change ``pipeline``'s processor list for the run and link it again, both ways."""
+    patches.after(pipeline._link_processors)
+    change(pipeline._processors)
+    pipeline._link_processors()  # type: ignore[no-untyped-call]
 
 
 def replace_in_pipeline(pipeline: Pipeline, old: FrameProcessor, new: FrameProcessor) -> bool:
-    """Replace ``old`` with ``new`` anywhere inside ``pipeline`` (including nested pipelines)."""
-    processors = getattr(pipeline, "_processors", None)
-    if not isinstance(processors, list):
+    """Replace ``old`` with ``new`` for the run, in ``pipeline`` or a pipeline nested in it.
+    False when no ``Pipeline`` holds ``old`` in its own list."""
+    holder = _holding(pipeline, old)
+    if holder is None:
         return False
-    for index, proc in enumerate(processors):
-        if proc is old:
-            processors[index] = new
-            pipeline._link_processors()  # type: ignore[no-untyped-call]
-            return True
-        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):
-            return True
-    return False
+    _relinked(holder, lambda items: patches.replace(items, old, new))
+    return True
 
 
 def insert_after_in_pipeline(
     pipeline: Pipeline, anchor: FrameProcessor, new: FrameProcessor
 ) -> bool:
-    """Insert ``new`` immediately after ``anchor`` inside ``pipeline`` (including nested)."""
-    processors = getattr(pipeline, "_processors", None)
-    if not isinstance(processors, list):
+    """Insert ``new`` after ``anchor`` for the run, in ``pipeline`` or one nested in it.
+    False when no ``Pipeline`` holds ``anchor`` in its own list."""
+    holder = _holding(pipeline, anchor)
+    if holder is None:
         return False
-    for index, proc in enumerate(processors):
-        if proc is anchor:
-            processors.insert(index + 1, new)
-            pipeline._link_processors()  # type: ignore[no-untyped-call]
-            return True
-        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):
-            return True
-    return False
+
+    def after_anchor(items: list[Any]) -> None:
+        index = next(n for n, proc in enumerate(items) if proc is anchor)
+        patches.insert(items, index + 1, new)
+
+    _relinked(holder, after_anchor)
+    return True
 
 
 def append_to_pipeline(pipeline: Pipeline, processor: FrameProcessor) -> None:
-    """Insert ``processor`` immediately before ``pipeline``'s sink and relink."""
+    """Insert ``processor`` before ``pipeline``'s sink for the run, and relink."""
     processors = getattr(pipeline, "_processors", None)
     if not isinstance(processors, list) or len(processors) < 2:
         raise ValueError("pipeline has no source/sink list to append to")
-    processors.insert(-1, processor)
-    pipeline._link_processors()  # type: ignore[no-untyped-call]
+    _relinked(pipeline, lambda items: patches.insert(items, len(items) - 1, processor))
 
 
 def copy_event_handlers(
@@ -202,9 +214,16 @@ def virtualize_vad(user: Any) -> tuple[Any | None, float | None, float | None]:
     vad_params = getattr(vad, "params", None)
     start_secs = getattr(vad_params, "start_secs", None)
     stop_secs = getattr(vad_params, "stop_secs", None)
-    params.vad_analyzer = None
-    user._vad_controller = None
+    patches.setattr(params, "vad_analyzer", None)
+    patches.setattr(user, "_vad_controller", None)
     return vad, start_secs, stop_secs
+
+
+def processor_vad(processor: Any) -> tuple[Any | None, float | None, float | None]:
+    """The analyzer a ``VADProcessor`` runs, with its start and stop seconds."""
+    vad = getattr(getattr(processor, "_vad_controller", None), "_vad_analyzer", None)
+    params = getattr(vad, "params", None)
+    return vad, getattr(params, "start_secs", None), getattr(params, "stop_secs", None)
 
 
 def virtualize_turn_completion(user_agg: Any, fallback_speech_timeout: float) -> str | None:
@@ -230,13 +249,14 @@ def virtualize_turn_completion(user_agg: Any, fallback_speech_timeout: float) ->
         remaining.append(
             user_stop.SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=fallback_speech_timeout)
         )
-    strategies.stop = remaining
+    patches.setattr(strategies, "stop", remaining)
     resolve = getattr(controller, "_stop_strategies_of", None)
-    controller._user_turn_stop_strategies = resolve(strategies) if resolve else list(remaining)
+    active_now = resolve(strategies) if resolve else list(remaining)
+    patches.setattr(controller, "_user_turn_stop_strategies", active_now)
     if hasattr(params, "filter_incomplete_user_turns"):
-        params.filter_incomplete_user_turns = False
+        patches.setattr(params, "filter_incomplete_user_turns", False)
     if hasattr(params, "user_turn_completion_config"):
-        params.user_turn_completion_config = None
+        patches.setattr(params, "user_turn_completion_config", None)
     return (
         type(completion).__name__
         if completion is not None
@@ -253,14 +273,14 @@ def turn_analyzer_strategies(user: Any) -> list[TurnAnalyzerUserTurnStopStrategy
 def replace_turn_analyzer(strategy: TurnAnalyzerUserTurnStopStrategy, analyzer: Any) -> Any:
     """Replace ``strategy._turn_analyzer`` with ``analyzer`` and return the previous one."""
     previous = _setting(strategy, "_turn_analyzer")
-    strategy._turn_analyzer = analyzer
+    patches.setattr(strategy, "_turn_analyzer", analyzer)
     return previous
 
 
 def zero_realtime_handoff_delay(user_agg: Any) -> None:
     """Eliminate the default 1.0 s STT p99 wait on realtime handoff flushes."""
     if hasattr(user_agg, "_ttfs_p99_latency"):
-        user_agg._ttfs_p99_latency = 0.0
+        patches.setattr(user_agg, "_ttfs_p99_latency", 0.0)
 
 
 def aggregator_params(obj: object) -> Any:
@@ -298,7 +318,7 @@ def wrap_process_frame(
     make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]],
 ) -> None:
     """Replace ``processor.process_frame`` with a wrapper built around the bound original."""
-    processor.process_frame = make_wrapper(processor.process_frame)  # type: ignore[method-assign]
+    patches.wrap(processor, "process_frame", make_wrapper)
 
 
 def wrap_processor_frames(
@@ -307,5 +327,5 @@ def wrap_processor_frames(
     make_push: Callable[[Callable[..., Any]], Callable[..., Any]],
 ) -> None:
     """Wrap both ``process_frame`` and ``push_frame`` on ``processor``."""
-    processor.process_frame = make_process(processor.process_frame)  # type: ignore[method-assign]
-    processor.push_frame = make_push(processor.push_frame)  # type: ignore[method-assign]
+    patches.wrap(processor, "process_frame", make_process)
+    patches.wrap(processor, "push_frame", make_push)

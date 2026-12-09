@@ -13,6 +13,14 @@ from livekit.agents.voice import agent_activity
 from livekit.agents.voice.speech_handle import SpeechHandle
 
 from earful.livekit import seams
+from earful.scripted import patches
+
+
+@pytest.fixture(autouse=True)
+def _in_a_run():
+    """A seam changes a framework object only inside a run, which undoes it: each test is one."""
+    with patches.scope():
+        yield
 
 
 @pytest.mark.asyncio
@@ -411,3 +419,15 @@ async def test_upgrade_session_installs_model_and_turn_options():
     assert session.options.interruption == interruption
     if hasattr(session, "_turn_detection"):
         assert session._turn_detection == "realtime_llm"
+
+
+def test_room_and_sip_requests_carry_their_fields():
+    deleting = seams.delete_room_request("earful-room")
+    assert seams.request_room(deleting, "other") == "earful-room"
+    moving = seams.sip_transfer_request("earful-room", "caller", "tel:+15550100", True)
+    assert seams.sip_transfer_fields(moving) == {
+        "room": "earful-room",
+        "participant": "caller",
+        "transfer_to": "tel:+15550100",
+    }
+    assert moving.play_dialtone is True

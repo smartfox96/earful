@@ -8,10 +8,10 @@ from contextlib import ExitStack
 from http import HTTPStatus
 from importlib import import_module
 from typing import Any
-from unittest.mock import patch
 from urllib.parse import urlencode
 
 from ..core.backend import BackendTimeout
+from . import patches
 from .http import _Http, _request, _Reset, _Unmatched
 
 
@@ -192,4 +192,4 @@ def patch_aiohttp(stack: ExitStack, http: _Http, mod: Any) -> None:
             response.raise_for_status()
         return response
 
-    stack.enter_context(patch.object(mod.ClientSession, "_request", handle))
+    stack.enter_context(patches.attribute(mod.ClientSession, "_request", handle))

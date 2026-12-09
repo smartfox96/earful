@@ -8,7 +8,8 @@ import errno
 import socket
 from collections.abc import Callable, Iterator
 from typing import Any
-from unittest.mock import patch
+
+from . import patches
 
 _ALLOW_LIVE_SOCKETS = contextvars.ContextVar[bool]("allow_live_sockets", default=False)
 
@@ -61,8 +62,8 @@ def sockets_guarded(on_violation: Callable[[str], None]) -> Iterator[None]:
         return sendto(sock, data, *args)
 
     with (
-        patch.object(socket.socket, "connect", guarded_connect),
-        patch.object(socket.socket, "connect_ex", guarded_connect_ex),
-        patch.object(socket.socket, "sendto", guarded_sendto),
+        patches.attribute(socket.socket, "connect", guarded_connect),
+        patches.attribute(socket.socket, "connect_ex", guarded_connect_ex),
+        patches.attribute(socket.socket, "sendto", guarded_sendto),
     ):
         yield

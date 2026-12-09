@@ -259,12 +259,12 @@ def build(
     if errors:
         raise CaseRefused("not an earful.case/1 document: " + "; ".join(errors))
     _check_settings(data["settings"], times, plain)
-    case = (make or resolve(data["scenario"]))()
-    if not isinstance(case, case_type):
+    made = (make or resolve(data["scenario"]))()
+    if not isinstance(made, case_type):
         raise CaseRefused(
-            f"scenario {data['scenario']!r} returned {type(case).__name__}, not a Case"
+            f"scenario {data['scenario']!r} returned {type(made).__name__}, not a Case"
         )
-    case = copy.copy(case)
+    case = copy.copy(made)
     case.speeches = [
         UserSpeech(
             start=to_seconds(speech["start_us"]),

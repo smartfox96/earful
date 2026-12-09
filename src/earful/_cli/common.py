@@ -21,6 +21,7 @@ from ..core.ledger import read_jsonl
 from ..core.outcome import reports_outcome
 from ..core.predicate import Predicate
 from ..core.search import CaseRefused
+from ..scripted import patches
 
 OK, BROKEN, REFUSED, NO_VERDICT = 0, 1, 2, 3
 _PACKAGE = Path(__file__).resolve().parents[1]
@@ -44,7 +45,7 @@ def _scenario_path() -> None:
     # The installed script would not otherwise find a scenario's module in this directory.
     here = os.getcwd()
     if here not in sys.path:
-        sys.path.insert(0, here)
+        patches.insert(sys.path, 0, here)
 
 
 def _outside(exc: BaseException) -> str | None:

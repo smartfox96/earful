@@ -9,7 +9,8 @@ import random
 import threading
 from collections.abc import Callable, Iterator
 from typing import Any
-from unittest import mock
+
+from . import patches
 
 # The kind of work a VirtualTimeLoop counts for a thread started from it.
 STARTED = "threads started"
@@ -77,7 +78,7 @@ def threads_counted(*, ignore_daemon: bool = False) -> Iterator[None]:
     # threading keeps its own reference to these, so a Thread is not counted twice.
     raw = [name for name in _RAW_STARTS if hasattr(_thread, name)]
     with contextlib.ExitStack() as patched:
-        patched.enter_context(mock.patch.object(threading.Thread, "start", start))
+        patched.enter_context(patches.attribute(threading.Thread, "start", start))
         for name in raw:
-            patched.enter_context(mock.patch.object(_thread, name, counted(getattr(_thread, name))))
+            patched.enter_context(patches.attribute(_thread, name, counted(getattr(_thread, name))))
         yield

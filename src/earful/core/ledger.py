@@ -89,10 +89,9 @@ def json_value(value: Any, _within: frozenset[int] = frozenset()) -> Any:
     if isinstance(value, (list, tuple)):
         return [json_value(v, within) for v in value]
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        try:
-            return json_value(dataclasses.asdict(value), within)
-        except RecursionError:
-            return unrepresentable
+        # Field by field: ``asdict`` deep-copies each value, and a lock cannot be copied.
+        fields = dataclasses.fields(value)
+        return {f.name: json_value(getattr(value, f.name), within) for f in fields}
     dump = getattr(value, "model_dump", None)  # pydantic models
     if callable(dump):
         try:

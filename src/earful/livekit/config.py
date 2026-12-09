@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 from typing import Any
 
 import livekit.agents as lk
@@ -14,6 +15,7 @@ from ..core.timebase import to_us
 from ..scripted.header import declarations
 from . import seams, tools
 from .case import Case
+from .substitution import describe_provider
 
 
 def _session_kwargs(case: Case) -> dict[str, Any]:
@@ -80,34 +82,41 @@ def _effective_session(session: lk.AgentSession[Any]) -> dict[str, int | bool | 
 def watch_session_options(
     session: lk.AgentSession[Any],
     ledger: Ledger,
-    witness: Any,
+    witness: tools.ToolWitness,
     *,
-    allow_provider_substitution: bool = False,
+    turn_detector: Any = None,
 ) -> None:
-    """Record runtime ``session.update_options`` changes and refuse unsupported modes."""
+    """Record runtime ``session.update_options`` changes and refuse unsupported modes. With
+    ``turn_detector`` a detector the application sets is replaced by it, and the event says
+    so; without, it is refused."""
     active = _effective_session(session)
 
-    def _make_update(orig_update: Any) -> Any:
-        def _update_options(*args: Any, **kwargs: Any) -> Any:
-            td = kwargs.get("turn_detection", seams.NOT_GIVEN)
-            if is_given(td) and (
-                td == "manual" or (not allow_provider_substitution and td not in (None, "vad"))
-            ):
+    def _update_options(orig_update: Any, *args: Any, **kwargs: Any) -> Any:
+        td = kwargs.get("turn_detection", seams.NOT_GIVEN)
+        substituted: dict[str, str] = {}
+        if is_given(td) and td not in (None, "vad") and td is not turn_detector:
+            if td == "manual" or turn_detector is None:
                 if witness.refusal is None:
                     witness.refusal = (
-                        f"session.update_options(turn_detection={td!r}): Earful scripts the VAD, "
-                        "and runs only the framework's default on it (None or 'vad')"
+                        f"session.update_options(turn_detection={td!r}): Earful scripts the "
+                        "VAD, and runs only the framework's default on it (None or 'vad')"
                     )
                 return None
-            result = orig_update(*args, **kwargs)
-            now = _effective_session(session)
-            changed = {k: v for k, v in now.items() if active.get(k) != v}
-            active.update(now)
-            if changed and ledger.events:
-                ledger.append("application", "app.config_changed", what="options", session=changed)
-            return result
+            substituted["turn_detection"] = describe_provider(td)
+            kwargs["turn_detection"] = turn_detector
+        result = orig_update(*args, **kwargs)
+        now = _effective_session(session)
+        changed = {k: v for k, v in now.items() if active.get(k) != v}
+        active.update(now)
+        if (changed or substituted) and ledger.events:
+            extra = {"substituted": substituted} if substituted else {}
+            ledger.append(
+                "application", "app.config_changed", what="options", session=changed, **extra
+            )
+        return result
 
-        return _update_options
+    def _make_update(orig_update: Any) -> Any:
+        return functools.partial(_update_options, orig_update)
 
     seams.wrap_session_update_options(session, _make_update)
 
@@ -133,6 +142,21 @@ def watch_session_options(
 def _effects(case: Case, tools_found: dict[str, Effect | None]) -> dict[str, Effect]:
     at_the_tool = {name: found for name, found in tools_found.items() if found is not None}
     return {**at_the_tool, **case.effects}
+
+
+def _extra_options(case: Case, session: lk.AgentSession[Any] | None) -> dict[str, Any]:
+    """The switches off, and the further options: as the application's session holds them,
+    or as the case gives them to the session Earful builds."""
+    if session is not None:
+        held = _effective_session(session)
+        return {name: held[name] for name in _switches(case) if held[name] is False}
+    return {
+        **{name: off for name, off in _switches(case).items() if not off},
+        **{
+            name: tools.json_value(case.session_kwargs[name])
+            for name in sorted(case.session_kwargs)
+        },
+    }
 
 
 def _header(
@@ -172,13 +196,7 @@ def _header(
             # A turn ends once the VAD's silence and the endpointing delay have both passed.
             "turn_end_delay_us": max(to_us(case.vad_min_silence), min_ep),
             "turn_detection": turn_det,
-            "extra_options": {
-                **{name: off for name, off in _switches(case).items() if not off},
-                **{
-                    name: tools.json_value(case.session_kwargs[name])
-                    for name in sorted(case.session_kwargs)
-                },
-            },
+            "extra_options": _extra_options(case, session),
         },
         "providers": {
             "vad": {

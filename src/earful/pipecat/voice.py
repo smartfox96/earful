@@ -26,6 +26,7 @@ from ..scripted.model import Replies
 from ..scripted.parties.activity import Activity
 from ..scripted.parties.voice import Synthesis, VoicePacer
 from ..scripted.voice import SHORTEST, StampTable
+from . import seams
 from .memory import CALL
 
 SAMPLE_RATE = 24000
@@ -92,6 +93,11 @@ class StampedTTS(TTSService):
         if isinstance(call, int):
             self._bound[context_id] = call
         await super().on_turn_context_created(context_id)
+
+    def give_word_times(self) -> None:
+        """Say when each word starts, as the application's voice does."""
+        self._word_timestamps = True
+        seams.give_word_times(self)
 
     def spoken_for(self, context_id: str | None) -> tuple[int | None, int | None]:
         """The model call, or the direct utterance, a voice context speaks."""

@@ -75,12 +75,20 @@ async def _session(
             "or Case(scripted_turns=True) for silence-based turn detection."
         )
     ledger, harness_errors = context.ledger, context.errors
+    closed: asyncio.Future[Ended] = asyncio.get_running_loop().create_future()
+
+    def end(reason: str) -> None:
+        kit.microphone.close()
+        if not closed.done():
+            closed.set_result(Ended(ledger.now_us(), reason))
+
     vctx = VirtualJobContext(
         room_name=case.room_name,
         job_metadata=case.job_metadata,
         participant_identity=case.participant_identity,
         participant_attributes=case.participant_attributes,
         ledger=ledger,
+        on_close=end,
     )
     stack.enter_context(seams.bind_job_context(vctx))
     kit = build_kit(case, context, stack)
@@ -118,12 +126,9 @@ async def _session(
             )
 
     checked = [agent]
-    closed: asyncio.Future[Ended] = asyncio.get_running_loop().create_future()
 
     def on_close(event: Any) -> None:
-        kit.microphone.close()
-        if not closed.done():
-            closed.set_result(Ended(ledger.now_us(), seams.close_reason(event.reason)))
+        end(seams.close_reason(event.reason))
 
     context.raised.tool_errors = witness.exceptions
     context.raised.control = (lk.StopResponse,)
@@ -156,6 +161,7 @@ async def _session(
         await session.start(agent)
 
     async def check_tools_after_close() -> None:
+        await vctx.run_shutdown_callbacks()  # as the job's end runs them for an entrypoint
         if not harness_errors:
             available = set(found)
             for active in checked:

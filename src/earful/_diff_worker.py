@@ -19,6 +19,7 @@ from .core import case as cases
 from .core.diff import DiffResult, diff_runs
 from .core.search import DEFAULT_VARIABLES, OFFSETS_US, WAIT_US, CaseRefused, Run
 from .core.search.random_search import check_samples
+from .scripted import patches
 
 
 def _framework_info(adapter: Any) -> dict[str, Any]:
@@ -32,12 +33,17 @@ def _framework_info(adapter: Any) -> dict[str, Any]:
 
 def _serve(reference: str, seed: int) -> None:
     """Worker loop: read case JSON lines on stdin, write ledger JSON lines on stdout."""
+    with patches.scope():
+        _serve_cases(reference, seed)
+
+
+def _serve_cases(reference: str, seed: int) -> None:
     protocol_out = sys.stdout
     with contextlib.redirect_stdout(sys.stderr):
-        logging.getLogger("livekit").propagate = False
+        patches.setattr(logging.getLogger("livekit"), "propagate", False)
         here = os.getcwd()
         if here not in sys.path:
-            sys.path.insert(0, here)
+            patches.insert(sys.path, 0, here)
         from . import _adapters
 
         adapter, source = _adapters.select(reference)

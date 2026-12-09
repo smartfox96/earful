@@ -8,12 +8,32 @@ import contextlib
 import inspect
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 from ..core.ledger import Ledger
+from ..core.search import CaseRefused
+from ..core.witnessing import harness_error
 from ..scripted.env import VIRTUAL_ENV_DEFAULTS, VirtualEnv
 from ..scripted.kernel.ports import Ended
 from . import seams
+
+
+class NotModelled(CaseRefused, AttributeError):
+    """A member of a LiveKit class that Earful's stand-in for it does not model."""
+
+
+class _StandIn:
+    """A stand-in for a LiveKit class. A public member it does not model is not there as it
+    would be in a deployment: reading one makes the run invalid and names the member."""
+
+    _models: ClassVar[str]
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        message = f"{self._models}.{name} is not modelled"
+        harness_error(message)
+        raise NotModelled(message)
 
 
 @dataclass
@@ -27,8 +47,10 @@ class _VirtualTrackPublication:
 
 
 @dataclass
-class VirtualParticipant:
+class VirtualParticipant(_StandIn):
     """In-memory stand-in for a LiveKit local or remote participant."""
+
+    _models = "RemoteParticipant"
 
     identity: str
     sid: str
@@ -124,8 +146,10 @@ class VirtualParticipant:
         self.name = name
 
 
-class VirtualRoom:
+class VirtualRoom(_StandIn):
     """Deterministic in-memory LiveKit Room with event emitter, participants, and capture logs."""
+
+    _models = "Room"
 
     def __init__(
         self,
@@ -155,7 +179,7 @@ class VirtualRoom:
             attributes=dict(participant_attributes or {}),
             _room=self,
         )
-        self.remote_participants: dict[str, VirtualParticipant] = {caller.sid: caller}
+        self.remote_participants: dict[str, VirtualParticipant] = {caller.identity: caller}
 
     @property
     def connection_state(self) -> int:
@@ -201,13 +225,13 @@ class VirtualRoom:
         for fn in list(self._handlers.get(event, ())):
             fn(*args)
 
-    async def disconnect(self) -> None:
+    async def disconnect(self, *, reason: Any = "CLIENT_INITIATED") -> None:
         if not self._connected:
             return
         self._connected = False
         if self._ledger is not None and self._ledger.events:
             self._ledger.append("framework", "fw.room_disconnected", room=self.name)
-        self.emit("disconnected", "CLIENT_INITIATED")
+        self.emit("disconnected", reason)
         if self._on_close is not None:
             self._on_close("room_disconnected")
 
@@ -306,8 +330,10 @@ class _VirtualProc:
     userdata: dict[str, Any] = field(default_factory=dict)
 
 
-class VirtualJobContext:
+class VirtualJobContext(_StandIn):
     """Deterministic in-memory stand-in for ``livekit.agents.JobContext``."""
+
+    _models = "JobContext"
 
     def __init__(
         self,
@@ -363,11 +389,23 @@ class VirtualJobContext:
     async def connect(self, *_args: Any, **_kwargs: Any) -> None:
         self.room.set_connected(True)
 
-    async def wait_for_participant(self, *, identity: str | None = None) -> VirtualParticipant:
+    async def wait_for_participant(
+        self, *, identity: str | None = None, kind: Any = None
+    ) -> VirtualParticipant:
+        kinds = None if kind is None else set(kind if isinstance(kind, list) else [kind])
         for participant in self.room.remote_participants.values():
-            if identity is None or participant.identity == identity:
+            if (identity is None or participant.identity == identity) and (
+                kinds is None or participant.kind in kinds
+            ):
                 return participant
-        raise RuntimeError(f"no virtual participant with identity {identity!r}")
+        raise RuntimeError(f"no virtual participant with identity {identity!r} and kind {kind!r}")
+
+    def transfer_sip_participant(
+        self, participant: Any, transfer_to: str, play_dialtone: bool = False
+    ) -> asyncio.Task[None]:
+        identity = participant if isinstance(participant, str) else participant.identity
+        request = seams.sip_transfer_request(self.room.name, identity, transfer_to, play_dialtone)
+        return asyncio.ensure_future(self.api.sip.transfer_sip_participant(request))
 
     def add_shutdown_callback(self, callback: Callable[..., Any]) -> None:
         self._shutdown_callbacks.append(callback)
@@ -378,8 +416,10 @@ class VirtualJobContext:
         if self._on_close is not None:
             self._on_close(reason or "job_shutdown")
 
-    async def delete_room(self) -> None:
-        await self.api.room.delete_room()
+    def delete_room(self, room_name: str | None = None) -> asyncio.Task[None]:
+        """As LiveKit's: the deletion runs whether or not the caller awaits it."""
+        request = seams.delete_room_request(room_name or self.room.name)
+        return asyncio.ensure_future(self.api.room.delete_room(request))
 
     async def run_shutdown_callbacks(self, reason: str = "") -> None:
         for cb in list(self._shutdown_callbacks):

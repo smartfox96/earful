@@ -14,6 +14,7 @@ from livekit.agents import utils
 
 from ..core.ledger import Ledger
 from ..core.timebase import to_seconds, to_us
+from ..scripted import patches
 from ..scripted.model import Replies
 from ..scripted.parties.activity import Activity
 from ..scripted.parties.voice import TTS_CHUNK_MS, VoicePacer
@@ -302,7 +303,8 @@ def watch_session_say(session: Any, tts: StampedTTS, handles: Handles) -> None:
                     async for frame in src:
                         rec.sample_rate = frame.sample_rate
                         rec.total_samples += frame.samples_per_channel
-                        frame.userdata[SUPPLIED_AUDIO_KEY] = (utterance, frame.samples_per_channel)
+                        tag = (utterance, frame.samples_per_channel)
+                        patches.setitem(frame.userdata, SUPPLIED_AUDIO_KEY, tag)
                         yield frame
                     rec.exhausted = True
                 finally:

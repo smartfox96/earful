@@ -12,7 +12,8 @@ import uuid
 from collections.abc import Callable, Iterator
 from types import ModuleType
 from typing import Any
-from unittest import mock
+
+from . import patches
 
 _REAL_DATE = datetime.date
 _REAL_DATETIME = datetime.datetime
@@ -37,7 +38,7 @@ vars(_SCHEMA_CALENDAR).update(vars(datetime))
 def _schema_calendar() -> Iterator[None]:
     generator = sys.modules.get(_SCHEMA_GENERATOR)
     if generator is not None:
-        with mock.patch.object(generator, "datetime", _SCHEMA_CALENDAR):
+        with patches.attribute(generator, "datetime", _SCHEMA_CALENDAR):
             yield
         return
 
@@ -51,7 +52,7 @@ def _schema_calendar() -> Iterator[None]:
         return original_import(name, globals, locals, fromlist, level)
 
     try:
-        with mock.patch.object(builtins, "__import__", load):
+        with patches.attribute(builtins, "__import__", load):
             yield
     finally:
         generator = sys.modules.get(_SCHEMA_GENERATOR)
@@ -154,7 +155,7 @@ def _rebind_module_globals(
         for attr, value in list(vars(mod).items()):
             for real, virtual in replacements:
                 if value is real:
-                    stack.enter_context(mock.patch.object(mod, attr, virtual))
+                    stack.enter_context(patches.attribute(mod, attr, virtual))
                     break
 
 
@@ -208,13 +209,13 @@ def patch_entropy(
         with contextlib.ExitStack() as stack:
             if patch_datetime:
                 stack.enter_context(_schema_calendar())
-                stack.enter_context(mock.patch.object(datetime, "datetime", _VirtualDatetime))
-                stack.enter_context(mock.patch.object(datetime, "date", _VirtualDate))
+                stack.enter_context(patches.attribute(datetime, "datetime", _VirtualDatetime))
+                stack.enter_context(patches.attribute(datetime, "date", _VirtualDate))
             if seed is not None:
-                stack.enter_context(mock.patch.object(uuid, "uuid4", _virtual_uuid4))
-                stack.enter_context(mock.patch.object(secrets, "choice", _virtual_choice))
-                stack.enter_context(mock.patch.object(secrets, "token_bytes", _virtual_token_bytes))
-                stack.enter_context(mock.patch.object(secrets, "token_hex", _virtual_token_hex))
+                stack.enter_context(patches.attribute(uuid, "uuid4", _virtual_uuid4))
+                stack.enter_context(patches.attribute(secrets, "choice", _virtual_choice))
+                stack.enter_context(patches.attribute(secrets, "token_bytes", _virtual_token_bytes))
+                stack.enter_context(patches.attribute(secrets, "token_hex", _virtual_token_hex))
             if replacements:
                 _rebind_module_globals(stack, replacements)
             yield

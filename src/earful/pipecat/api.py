@@ -9,25 +9,19 @@ from typing import Any
 from loguru import logger
 
 from ..core import case as cases
+from ..scripted import patches
 from ..scripted.api import AdapterAPI, WorkersUnavailable, function
-from . import scenario
+from . import scenario, seams
 from .harness import Case, RunResult, run_case
-
-_quiet = 0  # searches under way in this process
 
 
 @contextlib.contextmanager
 def _quiet_framework() -> Iterator[None]:
     # A search makes hundreds of runs, and Pipecat logs every frame it handles.
-    global _quiet
-    _quiet += 1
-    logger.disable("pipecat")
-    try:
+    with patches.scope():
+        seams.keep_log_activation(logger)
+        logger.disable("pipecat")
         yield
-    finally:
-        _quiet -= 1
-        if not _quiet:
-            logger.enable("pipecat")
 
 
 # At module level so that it can be sent to a worker process.

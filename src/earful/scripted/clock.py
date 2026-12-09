@@ -15,9 +15,8 @@ import weakref
 from collections.abc import Callable, Coroutine, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar
-from unittest import mock
 
-from . import ceilings
+from . import ceilings, patches
 from .ceilings import _AutojumpSelector, finish
 from .entropy import patch_entropy
 from .guards import STARTED, alone, threads_counted
@@ -340,26 +339,24 @@ def patch_report() -> ClockPatchReport:
     return _REPORT
 
 
-def _point_factories(model: type[BaseModel], at: Mapping[Any, Any]) -> None:
+def _point_factories(own: patches.Patches, model: type[BaseModel]) -> None:
     # model_construct builds a default from the field itself, without the validator.
     for info in model.__pydantic_fields__.values():
-        if info.default_factory in at:
-            info.default_factory = at[info.default_factory]
+        if info.default_factory in _VIRTUAL_FOR:
+            own.setattr(info, "default_factory", _VIRTUAL_FOR[info.default_factory])
 
 
 @contextlib.contextmanager
 def _patched_model_clocks() -> Iterator[None]:
     _patch_new_models()
-    real_for = {virtual: real for real, virtual in _VIRTUAL_FOR.items()}
+    own = patches.Patches()
     try:
         for model, (patched, _original) in _PATCHED.items():
-            model.__pydantic_validator__ = patched
-            _point_factories(model, _VIRTUAL_FOR)
+            own.setattr(model, "__pydantic_validator__", patched)
+            _point_factories(own, model)
         yield
     finally:
-        for model, (_patched, original) in _PATCHED.items():
-            model.__pydantic_validator__ = original
-            _point_factories(model, real_for)
+        own.undo()
 
 
 def _virtual_wall_ts() -> float | None:
@@ -373,7 +370,7 @@ def virtual_wall_clock(*, seed: int | None = None) -> Iterator[ClockPatchReport]
     running VirtualTimeLoop for the duration of the block."""
     with contextlib.ExitStack() as stack:
         for name, virtual in VIRTUAL_READS.items():
-            stack.enter_context(mock.patch.object(time, name, virtual))
+            stack.enter_context(patches.attribute(time, name, virtual))
         stack.enter_context(patch_entropy(_virtual_wall_ts, seed=seed))
         try:
             from opentelemetry.sdk import trace as otel_sdk_trace
@@ -381,7 +378,7 @@ def virtual_wall_clock(*, seed: int | None = None) -> Iterator[ClockPatchReport]
             if hasattr(otel_sdk_trace, "time_ns"):
                 # A span reads the clock as it starts and ends, and tracing may be off.
                 spans = _reading_without_a_step(_now_ns)
-                stack.enter_context(mock.patch.object(otel_sdk_trace, "time_ns", spans))
+                stack.enter_context(patches.attribute(otel_sdk_trace, "time_ns", spans))
                 _REPORT.otel_patched = True
         except ImportError:
             pass
@@ -410,7 +407,7 @@ def _logging_off_the_clock() -> Iterator[None]:
     handle = _reading_without_a_step(logging.Logger.handle)
     logging.setLogRecordFactory(_reading_without_a_step(make))
     try:
-        with mock.patch.object(logging.Logger, "handle", handle):
+        with patches.attribute(logging.Logger, "handle", handle):
             yield
     finally:
         logging.setLogRecordFactory(make)

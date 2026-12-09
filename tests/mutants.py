@@ -391,8 +391,8 @@ MUTANTS = [
     Mutant(
         "case: replay overwrites factory defaults",
         "src/earful/scripted/scenario.py",
-        "case = copy.copy(case)",
-        "pass",
+        "case = copy.copy(made)",
+        "case = made",
         first="rebuilding_a_saved_case_preserves",
     ),
     Mutant(
@@ -468,7 +468,7 @@ MUTANTS = [
     Mutant(
         "cli: framework debug messages reach the terminal",
         "src/earful/_cli/parser.py",
-        'os.environ.setdefault("LOGURU_LEVEL", "WARNING")',
+        'patches.setitem(os.environ, "LOGURU_LEVEL", "WARNING")',
         "pass",
         first="the_command_writes_none_of_pipecats_debug_log",
     ),
@@ -2727,15 +2727,15 @@ MUTANTS = [
     Mutant(
         "clock: a default built without validation reads the real clock",
         "src/earful/scripted/clock.py",
-        "            _point_factories(model, _VIRTUAL_FOR)\n",
+        "            _point_factories(own, model)\n",
         "",
         first="built_without_validation",
     ),
     Mutant(
         "clock: a field keeps the virtual clock after the run",
         "src/earful/scripted/clock.py",
-        "            _point_factories(model, real_for)\n",
-        "",
+        "        own.undo()\n",
+        "        pass\n",
         first="built_without_validation",
     ),
     Mutant(
@@ -2755,7 +2755,7 @@ MUTANTS = [
     Mutant(
         "clock: a logging handler that reads the clock moves it on",
         "src/earful/scripted/clock.py",
-        '        with mock.patch.object(logging.Logger, "handle", handle):\n',
+        '        with patches.attribute(logging.Logger, "handle", handle):\n',
         "        if True:\n",
         first="logging_handler_that_reads_the_clock",
     ),
@@ -3384,7 +3384,7 @@ MUTANTS = [
     Mutant(
         "adapter: a scenario that returns no Case is run",
         "src/earful/scripted/scenario.py",
-        "    if not isinstance(case, case_type):\n",
+        "    if not isinstance(made, case_type):\n",
         "    if False:\n",
         first="not_a_scenario_is_refused",
     ),
@@ -4253,8 +4253,8 @@ MUTANTS = [
     Mutant(
         "api: a search lets the framework's log records through",
         "src/earful/livekit/api.py",
-        "    logger.propagate = False\n",
-        "    pass\n",
+        '    with patches.attribute(logging.getLogger("livekit"), "propagate", False):\n',
+        "    if True:\n",
         first="does_not_fill_the_log",
     ),
     Mutant(
@@ -4733,7 +4733,7 @@ MUTANTS = [
     Mutant(
         "pipecat: a direct function is not witnessed",
         "src/earful/pipecat/tools.py",
-        "            item.handler.function = witness.wrap(item.handler.function, direct=True)\n",
+        '            patches.wrap(item.handler, "function", lambda fn: witness.wrap(fn, direct=True))\n',
         "            pass\n",
         first="witnesses_a_tool_however_it_is_registered",
     ),
@@ -4768,15 +4768,15 @@ MUTANTS = [
     Mutant(
         "pipecat: a search prints what the framework logs",
         "src/earful/pipecat/api.py",
-        '    logger.disable("pipecat")\n',
-        "",
+        '        logger.disable("pipecat")\n',
+        "        pass\n",
         first="pipecat_search_is_quiet",
     ),
     Mutant(
         "pipecat: the framework stays quiet after a search",
         "src/earful/pipecat/api.py",
-        '            logger.enable("pipecat")\n',
-        "            pass\n",
+        "        seams.keep_log_activation(logger)\n",
+        "        pass\n",
         first="pipecat_search_is_quiet",
     ),
     Mutant(
@@ -4943,7 +4943,7 @@ MUTANTS = [
     Mutant(
         "tools: a tool the session gives every agent is not witnessed",
         "src/earful/livekit/tools.py",
-        "    session.tools[:] = [witness_tool(t) for t in originals]\n",
+        "    patches.replace_items(session.tools, [witness_tool(t) for t in originals])\n",
         "",
         first="session_gives_every_agent",
     ),
@@ -5576,7 +5576,7 @@ MUTANTS = [
     Mutant(
         "livekit options: the header does not say an option is off",
         "src/earful/livekit/config.py",
-        "                **{name: off for name, off in _switches(case).items() if not off},\n",
+        "        **{name: off for name, off in _switches(case).items() if not off},\n",
         "",
         first="turns_interruptions_off or preemptive_generation_off",
     ),
@@ -6973,8 +6973,8 @@ MUTANTS = [
     Mutant(
         "pipecat container: virtualize_pipeline drops TTS text transformers",
         "src/earful/pipecat/container.py",
-        "            for text_type, transform in seams.tts_text_transforms(primary_tts):\n                voice.add_text_transformer(transform, text_type)\n",
-        "            for _text_type, _transform in ():\n                pass\n",
+        "    for text_type, transform in seams.tts_text_transforms(app_tts):\n        voice.add_text_transformer(transform, text_type)\n",
+        "    for _text_type, _transform in ():\n        pass\n",
         first="custom_processor_rtvi_greeting_and_tts_text_transformer",
     ),
     Mutant(
@@ -6987,7 +6987,7 @@ MUTANTS = [
     Mutant(
         "pipecat container: _forward_llm omits forwarding register_function",
         "src/earful/pipecat/seams/services.py",
-        "    app_llm.register_function = target_llm.register_function  # type: ignore[method-assign]\n",
+        "    _forward(app_llm, target_llm, LLMService)\n",
         "    pass\n",
         first="dynamic_multinode_flow_registers_tools_after_startup",
     ),
@@ -7120,8 +7120,8 @@ MUTANTS = [
     Mutant(
         "pipecat tools: tool.raised keeps memory addresses",
         "src/earful/pipecat/tools.py",
-        "                message=without_addresses(str(exc)),\n",
-        "                message=str(exc),\n",
+        "            message=without_addresses(str(exc)),\n",
+        "            message=str(exc),\n",
         first="tool_raised_with_object_address",
     ),
     Mutant(
@@ -7176,8 +7176,8 @@ MUTANTS = [
     Mutant(
         "livekit config: entrypoint allows mid-run turn_detection='manual'",
         "src/earful/livekit/config.py",
-        '            td == "manual" or (not allow_provider_substitution and td not in (None, "vad"))\n',
-        '            not allow_provider_substitution and td not in (None, "vad")\n',
+        '            if td == "manual" or turn_detector is None:\n',
+        "            if turn_detector is None:\n",
         first="manual_turn_detection_is_refused_in_entrypoint",
     ),
     Mutant(
@@ -8010,29 +8010,29 @@ MUTANTS = [
     Mutant(
         "pipecat/seams/pipeline: replace_in_pipeline return False",
         "src/earful/pipecat/seams/pipeline.py",
-        "            pipeline._link_processors()  # type: ignore[no-untyped-call]\n            return True\n        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):\n",
-        "            pipeline._link_processors()  # type: ignore[no-untyped-call]\n            return False\n        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):\n",
+        "    _relinked(holder, lambda items: patches.replace(items, old, new))\n    return True\n",
+        "    _relinked(holder, lambda items: patches.replace(items, old, new))\n    return False\n",
         first="pipeline_and_worker_mutation_seams",
     ),
     Mutant(
         "pipecat/seams/pipeline: replace_in_pipeline return False (2)",
         "src/earful/pipecat/seams/pipeline.py",
-        "        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):\n            return True\n    return False\n",
-        "        if isinstance(proc, Pipeline) and replace_in_pipeline(proc, old, new):\n            return False\n    return False\n",
+        "    nested = (_holding(proc, member) for proc in processors if isinstance(proc, Pipeline))\n    return next((found for found in nested if found is not None), None)\n",
+        "    return None\n",
         first="pipeline_and_worker_mutation_seams",
     ),
     Mutant(
         "pipecat/seams/pipeline: insert_after_in_pipeline return False",
         "src/earful/pipecat/seams/pipeline.py",
-        "            pipeline._link_processors()  # type: ignore[no-untyped-call]\n            return True\n        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):\n",
-        "            pipeline._link_processors()  # type: ignore[no-untyped-call]\n            return False\n        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):\n",
+        "    _relinked(holder, after_anchor)\n    return True\n",
+        "    _relinked(holder, after_anchor)\n    return False\n",
         first="pipeline_and_worker_mutation_seams",
     ),
     Mutant(
         "pipecat/seams/pipeline: insert_after_in_pipeline return False (2)",
         "src/earful/pipecat/seams/pipeline.py",
-        "        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):\n            return True\n    return False\n",
-        "        if isinstance(proc, Pipeline) and insert_after_in_pipeline(proc, anchor, new):\n            return False\n    return False\n",
+        "    if holder is None:\n        return False\n\n    def after_anchor",
+        "    if holder is not None:\n        return False\n\n    def after_anchor",
         first="pipeline_and_worker_mutation_seams",
     ),
     Mutant(
@@ -8059,8 +8059,8 @@ MUTANTS = [
     Mutant(
         "pipecat/seams/pipeline: replace_in_pipeline reverse proc is old",
         "src/earful/pipecat/seams/pipeline.py",
-        "        if proc is old:\n",
-        "        if not (proc is old):\n",
+        "    if any(proc is member for proc in processors):\n",
+        "    if not any(proc is member for proc in processors):\n",
         first="entrypoint_accepts_module_function_string_and_runner_args_body",
     ),
     Mutant(
@@ -8087,15 +8087,15 @@ MUTANTS = [
     Mutant(
         "pipecat/seams/services: copy_llm_functions reverse name in src_cancel",
         "src/earful/pipecat/seams/services.py",
-        "        if name in src_cancel:\n",
-        "        if not (name in src_cancel):\n",
+        "        if name not in cancel:\n",
+        "        if name in cancel:\n",
         first="llm_service_private_function_registry_and_extensions",
     ),
     Mutant(
         "pipecat/seams/services: wrap_tool_registration reverse callable(orig_unreg)",
         "src/earful/pipecat/seams/services.py",
-        "    if callable(orig_unreg):\n",
-        "    if not (callable(orig_unreg)):\n",
+        "        if callable(getattr(service, name, None)):\n",
+        "        if not callable(getattr(service, name, None)):\n",
         first="service_forwarding_and_tool_registration",
     ),
     Mutant(
@@ -8255,14 +8255,14 @@ MUTANTS = [
     Mutant(
         "livekit/container: VirtualJobContext.wait_for_participant reverse identity is None or participant.identity == identity",
         "src/earful/livekit/container.py",
-        "            if identity is None or participant.identity == identity:\n",
-        "            if not (identity is None or participant.identity == identity):\n",
+        "            if (identity is None or participant.identity == identity) and (\n",
+        "            if not (identity is None or participant.identity == identity) and (\n",
         first="outbound_sip_entrypoint_uses_job_context_tool_wait_and_deletes_room",
     ),
     Mutant(
         "livekit/container: VirtualRoom construction drop self.remote_participants",
         "src/earful/livekit/container.py",
-        "        self.remote_participants: dict[str, VirtualParticipant] = {caller.sid: caller}\n",
+        "        self.remote_participants: dict[str, VirtualParticipant] = {caller.identity: caller}\n",
         "        self.remote_participants: dict[str, VirtualParticipant] = None\n",
         first="outbound_sip_entrypoint_uses_job_context_tool_wait_and_deletes_room",
     ),
@@ -8689,29 +8689,29 @@ MUTANTS = [
     Mutant(
         "livekit/seams/session: wrap_session_update_options reverse callable(orig)",
         "src/earful/livekit/seams/session.py",
-        '    orig = getattr(session, "update_options", None)\n    if callable(orig):\n        setattr(session, "update_options", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
-        '    orig = getattr(session, "update_options", None)\n    if not (callable(orig)):\n        setattr(session, "update_options", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
+        '    if callable(getattr(session, "update_options", None)):\n        patches.wrap(session, "update_options", make_wrapper)\n',
+        '    if not callable(getattr(session, "update_options", None)):\n        patches.wrap(session, "update_options", make_wrapper)\n',
         first="session_methods_wrap_the_bound_original",
     ),
     Mutant(
         "livekit/seams/session: wrap_session_aclose reverse callable(orig)",
         "src/earful/livekit/seams/session.py",
-        '    orig = getattr(session, "aclose", None)\n    if callable(orig):\n        setattr(session, "aclose", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
-        '    orig = getattr(session, "aclose", None)\n    if not (callable(orig)):\n        setattr(session, "aclose", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
+        '    if callable(getattr(session, "aclose", None)):\n        patches.wrap(session, "aclose", make_wrapper)\n',
+        '    if not callable(getattr(session, "aclose", None)):\n        patches.wrap(session, "aclose", make_wrapper)\n',
         first="session_methods_wrap_the_bound_original",
     ),
     Mutant(
         "livekit/seams/session: wrap_session_update_agent reverse callable(orig)",
         "src/earful/livekit/seams/session.py",
-        '    orig = getattr(session, "update_agent", None)\n    if callable(orig):\n        setattr(session, "update_agent", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
-        '    orig = getattr(session, "update_agent", None)\n    if not (callable(orig)):\n        setattr(session, "update_agent", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
+        '    if callable(getattr(session, "update_agent", None)):\n        patches.wrap(session, "update_agent", make_wrapper)\n',
+        '    if not callable(getattr(session, "update_agent", None)):\n        patches.wrap(session, "update_agent", make_wrapper)\n',
         first="session_methods_wrap_the_bound_original",
     ),
     Mutant(
         "livekit/seams/session: wrap_session_say reverse callable(orig)",
         "src/earful/livekit/seams/session.py",
-        '    orig = getattr(session, "say", None)\n    if callable(orig):\n        setattr(session, "say", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
-        '    orig = getattr(session, "say", None)\n    if not (callable(orig)):\n        setattr(session, "say", make_wrapper(orig))  # noqa: B010 - instance wrapper\n',
+        '    if callable(getattr(session, "say", None)):\n        patches.wrap(session, "say", make_wrapper)\n',
+        '    if not callable(getattr(session, "say", None)):\n        patches.wrap(session, "say", make_wrapper)\n',
         first="session_methods_wrap_the_bound_original",
     ),
     Mutant(

@@ -164,12 +164,18 @@ def _search(args: argparse.Namespace) -> int:
     if args.json:
         summary = {"scenario": args.scenario, **found.summary(), "coverage": found.coverage()}
         summary["unjudged"] = unjudged
-        for one in broken:
-            if not args.no_windows or one.predicate in keep:
-                entry = summary["found"][str(one.predicate)]
-                entry["windows"] = [w.to_json() for w in one.windows]
-                entry["unmeasured"] = one.unmeasured
-                entry["instants_only"] = one.instants_only
+        windows = {
+            str(one.predicate): {
+                "windows": [w.to_json() for w in one.windows],
+                "unmeasured": one.unmeasured,
+                "instants_only": one.instants_only,
+            }
+            for one in broken
+            if not args.no_windows or one.predicate in keep
+        }
+        summary["found"] = {
+            key: {**entry, **windows.get(key, {})} for key, entry in summary["found"].items()
+        }
         summary["bundles"] = kept
         summary["not_kept"] = not_kept
         print(json.dumps(summary, indent=2))

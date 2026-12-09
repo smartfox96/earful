@@ -183,6 +183,23 @@ def request_identity(request: Any) -> Any:
     return getattr(request, "identity", None)
 
 
+def delete_room_request(room: str) -> Any:
+    from livekit import api
+
+    return api.DeleteRoomRequest(room=room)
+
+
+def sip_transfer_request(room: str, identity: str, transfer_to: str, play_dialtone: bool) -> Any:
+    from livekit import api
+
+    return api.TransferSIPParticipantRequest(
+        room_name=room,
+        participant_identity=identity,
+        transfer_to=transfer_to,
+        play_dialtone=play_dialtone,
+    )
+
+
 def sip_transfer_fields(request: Any) -> dict[str, Any]:
     """Read the room, participant, and destination fields from a LiveKit SIP transfer request."""
     return {

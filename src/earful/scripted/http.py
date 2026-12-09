@@ -11,12 +11,12 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from fnmatch import translate
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..core.backend import BackendError, BackendTimeout, current_tool
 from ..core.ledger import json_value
 from ..core.timebase import seconds, to_seconds
+from . import patches
 
 if TYPE_CHECKING:
     from .kernel.context import RunContext
@@ -279,10 +279,10 @@ def _patch_httpx(stack: ExitStack, http: _Http, mod: Any) -> None:
 
     transport = mod.MockTransport(handle)
     stack.enter_context(
-        patch.object(mod.AsyncClient, "_transport_for_url", lambda _c, _u: transport)
+        patches.attribute(mod.AsyncClient, "_transport_for_url", lambda _c, _u: transport)
     )
     if http.context.virtual:
-        stack.enter_context(patch.object(mod.Client, "_send_single_request", sync))
+        stack.enter_context(patches.attribute(mod.Client, "_send_single_request", sync))
 
 
 @contextmanager

@@ -16,6 +16,7 @@ def _header(
     options: dict[str, Any],
     *,
     substituted: dict[str, str] | None = None,
+    carried: dict[str, Any] | None = None,
     session_override: dict[str, Any] | None = None,
     vad_override: tuple[float, float] | None = None,
     allow_dynamic_tools: bool = False,
@@ -55,7 +56,9 @@ def _header(
             "tts": {
                 "seconds_per_letter_us": to_us(case.seconds_per_letter),
                 "ttfb_us": to_us(case.tts_ttfb),
-                "word_timestamps": case.tts_word_timestamps,
+                "word_timestamps": bool(
+                    (carried or {}).get("tts.word_timestamps", case.tts_word_timestamps)
+                ),
                 **(
                     {"chunk_interval_us": round(20_000 / case.tts_synthesis_rate)}
                     if case.tts_synthesis_rate != 2.0
@@ -68,4 +71,6 @@ def _header(
     }
     if substituted:
         header["substituted"] = dict(substituted)
+    if carried:
+        header["carried"] = dict(carried)
     return header

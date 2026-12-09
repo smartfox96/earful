@@ -13,6 +13,8 @@ from ...core.backend import EffectBackend
 from ...core.context_policy import active_marks
 from ...core.ledger import Ledger, ledger_hash
 from ...core.schema import validity
+from ...core.witnessing import failures_into
+from .. import patches
 from ..case import (
     Case,
     DrainOptions,
@@ -82,6 +84,8 @@ def run(
             allow_app_errors=case.allow_app_errors,
         )
         async with AsyncExitStack() as stack:
+            stack.enter_context(patches.scope())  # first in, so the last undone
+            stack.enter_context(failures_into(errors))
             stack.enter_context(active_marks())
             stack.enter_context(context.raised.on_loop(loop))
             http = stack.enter_context(virtual_http(case.http, context))

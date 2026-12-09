@@ -16,6 +16,7 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection
 
+from ..scripted import patches
 from ..scripted.ceilings import cancel
 from ..scripted.clock import now_us
 from ..scripted.parties.model import ToolSpec, validate_tool_calls, with_offered_tools
@@ -299,6 +300,7 @@ class PipecatRealtimeBridge:
         return list(self._received_messages)
 
     def install(self) -> None:
+        seams.keep_state(self.service)
         self.witness_tools()
         self._wrap_dynamic_tools()
         seams.attach_realtime_transport(self.service, self._connect, self._disconnect)
@@ -327,14 +329,18 @@ class PipecatRealtimeBridge:
             async def push_frame(
                 frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM
             ) -> None:
-                if isinstance(frame, LLMFullResponseStartFrame) and self._last_call is not None:
-                    frame.metadata.setdefault(CALL, self._last_call)
+                if (
+                    isinstance(frame, LLMFullResponseStartFrame)
+                    and self._last_call is not None
+                    and CALL not in frame.metadata
+                ):
+                    patches.setitem(frame.metadata, CALL, self._last_call)
                 elif (
                     isinstance(frame, TranscriptionFrame)
                     and self._last_speech is not None
                     and SPEECH not in frame.metadata
                 ):
-                    frame.metadata[SPEECH] = self._last_speech
+                    patches.setitem(frame.metadata, SPEECH, self._last_speech)
                 elif (
                     isinstance(frame, FunctionCallResultFrame)
                     and direction is FrameDirection.DOWNSTREAM
