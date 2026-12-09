@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from array import array
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -220,7 +220,11 @@ def _put(runs: list[tuple[int, int]], stamp: int, count: int) -> None:
 
 
 def words_heard(
-    runs: Sequence[Sequence[int]], heard: int, table: StampTable
+    runs: Sequence[Sequence[int]],
+    heard: int,
+    table: StampTable,
+    *,
+    prior_cut: Mapping[int, int] | None = None,
 ) -> tuple[list[int], list[int], int | None, int]:
     """Of ``runs`` in the order written, what the first ``heard`` samples hold: the words
     played in full, where each ended (samples from the start), the word cut and its samples."""
@@ -233,7 +237,12 @@ def words_heard(
             consumed[stamp] = consumed.get(stamp, 0) + take
             ended[stamp] = offset + take
         offset += count
-    played = [stamp for stamp, got in consumed.items() if got >= table.words[stamp]["samples"]]
+    prior = prior_cut or {}
+    played = [
+        stamp
+        for stamp, got in consumed.items()
+        if got + prior.get(stamp, 0) >= table.words[stamp]["samples"]
+    ]
     cut = [stamp for stamp in consumed if stamp not in played]
     return (
         played,
@@ -243,14 +252,24 @@ def words_heard(
     )
 
 
-def words_altered(runs: Sequence[Sequence[int]], table: StampTable) -> int:
+def words_altered(
+    runs: Sequence[Sequence[int]],
+    table: StampTable,
+    *,
+    continued: Collection[int] = (),
+) -> int:
     """How many words of ``runs`` were written with other than their audio: more of it, which
-    only a repeat gives, or less, other than the last one written, whose synthesis was cut."""
+    only a repeat gives, or less, other than the last one written (whose synthesis was cut)
+    or a word continuing from an earlier cut segment."""
     written: dict[int, int] = {}
     for stamp, count in runs:
         if stamp:
             written[stamp] = written.get(stamp, 0) + count
-    short = [stamp for stamp, got in written.items() if got < table.words[stamp]["samples"]]
+    short = [
+        stamp
+        for stamp, got in written.items()
+        if got < table.words[stamp]["samples"] and stamp not in continued
+    ]
     repeated = sum(got > table.words[stamp]["samples"] for stamp, got in written.items())
     return repeated + len(short) - (1 if short and short[-1] == list(written)[-1] else 0)
 

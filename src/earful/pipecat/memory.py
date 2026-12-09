@@ -13,8 +13,17 @@ from pipecat.frames.frames import (
     LLMContextUserTurnFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
+    LLMMessagesAppendFrame,
+    LLMMessagesTransformFrame,
+    LLMMessagesUpdateFrame,
     TextFrame,
     TranscriptionFrame,
+)
+
+_CONTEXT_EDIT_FRAMES = (
+    LLMMessagesAppendFrame,
+    LLMMessagesTransformFrame,
+    LLMMessagesUpdateFrame,
 )
 from pipecat.processors.aggregators import async_tool_messages
 from pipecat.processors.aggregators.llm_context import LLMStandardMessage
@@ -85,12 +94,16 @@ class Memory:
 
     def _turn_stopped(self, _aggregator: Any, message: Any) -> None:
         if message.content and self._stopped:
-            committed = self._stopped.pop(0)
+            text = message.content if isinstance(message.content, str) else ""
+            match_idx = next(
+                (i for i, cid in enumerate(self._stopped) if self._part_texts.get(cid) == text),
+                0,
+            )
+            committed = self._stopped.pop(match_idx)
             if message.interrupted:
                 self.interrupted.add(committed)
             if self._ledger is not None and committed in self._ids:
                 item_id, msg = self._ids[committed]
-                text = message.content if isinstance(message.content, str) else ""
                 item: dict[str, Any] = {
                     "type": "message",
                     "id": item_id,
@@ -196,7 +209,10 @@ class Memory:
                         self._parts.append(
                             {"call": call, "utterance": utterance, "from": start, "to": end}
                         )
-        self._bind_assistant_commits()
+        if isinstance(frame, _CONTEXT_EDIT_FRAMES):
+            self._new_messages()
+        else:
+            self._bind_assistant_commits()
         if isinstance(frame, LLMFullResponseEndFrame):
             self._reply = None
 

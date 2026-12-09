@@ -221,6 +221,7 @@ class Playing:
             return at if at is not None and audio_started_heard(at, left) else None
 
         began: list[int] = []  # each instant a segment began to play audio of it
+        cut_stamps: set[int] = set()
         for segment in self.segments.values():
             # A started segment names its first utterance even if the run ends before it finishes.
             if (
@@ -246,11 +247,12 @@ class Playing:
                 word_idx = index_of[stamp]
                 if word_idx in playout.completed_us:
                     continue
+                cut_stamps.discard(stamp)
                 playout.played += 1
                 playout.completed_us[word_idx] = at
                 playout.word_segment[word_idx] = segment
-            if d["word_cut"] in index_of:
-                playout.cut = 1
+            if d["word_cut"] in index_of and index_of[d["word_cut"]] not in playout.completed_us:
+                cut_stamps.add(d["word_cut"])
             if playout.outlasted_hangup:
                 playout.cut = 1  # the word under way when the user left is the one they heard cut
             if segment.started is not None:
@@ -266,6 +268,8 @@ class Playing:
                     began.append(d["words_completed_us"][-1])
             if playout.settled is None or done["seq"] > playout.settled["seq"]:
                 playout.settled = done
+        if cut_stamps:
+            playout.cut = 1
         # One text can play in several segments; it was first audible at the earliest.
         earliest = min(began, default=None)
         if earliest is not None and (

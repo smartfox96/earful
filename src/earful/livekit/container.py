@@ -369,6 +369,7 @@ class VirtualJobContext(_StandIn):
         self._telemetry_state: Any = None
         self._info = _VirtualJobInfo()
         self._shutdown_callbacks: list[Callable[..., Any]] = []
+        self._shutdown_reason: str = ""
         self._closed_future: asyncio.Future[Ended] | None = None
 
     def is_fake_job(self) -> bool:
@@ -412,6 +413,7 @@ class VirtualJobContext(_StandIn):
         self._shutdown_callbacks.append(callback)
 
     def shutdown(self, reason: str = "") -> None:
+        self._shutdown_reason = reason
         if self._ledger is not None and self._ledger.events:
             self._ledger.append("framework", "fw.job_shutdown", reason=reason)
         if self._on_close is not None:
@@ -422,11 +424,23 @@ class VirtualJobContext(_StandIn):
         request = seams.delete_room_request(room_name or self.room.name)
         return asyncio.ensure_future(self.api.room.delete_room(request))
 
-    async def run_shutdown_callbacks(self, reason: str = "") -> None:
+    async def run_shutdown_callbacks(
+        self,
+        reason: str | None = None,
+        *,
+        on_error: Callable[[BaseException, str], Any] | None = None,
+    ) -> None:
+        actual = self._shutdown_reason if reason is None else reason
         for cb in list(self._shutdown_callbacks):
-            res = cb(reason) if _accepts_arg(cb) else cb()
-            if asyncio.iscoroutine(res):
-                await res
+            try:
+                res = cb(actual) if _accepts_arg(cb) else cb()
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception as exc:
+                if on_error is not None:
+                    on_error(exc, "shutdown callback")
+                else:
+                    raise
 
 
 def _accepts_arg(fn: Callable[..., Any]) -> bool:

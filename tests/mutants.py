@@ -2250,7 +2250,7 @@ MUTANTS = [
     Mutant(
         "pipecat: a word written with audio missing is no error",
         "src/earful/pipecat/sink.py",
-        "        self._altered += words_altered(segment.runs, self._table)\n",
+        "        self._altered += words_altered(segment.runs, self._table, continued=self._prior_cut)\n",
         "",
         first="pipecat_a_word_written_with_audio_missing",
     ),
@@ -5094,8 +5094,8 @@ MUTANTS = [
     Mutant(
         "voice: a word is counted complete with only one sample played",
         "src/earful/scripted/parties/voice.py",
-        'if got >= table.words[stamp]["samples"]]',
-        "if got >= 1]",
+        'if got + prior.get(stamp, 0) >= table.words[stamp]["samples"]\n    ]',
+        "if got >= 1\n    ]",
         first="cancellation_counts_only_the_samples or sample_counts_once or last_sample_is_heard",
     ),
     Mutant(

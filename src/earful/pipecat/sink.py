@@ -79,6 +79,7 @@ class ClockedOutput(BaseOutputTransport):
         self._writing = False
         self._reader = StampReader(table)
         self._altered = 0
+        self._prior_cut: dict[int, int] = {}
 
     @property
     def stamp_errors(self) -> int:
@@ -180,10 +181,25 @@ class ClockedOutput(BaseOutputTransport):
 
     def _finish(self, segment: _Segment, *, interrupted: bool, after_clear: bool = False) -> None:
         self._take(segment, self._reader.end())
-        self._altered += words_altered(segment.runs, self._table)
-        played, ended, cut, cut_samples = words_heard(segment.runs, segment.heard, self._table)
+        self._altered += words_altered(segment.runs, self._table, continued=self._prior_cut)
+        played, ended, cut, cut_samples = words_heard(
+            segment.runs, segment.heard, self._table, prior_cut=self._prior_cut
+        )
+        for stamp in played:
+            self._prior_cut.pop(stamp, None)
+        if cut is not None:
+            if cut in self._prior_cut:
+                self._prior_cut[cut] += cut_samples
+                cut, cut_samples = None, 0
+            else:
+                self._prior_cut[cut] = cut_samples
         heard = [*played, *([] if cut is None else [cut])]
-        utterances = list(dict.fromkeys(self._table.words[s]["utterance"] for s in heard))
+        utterances = list(
+            dict.fromkeys(
+                self._table.words[s]["utterance"]
+                for s in (heard or [st for st, _ in segment.runs if st])
+            )
+        )
         if interrupted and after_clear and cut is None and segment.heard == segment.pushed:
             utt_stamps = {s for s, w in self._table.words.items() if w["utterance"] in utterances}
             if (

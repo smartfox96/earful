@@ -236,6 +236,12 @@ def witnessed(
         context = bound.pop(declared, None) if declared is not None else injected
         if receiver is not None:
             bound.pop(receiver, None)
+        if (
+            isinstance(fn, lk_llm.RawFunctionTool)
+            and isinstance(bound.get("raw_arguments"), dict)
+            and len(bound) == 1
+        ):
+            bound = dict(bound["raw_arguments"])
         call = seams.function_call(context)
         # The name the model called the tool by, which may differ from the function's.
         called_as = seams.called_name(call) or tool_name

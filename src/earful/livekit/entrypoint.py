@@ -11,6 +11,7 @@ import livekit.agents as lk
 from livekit.agents.utils import is_given
 
 from ..core.backend import Effect
+from ..core.search import CaseRefused
 from ..core.timebase import to_us
 from ..scripted import patches
 from ..scripted.case import check_intent_tools
@@ -162,6 +163,11 @@ async def _start_entrypoint_body(
         return rt_model, rt_sync
 
     def _on_init(session: Any, orig_init: Any, *args: Any, **kwargs: Any) -> None:
+        if "session" in captured:
+            raise CaseRefused(
+                "entrypoint created more than one AgentSession; "
+                "Earful models a single session per run"
+            )
         raw_llm = kwargs.get("llm", seams.NOT_GIVEN)
         is_realtime = is_given(raw_llm) and raw_llm is not None and seams.is_realtime_model(raw_llm)
         if is_realtime:
@@ -292,6 +298,8 @@ async def _start_entrypoint_body(
         exc = entry_task.exception()
         if exc is not None:
             entry_exc_captured = True
+            if isinstance(exc, CaseRefused):
+                raise exc
             context.raised.capture(exc, where="entrypoint")
 
     async def on_start() -> None:
@@ -306,7 +314,7 @@ async def _start_entrypoint_body(
         _capture_entry_exception()
 
     async def teardown_entrypoint() -> None:
-        await vctx.run_shutdown_callbacks()
+        await vctx.run_shutdown_callbacks(on_error=context.raised.capture)
         if not entry_task.done():
             cancel(entry_task)
             await asyncio.gather(entry_task, return_exceptions=True)

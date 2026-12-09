@@ -346,7 +346,10 @@ class ClockedSink(io.AudioOutput):
         super().flush()
         self._command("flush")
         segment = self._segment
-        if segment is None or not segment.pushed_samples:
+        if segment is None:
+            return
+        if not segment.pushed_samples:
+            self._finish(segment, interrupted=False)
             return
         segment.flushed = True
         if segment.starved:
@@ -358,7 +361,10 @@ class ClockedSink(io.AudioOutput):
     def clear_buffer(self) -> None:
         self._command("clear")
         segment = self._segment
-        if segment is None or not segment.pushed_samples:
+        if segment is None:
+            return
+        if not segment.pushed_samples:
+            self._finish(segment, interrupted=True)
             return
 
         def clear() -> None:

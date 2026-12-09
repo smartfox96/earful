@@ -279,6 +279,13 @@ def watch_session_say(session: Any, tts: StampedTTS, handles: Handles) -> None:
             agent_label = handles.agent_label(current) if current is not None else None
             text_parts: list[str] = [text] if isinstance(text, str) else []
             handle_box: list[Any] = []
+            utt_box: list[int] = []
+            text_done = isinstance(text, str)
+            audio_done = False
+
+            def _maybe_finalize() -> None:
+                if text_done and audio_done and utt_box:
+                    tts.finalize_supplied(utt_box[0])
 
             forwarded_text: str | AsyncIterable[str]
             if isinstance(text, str):
@@ -286,17 +293,24 @@ def watch_session_say(session: Any, tts: StampedTTS, handles: Handles) -> None:
             else:
 
                 async def _tee_text(src: AsyncIterable[str]) -> AsyncIterator[str]:
-                    async for piece in src:
-                        text_parts.append(piece)
-                        yield piece
+                    nonlocal text_done
+                    try:
+                        async for piece in src:
+                            text_parts.append(piece)
+                            yield piece
+                    finally:
+                        text_done = True
+                        _maybe_finalize()
 
                 forwarded_text = _tee_text(text)
 
             async def _tagged_audio(
                 src: AsyncIterable[rtc.AudioFrame],
             ) -> AsyncIterator[rtc.AudioFrame]:
+                nonlocal audio_done
                 rec = tts.begin_supplied(text_parts, agent=agent_label)
                 utterance = rec.number
+                utt_box.append(utterance)
                 if handle_box and handle_box[0] is not None:
                     tts.bind_supplied_handle(handles.number(handle_box[0]), utterance)
                 try:
@@ -308,7 +322,8 @@ def watch_session_say(session: Any, tts: StampedTTS, handles: Handles) -> None:
                         yield frame
                     rec.exhausted = True
                 finally:
-                    tts.finalize_supplied(utterance)
+                    audio_done = True
+                    _maybe_finalize()
 
             handle = orig_say(forwarded_text, *args, audio=_tagged_audio(audio), **kwargs)
             handle_box.append(handle)

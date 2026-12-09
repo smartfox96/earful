@@ -162,7 +162,7 @@ async def _session(
         await session.start(agent)
 
     async def check_tools_after_close() -> None:
-        await vctx.run_shutdown_callbacks()  # as the job's end runs them for an entrypoint
+        await vctx.run_shutdown_callbacks(on_error=context.raised.capture)
         if not harness_errors:
             available = set(found)
             for active in checked:
