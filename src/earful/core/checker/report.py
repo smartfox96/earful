@@ -49,6 +49,8 @@ MISSING: dict[str, tuple[str, ...]] = {name: c.codes for name, c in DECLARED.ite
 class ContractFailure(AssertionError):
     """A contract rule broke; raised by ``assert_contracts``."""
 
+    earful_mark = "contract_failure"
+
 
 def rule_names() -> list[str]:
     """Every rule that can break, as ``CONTRACT/RULE``."""

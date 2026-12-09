@@ -23,6 +23,8 @@ Run = Callable[[cases.Case], list[Event]]
 class CaseRefused(ValueError):
     """What a ``Run`` raises for a case its adapter will not run, before it runs anything."""
 
+    earful_mark = "refused"
+
 
 @dataclass
 class Outcome:

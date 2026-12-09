@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -9,12 +11,14 @@ from typing import Any
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.worker import PipelineWorker
+from pipecat.pipeline.worker_observer import WorkerObserver
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.processors.frameworks.rtvi.processor import RTVIProcessor
 from pipecat.turns import user_stop
 from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
     TurnAnalyzerUserTurnStopStrategy,
 )
+from pipecat.utils.asyncio.task_manager import TaskManager
 from pipecat.utils.base_object import BaseObject
 from pipecat.workers.runner import WorkerRunner
 
@@ -29,6 +33,53 @@ def invoke_handlers(witness: Callable[[BaseObject, str, Any], Any]) -> Iterator[
         await invoke(obj, name, witness(obj, name, handler), *args, **kwargs)
 
     with patches.attribute(BaseObject, "_run_handler", run):
+        yield
+
+
+@contextmanager
+def observe_tasks(on_error: Callable[[BaseException, str], Any]) -> Iterator[None]:
+    """Observe exceptions that Pipecat's ``TaskManager.create_task`` would otherwise swallow."""
+    orig_create = TaskManager.create_task
+
+    def create_task(
+        self: TaskManager, coroutine: Any, name: str, context: Any = None
+    ) -> asyncio.Task[Any]:
+        if not inspect.iscoroutine(coroutine):
+            return orig_create(self, coroutine, name, context=context)
+
+        async def watched() -> Any:
+            try:
+                return await coroutine
+            except Exception as exc:
+                on_error(exc, f"task {name}")
+                raise
+
+        task = orig_create(self, watched(), name, context=context)
+
+        def close_inner(_: asyncio.Task[Any]) -> None:
+            if inspect.getcoroutinestate(coroutine) == inspect.CORO_CREATED:
+                coroutine.close()
+
+        task.add_done_callback(close_inner)
+        return task
+
+    with patches.attribute(TaskManager, "create_task", create_task):
+        yield
+
+
+@contextmanager
+def observe_observers(on_error: Callable[[BaseException, str], Any]) -> Iterator[None]:
+    """Observe exceptions that Pipecat's ``WorkerObserver`` would otherwise swallow."""
+    orig_notify = WorkerObserver._notify_observer
+
+    async def notify(self: WorkerObserver, observer: Any, data: Any) -> None:
+        try:
+            await orig_notify(self, observer, data)
+        except Exception as exc:
+            on_error(exc, f"observer {type(observer).__name__}")
+            raise
+
+    with patches.attribute(WorkerObserver, "_notify_observer", notify):
         yield
 
 

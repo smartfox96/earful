@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import traceback
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -13,9 +14,10 @@ from .. import __version__
 from ..core import bundle, diff
 from ..core import case as cases
 from ..core.checker.report import RULES
+from ..core.errors import safe_str
 from ..scripted import patches
 from .commands import _check, _replay, _run, _search
-from .common import REFUSED, Refused, _scenario_path
+from .common import INTERNAL, REFUSED, Refused, _scenario_path
 from .ops import _crosscheck, _diff, _init, _record, _report
 
 
@@ -24,7 +26,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="earful",
         description="Deterministic regression tests for real-time voice agents.",
         epilog="Exit status: 0 nothing broke; 1 a contract rule broke; 2 the command could "
-        "not be carried out; 3 no verdict (a run was not valid evidence, or did not repeat).",
+        "not be carried out; 3 no verdict (a run was not valid evidence, or did not repeat); "
+        "4 an internal error in Earful.",
     )
     parser.add_argument("--version", action="version", version=f"earful {__version__}")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -332,9 +335,16 @@ def _main(argv: Sequence[str] | None) -> int:
         if args.run in (_init, _run, _record, _search, _replay, _crosscheck, _diff):
             _scenario_path()
         return int(args.run(args))
+    except KeyboardInterrupt:
+        print("earful: interrupted", file=sys.stderr)
+        return 130
     except SystemExit as exc:
         print(f"earful: scenario called sys.exit({exc.code!r})", file=sys.stderr)
+        return REFUSED
     except (Refused, ImportError, OSError, ValueError) as exc:
-        reason = " ".join(str(exc).splitlines())
+        reason = " ".join(safe_str(exc).splitlines())
         print(f"earful: {reason}", file=sys.stderr)
-    return REFUSED
+        return REFUSED
+    except Exception:  # noqa: BLE001 - final CLI barrier returns INTERNAL (4) instead of 1
+        traceback.print_exc(file=sys.stderr)
+        return INTERNAL

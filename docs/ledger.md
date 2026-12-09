@@ -390,12 +390,14 @@ timeout and no outcome was lost, or had not committed when the scenario ended.
 
 | Kind | Fields | When |
 | --- | --- | --- |
-| `app.raised` | `where`, `error`, `message` | An exception escaped application code outside a witnessed tool, recorded once after cleanup |
+| `app.raised` | `where`, `error`, `message`, optional `mark` | An exception escaped outside a witnessed tool, recorded once after cleanup |
 | `app.config_changed` | `what`, `session` | The application changed session configuration at runtime (for example via `session.update_options`) |
 
-On `app.raised`, `where` names the hook, handler or task the exception escaped from, `error`
-is the exception type name (or null if unavailable), and `message` is its message text. On
-`app.config_changed`, `what` is `"options"` and `session` holds the changed session option
+On `app.raised`, `where` names the hook, handler, task or thread the exception escaped from,
+`error` is the exception type name (or null if unavailable), `message` is its message text,
+and optional `mark` is set when Earful raised the exception on purpose (`refused`,
+`backend_fault`, `provider_fault`, `script_missing`, `contract_failure`, or `harness_limit`).
+On `app.config_changed`, `what` is `"options"` and `session` holds the changed session option
 values (`min_endpointing_delay_us`, `max_endpointing_delay_us`,
 `min_interruption_duration_us`, `false_interruption_timeout_us`, `allow_interruptions`,
 `preemptive_generation`), which the checker resolves by time.

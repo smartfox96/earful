@@ -401,7 +401,7 @@ and what CI runs for each.
 - `src/earful/pipecat/` runs scripted providers, in-memory `run_bot` entrypoints, realtime
   bridge and a clocked output transport through a Pipecat pipeline.
 - `examples/` holds the quickstart and the same bot for Pipecat. `tests/golden/` and
-  `tests/bundles/` hold the reference ledgers and the two kept failures.
+  `tests/bundles/` hold the reference ledgers and the four kept failures.
 
 ## Contributing
 

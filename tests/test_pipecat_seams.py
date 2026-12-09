@@ -446,3 +446,37 @@ def test_settings_carried_to_the_scripted_parties_and_state_put_back():
         seams.keep_log_activation(logger)
         logger.disable("pipecat.earful_probe")
     assert logger._core.activation_list is switches
+
+
+@pytest.mark.asyncio
+async def test_observe_tasks_and_observers_seams():
+    import asyncio
+
+    from pipecat.observers.base_observer import BaseObserver
+    from pipecat.pipeline.worker_observer import WorkerObserver, _PipelineStartedSignal
+    from pipecat.utils.asyncio.task_manager import TaskManager, TaskManagerParams
+
+    seen: list[tuple[str, str]] = []
+
+    def record(exc: BaseException, where: str) -> None:
+        seen.append((type(exc).__name__, where))
+
+    class BrokenObserver(BaseObserver):
+        async def on_pipeline_started(self) -> None:
+            raise RuntimeError("obs fail")
+
+    tm = TaskManager()
+    tm.setup(TaskManagerParams(loop=asyncio.get_running_loop()))
+    wo = WorkerObserver()
+    with patches.scope(), seams.observe_tasks(record), seams.observe_observers(record):
+
+        async def boom() -> None:
+            raise ValueError("task fail")
+
+        task = tm.create_task(boom(), name="probe")
+        await task
+        with pytest.raises(RuntimeError, match="obs fail"):
+            await wo._notify_observer(BrokenObserver(), _PipelineStartedSignal())
+
+    assert ("ValueError", "task probe") in seen
+    assert ("RuntimeError", "observer BrokenObserver") in seen

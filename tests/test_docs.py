@@ -392,14 +392,16 @@ README = (ROOT / "README.md").read_text()
 
 def test_the_releases_with_each_known_defect_are_the_same_everywhere_they_are_listed():
     page = (ROOT / "docs" / "compatibility.md").read_text()
+    lk_issues = render_compatibility.ISSUES["lk"]
+    cols = " \\| ".join("(present|repaired)" for _ in lk_issues)
     rows = re.findall(
-        r"^\| (\d+\.\d+\.\d+) \| [\d-]+ \| `[^`]+` \| (present|repaired) \| (present|repaired) \|",
+        rf"^\| (\d+\.\d+\.\d+) \| [\d-]+ \| `[^`]+` \| {cols} \|",
         page,
         re.MULTILINE,
     )
     assert len(rows) == len(SUPPORT["livekit-agents"].tested)
     tests = (ROOT / "tests" / "test_historical_cases.py").read_text()
-    for column, issue in ((1, "3702"), (2, "5509")):
+    for column, issue in enumerate(lk_issues, 1):
         script = (ROOT / "scripts" / f"spike_{issue}.py").read_text()
         (fixed_in,) = re.findall(r"^FIXED_IN = \((\d+), (\d+), (\d+)\)", script, re.MULTILINE)
         assert f"FIX_{issue} = ({', '.join(fixed_in)})" in tests
@@ -747,13 +749,32 @@ def test_the_api_page_lists_every_command_with_exactly_its_options():
             assert any(token in inv for inv in invocations), f"earful {name}: {token}"
     statuses = _rows(API.partition("\n| Exit status |")[2].partition("\n\n")[0])
     assert [int(status) for status, _ in statuses] == sorted(
-        [cli.OK, cli.BROKEN, cli.REFUSED, cli.NO_VERDICT]
+        [cli.OK, cli.BROKEN, cli.REFUSED, cli.NO_VERDICT, cli.INTERNAL]
     )
+    # Every --fault-profile option table row lists all profiles declared by the parser.
+    from earful.core.case import FAULT_PROFILES
+
+    for cmd_name in ("search", "diff"):
+        for first, cells in _rows(sections[cmd_name]):
+            if "--fault-profile" in first:
+                listed = set(re.findall(r"`([a-z]+)`", cells[0]))
+                assert listed == set(FAULT_PROFILES), (cmd_name, listed ^ set(FAULT_PROFILES))
     plugin = (SOURCE / "pytest_plugin.py").read_text()
     page = API.partition("\n## The pytest plugin\n")[2]
     assert set(re.findall(r"`(--earful-[a-z-]+)", page)) == set(
         re.findall(r'"(--earful-[a-z-]+)"', plugin)
     )
+
+
+def test_kept_bundle_and_golden_counts_match_repository_files():
+    bundles = sorted(p.name for p in (ROOT / "tests/bundles").iterdir() if p.is_dir())
+    for name in bundles:
+        assert f"`{name}`" in SEARCH_DOC, name
+    lk_golden = list((ROOT / "tests/golden").glob("lk-*.jsonl"))
+    pc_golden = list((ROOT / "tests/golden").glob("pc-*.jsonl"))
+    contracts_doc = (ROOT / "docs/contracts.md").read_text()
+    assert f"The {len(lk_golden)} LiveKit reference" in contracts_doc
+    assert f"The {len(pc_golden)} Pipecat reference" in contracts_doc
 
 
 def test_every_name_the_api_and_troubleshooting_pages_import_exists():

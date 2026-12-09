@@ -24,9 +24,13 @@ FAULTS = ("backend.error", "backend.timeout", "backend.drop")
 class BackendError(RuntimeError):
     """The backend rejected a write. Nothing was committed."""
 
+    earful_mark = "backend_fault"
+
 
 class BackendTimeout(TimeoutError):
     """The caller stopped waiting for a write. Whether it committed is not known to it."""
+
+    earful_mark = "backend_fault"
 
 
 @dataclass(frozen=True)

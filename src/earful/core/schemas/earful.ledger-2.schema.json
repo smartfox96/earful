@@ -1323,7 +1323,7 @@
         "context_policy": {
           "description": "Declared intentional context transformations (ContextPolicy).",
           "type": "object",
-          "additionalProperties": true,
+          "additionalProperties": false,
           "properties": {
             "window": {
               "enum": [
@@ -2817,6 +2817,17 @@
         },
         "message": {
           "type": "string"
+        },
+        "mark": {
+          "enum": [
+            "refused",
+            "backend_fault",
+            "provider_fault",
+            "script_missing",
+            "contract_failure",
+            "harness_limit"
+          ],
+          "description": "Present when Earful raised the exception on purpose."
         }
       }
     },

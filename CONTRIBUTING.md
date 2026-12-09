@@ -55,14 +55,14 @@ release an extra does not admit. No pull request waits for the canary. A failed 
 after its last push (`.github/CODEOWNERS`). Administrators can bypass branch protection. GitHub deletes a merged
 branch from the repository.
 
-`check_all.sh` is heavy: seven test runs side by side for six minutes. It shares the
+`check_all.sh` is heavy: one test run per LiveKit release side by side for six minutes. It shares the
 processors between them (`EARFUL_WORKERS`), and it is still not something to run on
 battery or after every change. While working, the first row of the table is the check to
 run. CI runs the rest.
 
 Run `check_all.sh` before opening a pull request that touches `src/`. A change can pass
 on the newest release and fail on the oldest: some tests search a real session, and the
-older releases have the two defects described in `docs/cases/`.
+older releases have the known defects described in `docs/cases/`.
 
 ## What CI runs
 
@@ -239,7 +239,7 @@ environments. The test tools are the `test` dependency group in `pyproject.toml`
 every environment script installs.
 
 **The README's picture and its example reports are made from the code.** The three reports
-are drawn by `scripts/site.sh`: on every pull request, to see that they still build, and
+are drawn by `scripts/site.sh`: on a pull request whose paths select the report job, to see that they still build, and
 from `main` by the `pages` workflow, which publishes them. The picture,
 `docs/img/report-booking.png`, is a screenshot of `booking.html#f1-1` (the A2 finding
 selected) in a window 1280 pixels wide, scrolled to the timeline. Take it again when a

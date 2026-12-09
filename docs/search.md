@@ -578,10 +578,13 @@ the source could not be read when the bundle was kept, is reported as `not known
 **Trust.** A bundle names the code of its scenario and does not contain it. Replaying one
 imports and runs that code, so replay only bundles you trust.
 
-`tests/bundles/` holds two reference bundles, made on livekit-agents 1.5.6: the lost tool
-result (`A2/rule`) and the reply that starts over a new turn (`L2/rule b`). Every
-supported release replays both, in the tests and in CI. `scripts/check_all.sh --update` is
-the one way they change.
+`tests/bundles/` holds four reference bundles: three made on livekit-agents 1.5.6 —
+the lost tool result (`lk-1.5.6.book_then_interrupt.A2-rule`), the interrupted realtime tool
+result (`lk-1.5.6.realtime_book_then_interrupt.A2-rule`), and the reply that starts over a
+new turn (`lk-1.5.6.speak_over_new_turn.L2-rule-b`) — and one made on pipecat-ai 1.16.0
+(`pc-1.16.0.cough_during_tool_call.L1-milestone-3`). Every supported release replays its
+framework's bundles, in the tests and in CI. `scripts/check_all.sh --update` is the one way
+they change.
 
 ## 7. Limits
 

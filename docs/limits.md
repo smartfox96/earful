@@ -216,7 +216,7 @@ A release inside an extra's range that is not in the table is accepted with a wa
 A release outside the range is refused. Supported pipecat-ai series: 1.16, 1.17. See the
 release table ([`compatibility.md`](compatibility.md)).
 
-A search of your own agent on a release that has one of the two known defects can meet
+A search of your own agent on a release that has one of the known defects can meet
 it. [`compatibility.md`](compatibility.md#livekit-agents) says which releases have which.
 
 ## The report

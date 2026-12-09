@@ -18,7 +18,7 @@ TEMPLATE = ROOT / "scripts/compatibility.md.in"
 CAPABILITIES = ROOT / "docs/capabilities.toml"
 SYSTEM = {"linux": "Linux", "macos": "macOS"}
 SOURCE = {"checkout": "the checkout", "wheel": "the built wheel"}
-ISSUES = {"lk": ("3702", "5509"), "pc": ("5823",)}
+ISSUES = {"lk": ("3702", "5509", "6569"), "pc": ("5823",)}
 
 
 def capabilities() -> dict[str, Any]:
@@ -137,14 +137,33 @@ def render() -> str:
     pc = ci_scope.SUPPORT["pipecat-ai"]
     livekit_ci, pipecat_ci = ci_tables()
     options = matrix["option_tables"]
+    lk_bundles = sorted(p.name for p in (ROOT / "tests/bundles").glob("lk-*") if p.is_dir())
+    pc_bundles = sorted(p.name for p in (ROOT / "tests/bundles").glob("pc-*") if p.is_dir())
+    lk_golden = sorted(
+        {
+            p.name.removeprefix(f"lk-{lk.tested[0]}.").split(".")[0]
+            for p in (ROOT / "tests/golden").glob(f"lk-{lk.tested[0]}.*.jsonl")
+        }
+    )
+    pc_golden = sorted(
+        {
+            p.name.removeprefix(f"pc-{pc.tested[0]}.").split(".")[0]
+            for p in (ROOT / "tests/golden").glob(f"pc-{pc.tested[0]}.*.jsonl")
+        }
+    )
     return TEMPLATE.read_text().format(
         LIVEKIT_RELEASES=release_table("lk", "livekit-agents"),
         LIVEKIT_COUNT=len(lk.tested),
+        LIVEKIT_DEFECT_COUNT=len(ISSUES["lk"]),
+        LIVEKIT_BUNDLE_COUNT=len(lk_bundles),
+        LIVEKIT_GOLDEN_COUNT=len(lk_golden),
         LIVEKIT_LOWEST=lk.lowest,
         LIVEKIT_BELOW=lk.below,
         LIVEKIT_SERIES=lk.tested[-1].rsplit(".", 1)[0],
         LIVEKIT_EXCLUDED=lk.excluded_from,
         PIPECAT_RELEASES=release_table("pc", "pipecat-ai"),
+        PIPECAT_BUNDLE_COUNT=len(pc_bundles),
+        PIPECAT_GOLDEN_COUNT=len(pc_golden),
         PIPECAT_SERIES=", ".join(dict.fromkeys(v.rsplit(".", 1)[0] for v in pc.tested)),
         PIPECAT_LOWEST=pc.lowest,
         PIPECAT_BELOW=pc.below,

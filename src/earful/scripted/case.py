@@ -23,10 +23,18 @@ from .parties.user import Turn, UserSpeech, check_transcript
 class InvalidRun(RuntimeError):
     """The run finished but may not be used as evidence. ``result`` holds its ledger."""
 
+    earful_mark = "harness_limit"
+
     def __init__(self, reasons: list[str], result: Any) -> None:
         super().__init__("run is invalid: " + "; ".join(reasons))
         self.reasons = reasons
         self.result = result
+
+
+class WorkersUnavailable(RuntimeError):
+    """Worker processes could not be started, or one died before it ran a case."""
+
+    earful_mark = "harness_limit"
 
 
 @dataclass(frozen=True)
@@ -115,6 +123,18 @@ def app_error_patterns(value: object) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _check_sequence(name: str, items: object, allowed: type | tuple[type, ...], label: str) -> None:
+    if isinstance(items, (str, bytes)) or not isinstance(items, (list, tuple)):
+        raise ValueError(  # noqa: TRY004 - a refused case raises ValueError
+            f"{name} must be a sequence of {label}, got {type(items).__name__}"
+        )
+    for item in items:
+        if not isinstance(item, allowed):
+            raise ValueError(  # noqa: TRY004 - a refused case raises ValueError
+                f"{name} must contain {label}, got {type(item).__name__}"
+            )
+
+
 def check_case(case: Case) -> None:
     """Reject contradictory speeches, contracts and backend declarations."""
     if not callable(case.policy):
@@ -124,6 +144,21 @@ def check_case(case: Case) -> None:
     if not isinstance(case.allow_daemon_threads, bool):
         raise ValueError("allow_daemon_threads must be a boolean")  # noqa: TRY004
     case.allow_app_errors = app_error_patterns(case.allow_app_errors)
+    _check_sequence("speeches", case.speeches, (UserSpeech, Turn), "UserSpeech or Turn objects")
+    _check_sequence("intents", case.intents, Intent, "Intent objects")
+    _check_sequence("delays", case.delays, Delay, "Delay objects")
+    _check_sequence("faults", case.faults, Fault, "Fault objects")
+    _check_sequence("http", case.http, HttpRoute, "HttpRoute objects")
+    if not isinstance(case.effects, dict) or not all(
+        isinstance(k, str) and isinstance(v, Effect) for k, v in case.effects.items()
+    ):
+        raise ValueError("effects must map tool names (str) to Effect objects")
+    if not isinstance(case.context_policy, ContextPolicy):
+        raise ValueError(  # noqa: TRY004 - a refused case raises ValueError
+            f"context_policy must be a ContextPolicy, got {type(case.context_policy).__name__}"
+        )
+    seconds("seconds_per_letter", case.seconds_per_letter)
+    seconds("tts_ttfb", case.tts_ttfb)
     check_http_routes(case.http)
     parse_all(case.contracts)  # raises PolicyError, a ValueError, on anything undefined
     if (

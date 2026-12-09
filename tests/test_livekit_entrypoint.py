@@ -515,3 +515,37 @@ def test_livekit_case_clock_allowances_round_trip_and_default_to_strict():
     from earful.livekit.cases import reserve_table
 
     assert_case_clock_settings(scenario, reserve_table)
+
+
+def test_threading_excepthook_and_marked_error_recorded_in_app_raised():
+    import threading
+
+    from earful import BackendError
+    from earful.core.schema import validate as validate_ledger
+
+    async def entry(ctx):
+        def worker():
+            raise BackendError("marked thread error")
+
+        t = threading.Thread(target=worker, name="bg-worker", daemon=True)
+        t.start()
+        t.join(timeout=2.0)
+        await lk.AgentSession().start(agent=lk.Agent(instructions="Hi."), room=ctx.room)
+
+    result = run_case(
+        Case(
+            name="thread_exc",
+            entrypoint=entry,
+            allow_daemon_threads=True,
+            policy=ScriptedModel().otherwise(say="Hi."),
+        ),
+        require_valid=False,
+    )
+    raised = [e["data"] for e in result.events if e["kind"] == "app.raised"]
+    assert any(
+        item["where"] == "thread bg-worker"
+        and item["error"] == "BackendError"
+        and item.get("mark") == "backend_fault"
+        for item in raised
+    ), raised
+    assert validate_ledger(result.events) == []

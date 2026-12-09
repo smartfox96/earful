@@ -9,6 +9,7 @@ import socket
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from ..core.errors import mark
 from . import patches
 
 _ALLOW_LIVE_SOCKETS = contextvars.ContextVar[bool]("allow_live_sockets", default=False)
@@ -37,10 +38,13 @@ def sockets_guarded(on_violation: Callable[[str], None]) -> Iterator[None]:
         )
         detail = f"synchronous socket connect to {target}"
         on_violation(detail)
-        raise OSError(
-            errno.ENETUNREACH,
-            f"{detail} blocked on the virtual clock; "
-            "declare HttpRoute on Case or virtualize the service",
+        raise mark(
+            OSError(
+                errno.ENETUNREACH,
+                f"{detail} blocked on the virtual clock; "
+                "declare HttpRoute on Case or virtualize the service",
+            ),
+            "harness_limit",
         )
 
     connect, connect_ex, sendto = (

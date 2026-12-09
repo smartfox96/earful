@@ -20,7 +20,7 @@ def resolve_entrypoint(entrypoint: Callable[..., Any] | str) -> Callable[..., An
         raise CaseRefused(f"entrypoint must be named as module:function, got {entrypoint!r}")
     try:
         target = getattr(importlib.import_module(module_name), attr)
-    except (ImportError, AttributeError) as exc:
+    except (ImportError, AttributeError, SyntaxError) as exc:
         raise CaseRefused(f"cannot import entrypoint {entrypoint!r}: {exc}") from exc
     if not callable(target):
         raise CaseRefused(f"entrypoint {entrypoint!r} is not callable")

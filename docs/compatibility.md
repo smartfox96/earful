@@ -13,18 +13,18 @@ time (`scripts/make_env.sh`). The date runs to the end of that day in UTC. The s
 release resolves to on Python 3.13 is recorded in `compat/`, and CI fails if an
 environment it builds on Python 3.13 holds anything else.
 
-| livekit-agents | Dependencies as of | Lock file | #3702 | #5509 |
-| --- | --- | --- | --- | --- |
-| 1.5.6 | 2026-04-30 | `compat/lk-1.5.6.lock.txt` | present | present |
-| 1.5.7 | 2026-05-06 | `compat/lk-1.5.7.lock.txt` | present | repaired |
-| 1.6.5 | 2026-07-20 | `compat/lk-1.6.5.lock.txt` | present | repaired |
-| 1.6.6 | 2026-07-20 | `compat/lk-1.6.6.lock.txt` | repaired | repaired |
-| 1.8.12 | 2026-11-14 | `compat/lk-1.8.12.lock.txt` | repaired | repaired |
-| 1.8.13 | 2026-11-20 | `compat/lk-1.8.13.lock.txt` | repaired | repaired |
-| 1.9.0 | 2026-11-26 | `compat/lk-1.9.0.lock.txt` | repaired | repaired |
-| 1.9.1 | 2026-12-02 | `compat/lk-1.9.1.lock.txt` | repaired | repaired |
+| livekit-agents | Dependencies as of | Lock file | #3702 | #5509 | #6569 |
+| --- | --- | --- | --- | --- | --- |
+| 1.5.6 | 2026-04-30 | `compat/lk-1.5.6.lock.txt` | present | present | present |
+| 1.5.7 | 2026-05-06 | `compat/lk-1.5.7.lock.txt` | present | repaired | present |
+| 1.6.5 | 2026-07-20 | `compat/lk-1.6.5.lock.txt` | present | repaired | present |
+| 1.6.6 | 2026-07-20 | `compat/lk-1.6.6.lock.txt` | repaired | repaired | present |
+| 1.8.12 | 2026-11-14 | `compat/lk-1.8.12.lock.txt` | repaired | repaired | repaired |
+| 1.8.13 | 2026-11-20 | `compat/lk-1.8.13.lock.txt` | repaired | repaired | repaired |
+| 1.9.0 | 2026-11-26 | `compat/lk-1.9.0.lock.txt` | repaired | repaired | repaired |
+| 1.9.1 | 2026-12-02 | `compat/lk-1.9.1.lock.txt` | repaired | repaired | repaired |
 
-The last two columns say whether the release has the two known defects Earful reproduces
+The last 3 columns say whether the release has the 3 known defects Earful reproduces
 (`docs/cases/`). A search of your own agent on an affected release can meet them.
 
 `pip install "earful[livekit]"` accepts livekit-agents from 1.5.6 up to, and not
@@ -121,16 +121,17 @@ calls have run and while the session closes, calls none under `"required"`, call
 tool than the one named, or calls two tools at once under `parallel_tool_calls=False` is a
 harness error. A run without a hangup ends once the agent is quiet, with no tool running
 and no reply generated or played, every backend write under way has its outcome and every
-L1 deadline has passed. An agent still busy `drain_timeout` after the scenario makes the
-run invalid, and the error names what was running.
+L1 deadline has passed. A run still busy `drain_timeout` after the scenario records
+`stalled` on `run.end` and fails `L1/stalled`; a write with no outcome, or a loop that
+never waits, makes the run invalid.
 
 ## What CI runs for LiveKit
 
 The full tier of CI runs every cell below, each night on `main` and on request. A release
 runs them on its commit, macOS only for the oldest and the newest release. A cell runs
-every test, checks that each of the six reference scenarios gives the committed ledger
-byte for byte in 100 runs in one process and 20 in fresh processes, runs the two
-historical cases, and replays both kept failures. The five tests that run the examples of
+every test, checks that each of the 6 reference scenarios gives the committed ledger
+byte for byte in 100 runs in one process and 20 in fresh processes, runs the 3
+historical cases, and replays the 3 kept failures. The five tests that run the examples of
 a page from end to end run in the cells on Linux with Python 3.13 alone. A pull request
 runs the cells its changed paths select (`CONTRIBUTING.md`, "What CI runs"): a
 change to the LiveKit adapter or to the core runs the oldest and the newest release on
@@ -163,9 +164,9 @@ oldest jsonschema the package accepts, 4.18.0 (`scripts/make_bare_env.sh`).
 The full tier runs every row below. A release runs them on its commit, macOS only for
 the newest release. A row builds the pinned environment without livekit-agents and runs
 every test that does not need it: the Pipecat tests and the tests of the core. It fails if
-any of those is skipped (`scripts/ran_every_test.sh --without livekit`). Each row also runs the seven Pipecat
+any of those is skipped (`scripts/ran_every_test.sh --without livekit`). Each row also runs the 7 Pipecat
 reference cases 120 times and compares them with the committed ledgers
-(`scripts/repeat.py`), runs the historical case, and replays the kept failure. A pull request that changes the Pipecat adapter runs both
+(`scripts/repeat.py`), runs the historical case, and replays the 1 kept failure. A pull request that changes the Pipecat adapter runs both
 releases on Linux with Python 3.13 from the checkout, and one that changes the core runs
 the newest.
 

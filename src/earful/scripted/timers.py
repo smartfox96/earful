@@ -26,6 +26,8 @@ _NEVER = sys.maxsize
 class VirtualTimeStall(RuntimeError):
     """The virtual-time loop had nothing to run and nothing scheduled."""
 
+    earful_mark = "harness_limit"
+
 
 def _tick(t: float) -> int:
     if math.isfinite(t):

@@ -547,6 +547,7 @@ checked before anything runs.
 | 1 | A contract rule broke, the replay did not do what `--expect` names, or a real-clock run did not agree with the virtual one |
 | 2 | The command could not be carried out: bad arguments, a file that is not what it should be, a bundle with a file that is not what its manifest records, a scenario that does not exist, cannot be imported, built or run, or contradicts itself |
 | 3 | No verdict: evidence was lost without its code being allowed, a run was not valid evidence, did not repeat, or could not be compared, a required contract got no pass or fail, a case of a search raised, a search could judge none of the cases it tried, or its budget of runs cut it short |
+| 4 | An internal error in Earful; the command prints the traceback on standard error |
 
 A rule that broke outranks a run without a verdict.
 
@@ -792,7 +793,7 @@ answer before a user message appears.
 When a tool returns another agent, keep the needed chat context on the receiving
 agent. Loss of history at the boundary can produce `M1/handoff-context`. If the
 handoff deliberately starts a fresh conversation, declare
-`ContextPolicy(fresh_on_handoff=True)`.
+`ContextPolicy(handoff="fresh_allowed")`.
 
 To exercise output behavior, subclass `ClockedSink` and pass the class as
 `Case(sink=YourSink)`. Set `sink_can_pause=False` for a nonpausable output.

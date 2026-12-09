@@ -7622,8 +7622,8 @@ MUTANTS = [
     Mutant(
         "cli facade: main ignores arguments and returns OK",
         "src/earful/cli.py",
-        '__all__ = ["BROKEN", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
-        'main = lambda argv=None: OK  # noqa: E731\n__all__ = ["BROKEN", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
+        '__all__ = ["BROKEN", "INTERNAL", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
+        'main = lambda argv=None: OK  # noqa: E731\n__all__ = ["BROKEN", "INTERNAL", "NO_VERDICT", "OK", "REFUSED", "main"]\n',
         first="test_check_exits_1_when_a_rule_broke_and_says_which",
     ),
     Mutant(
@@ -8973,29 +8973,29 @@ MUTANTS = [
     Mutant(
         "scripted/kernel/raised: Raised.flush omit observations.append((where, type(exc).__name__, without_addresses(str(exc))))",
         "src/earful/scripted/kernel/raised.py",
-        "                observations.append((where, type(exc).__name__, without_addresses(str(exc))))\n",
+        "                observations.append(\n                    (\n                        where,\n                        type(exc).__name__,\n                        without_addresses(safe_str(exc)),\n                        error_mark(exc),\n                        is_earful,\n                    )\n                )\n",
         "                pass\n",
         first="pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate",
     ),
     Mutant(
         "scripted/kernel/raised: Raised.flush omit self._ledger.append('application', 'app.raised', where=where, error=error,…",
         "src/earful/scripted/kernel/raised.py",
-        '            self._ledger.append(\n                "application", "app.raised", where=where, error=error, message=message\n            )\n',
+        '            self._ledger.append(\n                "application", "app.raised", where=where, error=error, message=message, **extra\n            )\n',
         "            pass\n",
         first="pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate",
     ),
     Mutant(
         "scripted/kernel/raised: Raised.flush omit self._errors.append(line)",
         "src/earful/scripted/kernel/raised.py",
-        "                self._errors.append(line)\n",
-        "                pass\n",
+        "                if not self._is_allowed(where, error, line) and line not in self._errors:\n                    self._errors.append(line)\n",
+        "                if not self._is_allowed(where, error, line) and line not in self._errors:\n                    pass\n",
         first="pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate",
     ),
     Mutant(
         "scripted/kernel/raised: Raised.capture reverse isinstance(exc, asyncio.CancelledError)",
         "src/earful/scripted/kernel/raised.py",
-        "        if isinstance(exc, asyncio.CancelledError):\n",
-        "        if not (isinstance(exc, asyncio.CancelledError)):\n",
+        "        if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt)):\n",
+        "        if not (isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt))):\n",
         first="pipecat_hangup_cleanup_post_ready_exception_and_tts_synthesis_rate",
     ),
     Mutant(

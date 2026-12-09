@@ -16,7 +16,17 @@ from .._diff_worker import diff_environments
 from ..core import bundle, crosscheck, diff, html, schema, timeline
 from ..core.ledger import write_jsonl
 from ..scripted.scaffold_target import FileTarget, entrypoint_kind
-from .common import BROKEN, NO_VERDICT, OK, Refused, _case, _ledger, _running, _scenario
+from .common import (
+    BROKEN,
+    NO_VERDICT,
+    OK,
+    Refused,
+    _case,
+    _ledger,
+    _outside,
+    _running,
+    _scenario,
+)
 
 
 def _record(args: argparse.Namespace) -> int:
@@ -225,10 +235,23 @@ def _ignored(directory: Path) -> str | None:
 def _named(reference: str) -> Any:
     """What ``module:name`` names, or None where it names nothing: the scaffold then says why."""
     module, _, name = reference.partition(":")
+    if not module or not name:
+        return None
     try:
-        return getattr(importlib.import_module(module), name) if module and name else None
+        mod = importlib.import_module(module)
     except ImportError as exc:
         raise Refused(f"cannot import module {module!r} for {reference!r}: {exc}") from exc
+    except Exception as exc:
+        where = _outside(exc)
+        if where is None:
+            raise
+        said = exc.msg if isinstance(exc, SyntaxError) else str(exc)
+        raise Refused(
+            f"cannot import module {module!r} for {reference!r}: "
+            f"{type(exc).__name__}: {said} ({where})"
+        ) from exc
+    try:
+        return getattr(mod, name)
     except (AttributeError, ValueError):
         return None
 

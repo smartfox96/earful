@@ -19,6 +19,7 @@ from ..core.search.random_search import check_samples
 from ..core.shrink import nearest
 from ..core.temporal import Expectation
 from .case import Case as ScriptedCase
+from .case import WorkersUnavailable
 from .cassette import Claims
 from .kernel.run import REAL_CLOCK_TIMEOUT
 from .model import Reply
@@ -44,10 +45,6 @@ class RunCase(Protocol[CaseT_contra, ResultT_co]):
     def __call__(
         self, case: CaseT_contra, seed: int = 0, *, virtual: bool = True, require_valid: bool = True
     ) -> ResultT_co: ...
-
-
-class WorkersUnavailable(RuntimeError):
-    """Worker processes could not be started, or one died before it ran a case."""
 
 
 def _run_for_scenario(fn: search.Run, ref: str, data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -497,3 +494,6 @@ class AdapterAPI(Generic[Case, RunResult]):
             return bundle.replay(
                 kept, runner, repeats=repeats, fingerprint=self.scenario.fingerprint
             )
+
+
+__all__ = ["AdapterAPI", "WorkersUnavailable", "function"]

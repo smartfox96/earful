@@ -11,7 +11,6 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.workers.runner import WorkerRunner
 
 from ..core import backend as backends
-from ..scripted.kernel.pending import is_application_callback
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
 from . import entrypoint as entrypoints
@@ -73,11 +72,7 @@ async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
         cached = wrapped_handlers.get(key)
         if cached is not None:
             return cached
-        wrapped = (
-            run.raised.wrap(handler, where=f"{type(obj).__name__}.{name}")
-            if is_application_callback(handler)
-            else handler
-        )
+        wrapped = run.raised.wrap(handler, where=f"{type(obj).__name__}.{name}")
         wrapped_handlers[key] = wrapped
         return wrapped
 
@@ -86,6 +81,8 @@ async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
         if case.entrypoint is not None:
             async with AsyncExitStack() as stack:
                 stack.enter_context(seams.invoke_handlers(_wrap_handler))
+                stack.enter_context(seams.observe_tasks(run.raised.capture))
+                stack.enter_context(seams.observe_observers(run.raised.capture))
                 yield await entrypoints.start_entrypoint(case, run, s, stack)
             return
 
@@ -102,7 +99,11 @@ async def build(case: Case, run: RunContext) -> AsyncIterator[RunPorts]:
             running[0].add_done_callback(finish_callback(ended, ledger))
             return ended
 
-        with seams.invoke_handlers(_wrap_handler):
+        with (
+            seams.invoke_handlers(_wrap_handler),
+            seams.observe_tasks(run.raised.capture),
+            seams.observe_observers(run.raised.capture),
+        ):
             yield worker_ports(
                 case=case,
                 run=run,

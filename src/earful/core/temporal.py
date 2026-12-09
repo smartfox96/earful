@@ -23,7 +23,7 @@ from .temporal_trace import (
     user_speech,
     word_played,
 )
-from .timebase import to_us
+from .timebase import seconds, to_us
 
 
 class _Always(Formula):
@@ -98,8 +98,8 @@ class _Eventually(Formula):
 
 class _Within(Formula):
     def __init__(self, bound_s: float, target: Formula) -> None:
-        self.bound_us = to_us(float(bound_s))
-        self.bound_s = float(bound_s)
+        self.bound_s = float(seconds("within bound", bound_s))
+        self.bound_us = to_us(self.bound_s)
         self.target = target
 
     def to_json(self) -> dict[str, Any]:

@@ -394,7 +394,7 @@ after it.
 | Instance | Each delivered speech with `expects_reply`, unless the user speaks again first. Then the later speech carries the obligation |
 | Start of the clock | The later of the speech's end and the delivery of its final transcript, both `world` |
 | Milestone 3 | End-to-end obligation: the first word of a reply to the turn starts playing (including a reply generated after tool rounds, a reply regenerated after a backchannel, or a direct spoken utterance such as from `llm_node`, `session.say` or `TTSSpeakFrame`), unless every tool of the round asked for silence (`expects_reply` false, such as returning nothing, returning only an agent, or raising `StopResponse`). Up to `max_steps` tool rounds are accounted for on the chain; intermediate observations (no model call, unfinished tool, missing follow-up call) are attached as diagnostic notes on the contract |
-| Stalled | Fails (`L1/stalled`) when the framework or application did not settle within `drain_timeout` (`run.end`: `stalled` true, `stalled_reason`), whether an owed turn is still waiting or the run stalled before settling |
+| Stalled | Fails (`L1/stalled`) when the framework or application did not settle within `drain_timeout` (`run.end`: `stalled` true, `stalled_reason`), whether an owed turn is still waiting or the run stalled before settling; a write with no outcome, or a loop that never waits, makes the run invalid instead |
 | Rule | Fail if the end-to-end response has not occurred by its single deadline (`milestone 3`), or if the run stalled before settling (`stalled`). The deadline is the start of the clock, plus the declared end-of-turn delay, plus the scripted provider and tool delays accumulated along the turn's chain, plus `slack_us` |
 | End-of-turn delay | The scripted VAD's `min_silence_us` plus the session's `min_endpointing_delay_us`: the latest the framework can decide the turn is over |
 | Delays on the chain | For each step taken (up to `max_steps`): the model's `duration_us`; if it spoke, the `ttfb_us` of its own utterance plus the length of its audio, since the framework finishes speaking before the next step; and, for each write its tools made, the backend `latency_us`, or the wait before the caller was told the write timed out. Declare intentional waiting or speech inside a tool in `tool_wait_us`, keyed by tool name. Each round uses the largest allowance among tools actually called. A call the framework answered itself without running the tool (arguments the tool cannot take, a tool that does not exist) counts as made and finished when the model finished asking |
@@ -632,8 +632,8 @@ Each is a choice with a reasonable alternative, recorded with its reason.
 
 ## 10. What the reference ledgers measure
 
-`earful check tests/golden/lk-*.jsonl --measures` prints these. The 21 LiveKit reference
-ledgers are three cases on seven releases. The ten Pipecat reference ledgers, five cases
+`earful check tests/golden/lk-*.jsonl --measures` prints these. The 48 LiveKit reference
+ledgers are six cases on eight releases. The 14 Pipecat reference ledgers, seven cases
 on two releases (`tests/golden/pc-*`), pass every contract they exercise.
 
 | Measure | Observed | Default it supports |

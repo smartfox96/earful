@@ -8,6 +8,8 @@ from collections.abc import Callable, Coroutine
 from contextvars import ContextVar, Token
 from typing import Any, ParamSpec, TypeVar
 
+from ..core.errors import mark
+
 P = ParamSpec("P")
 R = TypeVar("R")
 
@@ -38,6 +40,7 @@ def _record(what: str, exc: Exception) -> None:
     if _recording.get():
         with contextlib.suppress(AttributeError):
             setattr(exc, _MARK, True)
+        mark(exc, "provider_fault")
     errors, said = _errors.get(), f"{type(exc).__name__}: {exc}"
     # A policy that raised is already there, recorded by the scripted model.
     if errors is not None and not (errors and errors[-1].endswith(said)):

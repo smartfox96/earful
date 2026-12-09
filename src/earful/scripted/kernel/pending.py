@@ -9,13 +9,14 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
+_EARFUL = str(Path(__file__).resolve().parents[2])
 # Code in these is the framework's, Earful's or Python's, never the application's.
 _NOT_THE_APPLICATION = tuple(
     {
         str(Path(sysconfig.get_paths()[name]).resolve())
         for name in ("stdlib", "platstdlib", "purelib", "platlib")
     }
-    | {str(Path(__file__).resolve().parents[2])}
+    | {_EARFUL}
 )
 
 
@@ -27,6 +28,35 @@ def is_application_code(code: Any) -> bool:
         return False
     where = str(Path(filename).resolve())
     return not where.startswith(_NOT_THE_APPLICATION) and "-packages" not in where
+
+
+def error_location(tb: TracebackType | None) -> tuple[str | None, bool]:
+    """``(where, is_earful_own)`` for an exception traceback.
+
+    ``is_earful_own`` is true only when the innermost frame belongs to Earful itself.
+    Otherwise ``where`` names the deepest application frame if one exists, else the
+    innermost frame's function, file, and line.
+    """
+    innermost: tuple[Any, int] | None = None
+    app: str | None = None
+    cur = tb
+    while cur is not None:
+        code = cur.tb_frame.f_code
+        innermost = (code, cur.tb_lineno)
+        if is_application_code(code):
+            app = getattr(code, "co_qualname", code.co_name)
+        cur = cur.tb_next
+    if innermost is None:
+        return None, False
+    code, lineno = innermost
+    filename = getattr(code, "co_filename", "")
+    resolved = str(Path(filename).resolve()) if filename and not filename.startswith("<") else ""
+    is_earful = bool(resolved) and resolved.startswith(_EARFUL)
+    if app is not None and not is_earful:
+        return app, False
+    qual = getattr(code, "co_qualname", code.co_name)
+    where = f"{qual} ({Path(filename).name}, line {lineno})" if filename else qual
+    return where, is_earful
 
 
 def raised_in(tb: TracebackType | None) -> str | None:

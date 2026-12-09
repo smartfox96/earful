@@ -1,9 +1,10 @@
-"""Exceptions escaping application tasks, callbacks and hooks during one run."""
+"""Exceptions escaping tasks, callbacks, hooks, and threads during one run."""
 
 from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from functools import wraps
@@ -11,32 +12,35 @@ from typing import Any
 from weakref import WeakSet
 
 from ...core.backend import current_tool
+from ...core.errors import error_mark, safe_str
 from ...core.ledger import Ledger, without_addresses
+from .. import patches
 from ..provider_errors import is_provider_error
-from .pending import is_application_code, raised_in
+from .pending import error_location
 
 
 class Raised:
-    """Records uncaught exceptions escaping application code at event-loop and hook boundaries."""
+    """Records uncaught exceptions escaping tasks, callbacks, hooks, and threads."""
 
     def __init__(self, ledger: Ledger, errors: list[str], *, allow: Sequence[str] = ()) -> None:
         self._allow = tuple(allow)
         self._ledger, self._errors = ledger, errors
-        self._seen: dict[int, tuple[BaseException, str]] = {}
+        self._seen: dict[int, tuple[BaseException, str, bool]] = {}
         self.tool_errors: Sequence[BaseException] = ()
         self.control: tuple[type[BaseException], ...] = ()
 
     def capture(self, exc: BaseException, where: str | None = None) -> bool:
-        if isinstance(exc, asyncio.CancelledError):
+        if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt)):
             return False
         if current_tool.get() is not None or isinstance(exc, self.control):
             return False
         if is_provider_error(exc) or any(exc is item for item in self.tool_errors):
             return False
-        location = where or raised_in(exc.__traceback__)
+        tb_where, is_earful = error_location(exc.__traceback__)
+        location = where or tb_where
         if location is None:
             return False
-        self._seen.setdefault(id(exc), (exc, location))
+        self._seen.setdefault(id(exc), (exc, location, is_earful))
         return True
 
     def _is_allowed(self, where: str, error: str, line: str) -> bool:
@@ -46,17 +50,33 @@ class Raised:
         )
 
     def flush(self) -> None:
-        observations = []
-        for exc, where in self._seen.values():
+        observations: list[tuple[str, str, str, str | None, bool]] = []
+        for exc, where, is_earful in self._seen.values():
             if not any(exc is item for item in self.tool_errors):
-                observations.append((where, type(exc).__name__, without_addresses(str(exc))))
-        for where, error, message in sorted(observations):
+                observations.append(
+                    (
+                        where,
+                        type(exc).__name__,
+                        without_addresses(safe_str(exc)),
+                        error_mark(exc),
+                        is_earful,
+                    )
+                )
+        for where, error, message, mark_kind, is_earful in sorted(
+            observations, key=lambda row: (row[0], row[1], row[2], row[3] or "")
+        ):
+            extra = {"mark": mark_kind} if mark_kind is not None else {}
             self._ledger.append(
-                "application", "app.raised", where=where, error=error, message=message
+                "application", "app.raised", where=where, error=error, message=message, **extra
             )
-            line = f"the application raised {error} in {where}: {message}"
-            if not self._is_allowed(where, error, line) and line not in self._errors:
-                self._errors.append(line)
+            if mark_kind is None and is_earful:
+                line = f"internal error in Earful ({error} in {where}): {message}"
+                if line not in self._errors:
+                    self._errors.append(line)
+            else:
+                line = f"an error during the run ({error} in {where}): {message}"
+                if not self._is_allowed(where, error, line) and line not in self._errors:
+                    self._errors.append(line)
         self._seen.clear()
 
     def wrap(
@@ -110,7 +130,8 @@ class Raised:
     def on_loop(self, loop: asyncio.AbstractEventLoop) -> Iterator[None]:
         factory = loop.get_task_factory()
         previous = loop.get_exception_handler()
-        tasks: list[asyncio.Future[Any]] = []
+        prev_thread_hook = threading.excepthook
+        tasks: WeakSet[asyncio.Future[Any]] = WeakSet()
         tool_tasks: WeakSet[asyncio.Future[Any]] = WeakSet()
 
         def create(owner: Any, coro: Any, **kwargs: Any) -> Any:
@@ -121,8 +142,8 @@ class Raised:
             )
             if current_tool.get() is not None:
                 tool_tasks.add(task)
-            elif is_application_code(getattr(coro, "cr_code", None)):
-                tasks.append(task)
+            else:
+                tasks.add(task)
             return task
 
         def escaped(owner: asyncio.AbstractEventLoop, details: dict[str, Any]) -> None:
@@ -140,16 +161,29 @@ class Raised:
             else:
                 owner.default_exception_handler(details)
 
+        def thread_escaped(args: threading.ExceptHookArgs) -> None:
+            exc = args.exc_value
+            if exc is not None:
+                name = args.thread.name if args.thread is not None else "thread"
+                if self.capture(exc, where=f"thread {name}"):
+                    return
+            prev_thread_hook(args)
+
         loop.set_task_factory(create)
         loop.set_exception_handler(escaped)
-        try:
-            yield
-        finally:
-            loop.set_task_factory(factory)
-            loop.set_exception_handler(previous)
-            for task in tasks:
-                if task.done() and not task.cancelled() and getattr(task, "_log_traceback", False):
-                    exc = task.exception()
-                    if exc is not None:
-                        self.capture(exc)
-            self.flush()
+        with patches.attribute(threading, "excepthook", thread_escaped):
+            try:
+                yield
+            finally:
+                loop.set_task_factory(factory)
+                loop.set_exception_handler(previous)
+                for task in list(tasks):
+                    if (
+                        task.done()
+                        and not task.cancelled()
+                        and getattr(task, "_log_traceback", False)
+                    ):
+                        exc = task.exception()
+                        if exc is not None:
+                            self.capture(exc)
+                self.flush()

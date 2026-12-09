@@ -16,7 +16,7 @@ import livekit.agents as lk
 from test_cli import BOOKED_TWICE, BUNDLES, CLEAN, GOLDEN, KEPT_3702, earful
 
 from earful import __version__
-from earful.cli import BROKEN, NO_VERDICT, OK, REFUSED, main
+from earful.cli import BROKEN, INTERNAL, NO_VERDICT, OK, REFUSED
 from earful.core import bundle
 from earful.core import case as cases
 from earful.core.ledger import ledger_hash, read_jsonl, session_scope
@@ -243,8 +243,8 @@ def test_what_earful_itself_raises_while_a_scenario_is_built_is_not_made_a_refus
     from earful import _adapters
 
     monkeypatch.setattr(_adapters, "_ADAPTERS", None)  # select then fails in Earful's own code
-    with pytest.raises(AttributeError):
-        main(["run", "earful.livekit.cases:barge_in_mid_word"])
+    status, out, err = earful(capsys, "run", "earful.livekit.cases:barge_in_mid_word")
+    assert status == INTERNAL and out == "" and "AttributeError" in err
 
 
 CRASHES = """
@@ -315,12 +315,12 @@ def test_a_scenario_whose_own_code_raises_during_a_run_is_refused_in_one_line(
         assert err.startswith(f"earful: scenario 'crashes:{scenario}' could not be run: ")
 
 
-def test_what_earful_itself_raises_during_a_run_is_not_made_a_refusal(crashes, monkeypatch):
-    with pytest.raises(TypeError, match="NoneType"):  # under the scenario's code, in Earful's
-        main(["run", "crashes:misuses_earful"])
+def test_what_earful_itself_raises_during_a_run_is_not_made_a_refusal(capsys, crashes, monkeypatch):
+    status, out, err = earful(capsys, "run", "crashes:misuses_earful")
+    assert status == INTERNAL and out == "" and "TypeError" in err and "NoneType" in err
     monkeypatch.setattr("earful.scripted.kernel.run.validity", None)  # no code of the scenario's
-    with pytest.raises(TypeError, match="not callable"):
-        main(["run", "earful.livekit.cases:barge_in_mid_word"])
+    status, out, err = earful(capsys, "run", "earful.livekit.cases:barge_in_mid_word")
+    assert status == INTERNAL and out == "" and "TypeError" in err and "not callable" in err
 
 
 class _NoDatabase(lk.Agent):
