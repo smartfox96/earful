@@ -24,7 +24,7 @@ from .cassette import Claims
 from .kernel.run import REAL_CLOCK_TIMEOUT
 from .model import Reply
 from .scenario import isolated_runner, same_scenario, seeded
-from .turns import record_case
+from .turns import record_case, turn_cache
 from .world import Turn
 
 # Named as an adapter names its own classes: help() prints these names.
@@ -73,11 +73,8 @@ class AdapterAPI(Generic[Case, RunResult]):
         run_in_worker: Callable[[dict[str, Any]], list[dict[str, Any]]],
         quiet: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
     ) -> None:
-        self.scenario = scenario
-        self._default_run = getattr(scenario, "run", None)
-        self.run_case = run_case
-        self.run_in_worker = run_in_worker
-        self.quiet = quiet
+        self.scenario, self._default_run = scenario, getattr(scenario, "run", None)
+        self.run_case, self.run_in_worker, self.quiet = run_case, run_in_worker, quiet
 
     def _isolated(self, reference: str | None) -> search.Run | None:
         if (
@@ -205,7 +202,8 @@ class AdapterAPI(Generic[Case, RunResult]):
             raise ValueError(f"workers is a number of processes, 0 for this one; got {workers}")
         if workers:
             self.scenario.importable(found.reference, "search in worker processes")
-        start = found.default(seeded(None, seed)) if data is None else data
+        with turn_cache():
+            start = found.default(seeded(None, seed)) if data is None else data
         # Checked here too, before any worker process is started.
         variables, resolved_faults = search.check_arguments(
             start, variables, faults, fault_profile=fault_profile, preset=preset
@@ -375,7 +373,7 @@ class AdapterAPI(Generic[Case, RunResult]):
         )
         directory = Path(directory)
         reduced = found.shrunk.get(predicate)
-        with self.quiet():
+        with self.quiet(), turn_cache():
             bundle.capture(
                 directory,
                 reduced.case if reduced is not None else nearest(author, breaking),

@@ -393,7 +393,7 @@ def earful(request: pytest.FixtureRequest) -> Earful:
         out = config.rootpath / out
     nodeid = request.node.nodeid
     name = _slug(nodeid)
-    if len(name) > 180 or not re.fullmatch(r"[A-Za-z_0-9]+\.py::[A-Za-z_0-9]+", nodeid):
+    if len(name) > 180 or not re.fullmatch(r"[a-z_0-9]+\.py::[a-z_0-9]+", nodeid):
         digest = hashlib.sha256(nodeid.encode()).hexdigest()[:20]
         name = f"{name[:180]}-{digest}"
     directory = out / name

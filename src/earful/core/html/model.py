@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import html
 import json
-import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..checker import FAIL, NOT_EXERCISED, PASS, UNOBSERVABLE, Report
 from ..checker.contracts import DECLARED
+from .widths import display_cells
 
 Event = dict[str, Any]
 
@@ -72,7 +72,7 @@ def _one_line(value: Any) -> str:
 
 
 def _cells(text: str) -> int:
-    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
+    return display_cells(text)
 
 
 def _w(text: str) -> float:

@@ -1,10 +1,11 @@
-"""Guard synchronous network sockets while the virtual clock owns the process."""
+"""Guard synchronous network sockets and DNS lookups while the virtual clock owns the process."""
 
 from __future__ import annotations
 
 import contextlib
 import contextvars
 import errno
+import ipaddress
 import socket
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -22,6 +23,19 @@ def allow_live_sockets() -> Iterator[None]:
         yield
     finally:
         _ALLOW_LIVE_SOCKETS.reset(token)
+
+
+def _is_local_or_ip(host: Any, *, loopback_only: bool = False) -> bool:
+    if host is None or host == "" or host == b"":
+        return not loopback_only
+    text = host.decode("utf-8", errors="replace") if isinstance(host, bytes) else str(host)
+    if text.lower() == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(text.split("%", 1)[0])
+    except ValueError:
+        return False
+    return addr.is_loopback if loopback_only else True
 
 
 @contextlib.contextmanager
@@ -47,11 +61,29 @@ def sockets_guarded(on_violation: Callable[[str], None]) -> Iterator[None]:
             "harness_limit",
         )
 
+    def check_dns(host: Any, *, loopback_only: bool = False) -> None:
+        if _ALLOW_LIVE_SOCKETS.get() or _is_local_or_ip(host, loopback_only=loopback_only):
+            return
+        detail = f"name lookup of {host}"
+        on_violation(detail)
+        raise mark(
+            socket.gaierror(
+                socket.EAI_NONAME,
+                f"{detail} blocked on the virtual clock; "
+                "declare HttpRoute on Case or virtualize the service",
+            ),
+            "harness_limit",
+        )
+
     connect, connect_ex, sendto = (
         socket.socket.connect,
         socket.socket.connect_ex,
         socket.socket.sendto,
     )
+    orig_getaddrinfo = socket.getaddrinfo
+    orig_gethostbyname = socket.gethostbyname
+    orig_gethostbyname_ex = socket.gethostbyname_ex
+    orig_gethostbyaddr = socket.gethostbyaddr
 
     def guarded_connect(sock: socket.socket, address: Any) -> None:
         check(sock, address)
@@ -65,9 +97,29 @@ def sockets_guarded(on_violation: Callable[[str], None]) -> Iterator[None]:
         check(sock, args[-1])
         return sendto(sock, data, *args)
 
+    def guarded_getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
+        check_dns(host)
+        return orig_getaddrinfo(host, port, *args, **kwargs)
+
+    def guarded_gethostbyname(hostname: str) -> str:
+        check_dns(hostname)
+        return orig_gethostbyname(hostname)
+
+    def guarded_gethostbyname_ex(hostname: str) -> tuple[str, list[str], list[str]]:
+        check_dns(hostname)
+        return orig_gethostbyname_ex(hostname)
+
+    def guarded_gethostbyaddr(ip_address: str) -> tuple[str, list[str], list[str]]:
+        check_dns(ip_address, loopback_only=True)
+        return orig_gethostbyaddr(ip_address)
+
     with (
         patches.attribute(socket.socket, "connect", guarded_connect),
         patches.attribute(socket.socket, "connect_ex", guarded_connect_ex),
         patches.attribute(socket.socket, "sendto", guarded_sendto),
+        patches.attribute(socket, "getaddrinfo", guarded_getaddrinfo),
+        patches.attribute(socket, "gethostbyname", guarded_gethostbyname),
+        patches.attribute(socket, "gethostbyname_ex", guarded_gethostbyname_ex),
+        patches.attribute(socket, "gethostbyaddr", guarded_gethostbyaddr),
     ):
         yield

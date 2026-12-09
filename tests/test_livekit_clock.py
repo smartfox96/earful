@@ -195,7 +195,9 @@ def test_the_reads_the_clock_cannot_reach_return_real_time_and_the_run_is_valid(
     seen = {}
 
     async def wait():
-        seen["datetime.now"] = datetime.datetime.now().timestamp()
+        seen["datetime.now"] = (
+            datetime.datetime.now().replace(tzinfo=datetime.timezone.utc).timestamp()
+        )
         seen["a reference taken before the run"] = _REAL_NOW()
         seen["a dataclass default"] = _Record().at
         seen["a validator built before the run"] = _BUILT_BEFORE.validate_python({}).at

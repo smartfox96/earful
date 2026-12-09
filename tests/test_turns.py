@@ -56,7 +56,7 @@ def test_relative_turn_validates_the_entire_script_before_calibration():
 
 
 def test_relative_turn_separates_vad_segments_after_unsorted_speeches():
-    speeches = [UserSpeech(4, 6, ""), UserSpeech(1, 2, ""), Turn("Hello", gap=0, barge_in=0)]
+    speeches = [UserSpeech(4, 6, ""), UserSpeech(1, 2, ""), Turn("Hello", gap=0)]
 
     @dataclass
     class Pipeline(Case):
@@ -66,6 +66,15 @@ def test_relative_turn_separates_vad_segments_after_unsorted_speeches():
     after = resolve_turns(case, 0, lambda *_: [])
     assert after.speeches[-1] == UserSpeech(6.3, 7.1, "Hello")
     assert case.speeches is speeches
+
+    # SA11: barge_in with no playout raises instead of silently clamping after the previous speech.
+    barge = Pipeline(
+        "floor",
+        speeches=[UserSpeech(4, 6, ""), UserSpeech(1, 2, ""), Turn("Hello", gap=0, barge_in=0)],
+        policy=lambda _: None,
+    )
+    with pytest.raises(ValueError, match="barge_in"):
+        resolve_turns(barge, 0, lambda *_: [])
 
 
 def times(events, kind):
@@ -129,6 +138,7 @@ def check_record_calibrates_against_each_live_reply_once(adapter, cases, earful,
 
 def test_named_turn_times_are_cached_by_source_and_seed(monkeypatch):
     from earful.scripted import scenario
+    from earful.scripted.turns import turn_cache
 
     case = Case("cache", speeches=[Turn("Hello")], policy=lambda _: None)
     seen = []
@@ -140,11 +150,17 @@ def test_named_turn_times_are_cached_by_source_and_seed(monkeypatch):
     digest = ["first"]
     monkeypatch.setattr(scenario, "fingerprint", lambda _: digest[0])
     ref = "cache_demo:hello"
-    one = resolve_turns(case, 4, prefix, ref)
-    one.speeches.clear()
-    two = resolve_turns(case, 4, prefix, ref)
-    assert len(two.speeches) == 1 and len(seen) == 1
-    resolve_turns(case, 5, prefix, ref)
-    digest[0] = "edited"
+    # Without a scoped turn_cache, repeated calls do not share stale process-global state (SA10).
     resolve_turns(case, 4, prefix, ref)
+    resolve_turns(case, 4, prefix, ref)
+    assert len(seen) == 2
+    seen.clear()
+    with turn_cache():
+        one = resolve_turns(case, 4, prefix, ref)
+        one.speeches.clear()
+        two = resolve_turns(case, 4, prefix, ref)
+        assert len(two.speeches) == 1 and len(seen) == 1
+        resolve_turns(case, 5, prefix, ref)
+        digest[0] = "edited"
+        resolve_turns(case, 4, prefix, ref)
     assert seen == [([], 4), ([], 5), ([], 4)]

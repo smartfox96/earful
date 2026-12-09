@@ -161,8 +161,9 @@ The thread, descriptor and child process counts are collected in one harness err
 `work left the virtual clock (threads started: 1)`.
 
 Cases run `asyncio.to_thread` and default-executor calls inline at the current virtual instant.
-An attempted synchronous network connection or datagram records its destination and raises
-`OSError`. The recorder permits network calls within its model completer.
+An attempted synchronous network connection, datagram, or external DNS lookup records its
+destination and raises `OSError` / `socket.gaierror`. The recorder permits network calls
+within its model completer.
 
 A task that never waits, such as one that polls with `asyncio.sleep(0)`, holds the loop at
 one instant. After 1 000 loop passes at one instant the clock moves to the next timer, as
@@ -184,9 +185,9 @@ During a run these reads return the loop's time, on the thread the run is on:
 | Read | Value |
 | --- | --- |
 {VIRTUAL_READS}
-| `datetime.datetime.now()`, `datetime.datetime.utcnow()` | Virtual wall time derived from `time.time()` (both module lookups and direct `from datetime import datetime` bindings in loaded application modules) |
+| `datetime.datetime.now()`, `datetime.datetime.utcnow()` | Virtual wall time derived from `time.time()` (naive `now()` returns UTC so it agrees with `date.today()` on every timezone; covers module lookups and direct imports in loaded modules including `__main__`) |
 | `datetime.date.today()` | UTC date on the virtual wall clock, including direct imports of `date` |
-| `uuid.uuid4()`, `secrets.choice()`, `secrets.token_bytes()`, `secrets.token_hex()` | Deterministic values seeded from the case's seed, so generated IDs repeat across runs |
+| `uuid.uuid4()`, `secrets.*`, `os.urandom()`, `random._urandom()`, no-arg `random.Random.seed()`, global `random` | Deterministic values seeded from the case's seed (with global `random` state saved and restored around the run) |
 | A pydantic field whose `default_factory` is one of the six functions above, when its model is built by its class or by `model_construct` | As that function. If the model's validator cannot be rebuilt, the run is invalid and names the field |
 | The start and end of an OpenTelemetry span | As `time.time_ns()` |
 

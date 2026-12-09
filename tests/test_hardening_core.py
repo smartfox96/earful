@@ -762,14 +762,14 @@ def test_diff_worker_labels_and_caches_its_default_without_running_it(monkeypatc
     from earful import _diff_worker
 
     streams = SimpleNamespace(
-        stdin=StringIO(), stdout=StringIO('{"ok":true,"default":{"seed":7}}\n')
+        stdin=StringIO(), stdout=StringIO('{"ok":true,"id":1,"default":{"seed":7}}\n')
     )
     worker = _diff_worker.VenvWorker(
         "python-test", streams, StringIO(), {"name": "pipecat-ai", "version": "1.17.0"}
     )
     assert worker.label == "pipecat-ai 1.17.0"
     assert worker.default_case == worker.default_case == {"seed": 7}
-    assert streams.stdin.getvalue().splitlines() == ['{"cmd":"default"}']
+    assert streams.stdin.getvalue().splitlines() == ['{"cmd":"default","id":1}']
     adapter = SimpleNamespace(
         scenario=SimpleNamespace(environment=lambda: {"pipecat-ai": "1.17.0"})
     )

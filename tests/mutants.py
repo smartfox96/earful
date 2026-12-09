@@ -8938,15 +8938,15 @@ MUTANTS = [
     Mutant(
         "scripted/entropy: _is_user_module reverse mod is None or not isinstance(mod, ModuleType)",
         "src/earful/scripted/entropy.py",
-        "    if mod is None or not isinstance(mod, ModuleType):\n",
-        "    if not (mod is None or not isinstance(mod, ModuleType)):\n",
+        "    if not isinstance(mod, ModuleType):\n",
+        "    if isinstance(mod, ModuleType):\n",
         first="virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restores",
     ),
     Mutant(
         "scripted/entropy: _is_user_module reverse top in _STDLIB_TOP and name != '__main__'",
         "src/earful/scripted/entropy.py",
-        '    if top in _STDLIB_TOP and name != "__main__":\n',
-        "    if not (top in _STDLIB_TOP and name != '__main__'):\n",
+        '    return top not in _STDLIB_TOP and top != "earful"\n',
+        '    return not (top not in _STDLIB_TOP and top != "earful")\n',
         first="virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restores",
     ),
     Mutant(
@@ -9190,8 +9190,8 @@ MUTANTS = [
     Mutant(
         "caught socket errors lose the destination",
         "src/earful/scripted/socket_guard.py",
-        "        on_violation(detail)\n",
-        "",
+        '        detail = f"synchronous socket connect to {target}"\n        on_violation(detail)\n',
+        '        detail = f"synchronous socket connect to {target}"\n',
         first="caught_synchronous_socket_errors",
     ),
     Mutant(

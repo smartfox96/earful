@@ -81,10 +81,14 @@ HTTP routes or stand in for the service. Other work that leaves the clock, inclu
 child processes, makes the run invalid. A case may explicitly allow daemon threads.
 
 `datetime.datetime.now()`, `datetime.datetime.utcnow()` and `datetime.date.today()`
-read virtual time, with the date taken in UTC. UUIDs and supported functions in
-`secrets` use the run seed. A blocking call such as `time.sleep` consumes wall time
-without advancing the virtual clock. Clock functions captured before the run may
-read real time. An existing thread becomes visible when it wakes the loop.
+read virtual time in UTC (naive `now()` returns UTC so runs agree across host timezones).
+UUIDs, `secrets`, `os.urandom`, no-arg `random.Random.seed`, and global `random` use the
+run seed, with global `random` state saved and restored around the run. Direct-import
+rebinding covers loaded application modules including `__main__`, but cannot reach a
+function already captured in a closure, class attribute, or default argument before the run.
+Synchronous sockets and external DNS lookups are blocked and recorded as clock escapes.
+A blocking call such as `time.sleep` consumes wall time without advancing the virtual
+clock. An existing thread becomes visible when it wakes the loop.
 
 On Python 3.11 a Pipecat run uses `asyncio.wait_for` as Python 3.12 has it. A Pipecat bot
 deployed on 3.11 uses the one from `wait_for2`, which pipecat-ai installs there, and tasks
@@ -105,6 +109,19 @@ loop and can fail subsequent runs in the same process; construct HTTP sessions i
 or entrypoint (or use LiveKit's `http_context.http_session()`). Application code that draws
 entropy once at import and once per run through the same source only matches run-for-run in a
 fresh process.
+
+**Relative turn placement (`Turn` / `UserSpeech.after_reply`).** Three known limits apply when
+placing turns relative to a prefix run:
+
+- A filler reply (such as `"Let me check."`) before a tool call is not tied to the final
+  answer, so a `barge_in` turn can anchor on the filler or a `gap` turn can anchor on the
+  earliest/latest active event rather than a semantic reply boundary.
+- Relative turns calibrate once against the baseline prefix run; delays or faults added later
+  during search can shift reply onset relative to the resolved timestamps.
+- A `barge_in` turn requires a reply playing at the end of the prefix (or starting after it)
+  and refuses to silently clamp past the preceding speech's silence; use explicit
+  `UserSpeech(start, end, ...)` timestamps when a scenario needs non-reply silence or exact
+  timing.
 
 ## Tools and side effects
 

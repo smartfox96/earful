@@ -423,17 +423,17 @@ def test_virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restore
 
     mod_pre = tmp_path / "earful_direct_pre.py"
     mod_pre.write_text(
-        "from datetime import datetime\n"
+        "from datetime import datetime, timezone\n"
         "from uuid import uuid4\n"
         "def sample():\n"
-        "    return (datetime.now().timestamp(), str(uuid4()))\n"
+        "    return (datetime.now().replace(tzinfo=timezone.utc).timestamp(), str(uuid4()))\n"
     )
     mod_late = tmp_path / "earful_direct_late.py"
     mod_late.write_text(
-        "from datetime import datetime\n"
+        "from datetime import datetime, timezone\n"
         "from uuid import uuid4\n"
         "def sample():\n"
-        "    return (datetime.now().timestamp(), str(uuid4()))\n"
+        "    return (datetime.now().replace(tzinfo=timezone.utc).timestamp(), str(uuid4()))\n"
     )
     sys.path.insert(0, str(tmp_path))
     try:
