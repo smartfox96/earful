@@ -16,7 +16,7 @@ from ..predicate import Predicate, details_of
 from .describe import describe_exploration, format_seconds
 from .results import Break, NotJudged, Plan, Tried, Unread
 from .runner import Outcome, Runner
-from .space import Candidate, Placement
+from .space import DELAY_LIMIT_US, Candidate, Placement
 from .windows import Spent, Window, _joined, window
 
 if TYPE_CHECKING:
@@ -40,6 +40,46 @@ class Exploration:
     unread: list[Unread] = field(default_factory=list)  # runs that read where to put things
     metamorphic: Any = None  # MetamorphicReport when explore(..., metamorphic=True) ran
     shrunk: dict[Predicate, Shrunk] = field(default_factory=dict)
+    not_built: list[str] = field(default_factory=list)  # variants past delay_limit_us
+    delay_limit_us: int = DELAY_LIMIT_US
+
+    def attach_metamorphic(self, report: Any) -> None:
+        """Merge metamorphic findings into ``self.tried`` without duplicating tried cases."""
+        self.metamorphic = report
+        incomplete = sum(
+            1 for r in report.results if r.status in ("incomplete", "invalid_baseline")
+        )
+        if incomplete:
+            self.not_run += incomplete
+        by_key = {cases.canonical(t.candidate.case): i for i, t in enumerate(self.tried)}
+        for mf in report.failures:
+            fail_case = mf.minimal or mf.case or self.case
+            base_outcome = self.runner.outcome(fail_case)
+            if not base_outcome.ran:
+                continue
+            key = cases.canonical(fail_case)
+            existing = self.tried[by_key[key]] if key in by_key else None
+            src = existing.outcome if existing is not None else base_outcome
+            merged = Outcome(
+                fail_case,
+                tuple(sorted({*src.failures, mf.predicate})),
+                {**src.outcomes, "METAMORPHIC": "fail"},
+                src.hash,
+                src.missing,
+                src.invalid,
+                src.refused,
+                src.error,
+                src.session_scope,
+            )
+            if existing is not None:
+                self.tried[by_key[key]] = Tried(existing.candidate, merged)
+            else:
+                by_key[key] = len(self.tried)
+                self.tried.append(
+                    Tried(
+                        Candidate(fail_case, None, None, base=f"metamorphic {mf.relation}"), merged
+                    )
+                )
 
     @property
     def unmeasured(self) -> int:
@@ -380,6 +420,7 @@ class Exploration:
                 {"run": one.run, "why": one.outcome.why_not, "reason": one.outcome.reason}
                 for one in self.unread
             ],
+            "not_built": list(self.not_built),
         }
 
 

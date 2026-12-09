@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import TypeVar
 
+from ...core.unicode import has_transcript
 from ..timing import sleep_until
 from .activity import Schedule
 from .user import UserSpeech
@@ -34,8 +35,9 @@ def transcripts(
     for index, speech in enumerate(speeches):
         nth = index + 1
         text = speech.transcript
-        words = text.split()
-        if words:
+        spoken = has_transcript(text)
+        words = text.split() if spoken else []
+        if spoken and words:
             span_us = speech.end_us - speech.start_us
             steps = min(len(words), 4)
             for m in range(1, steps + 1):
@@ -50,7 +52,7 @@ def transcripts(
         else:
             final_at = speech.end_us + speech.stt_delay_us
             items.append((final_at, index, True, text, None))
-        if text and nth in trailing:
+        if spoken and nth in trailing:
             delta = trailing[nth]
             tail = words[-1] if words else text
             items.append(
@@ -81,7 +83,7 @@ class Recognition(Schedule):
                 s.end_us
                 + s.stt_delay_us
                 + self._revise.get(i + 1, 0)
-                + (self._trailing.get(i + 1, 0) if s.transcript else 0)
+                + (self._trailing.get(i + 1, 0) if has_transcript(s.transcript) else 0)
                 for i, s in enumerate(self.speeches)
             ),
             default=0,
@@ -109,7 +111,7 @@ class Recognition(Schedule):
         ``hearers`` says heard its speech end. One that none heard is not delivered."""
         injected: set[tuple[str, int]] = set()
         async for event in self.events(origin_us):
-            if event.text:
+            if has_transcript(event.text):
                 speech = self.speeches[event.speech]
                 check_at = (
                     event.at_us

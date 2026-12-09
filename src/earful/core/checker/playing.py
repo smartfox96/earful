@@ -2,9 +2,42 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import cached_property
 
-from .records import Event, Playout, Segment, Spoken, Utterance
+from .records import Event, Playout, Segment, Spoken, Utterance, plain
+
+
+def word_heard(at_us: int, hangup_us: int | None) -> bool:
+    """Whether a word that completed at ``at_us`` was heard (at or before the hangup)."""
+    return hangup_us is None or at_us <= hangup_us
+
+
+def audio_started_heard(start_us: int, hangup_us: int | None) -> bool:
+    """Whether audio that started at ``start_us`` was heard (strictly before the hangup)."""
+    return hangup_us is None or start_us < hangup_us
+
+
+def clip_audible(spans: list[tuple[int, int]], hangup_us: int | None) -> list[tuple[int, int]]:
+    """Clip audible intervals at the hangup; intervals starting at or after it were not heard."""
+    if hangup_us is None:
+        return spans
+    return [(a, min(b, hangup_us)) for a, b in spans if a < hangup_us]
+
+
+@dataclass(frozen=True)
+class HeardSegment:
+    """What the user heard of one finished playout segment, clipped at the hangup."""
+
+    segment: int
+    utterances: tuple[int, ...]
+    text_synthesized: str
+    text_played: str
+    played: int
+    played_us: int
+    interrupted: bool
+    audible: bool
+    event: Event
 
 
 class Playing:
@@ -15,6 +48,10 @@ class Playing:
     end: Event
     hangup: Event | None
     utterances: dict[int, Utterance]
+
+    @property
+    def hangup_us(self) -> int | None:
+        return self.hangup["t_us"] if self.hangup else None
 
     @property
     def spoken(self) -> list[Spoken]:
@@ -43,9 +80,11 @@ class Playing:
         return asked
 
     def runs(self) -> list[tuple[list[tuple[int, int]], Segment]]:
-        """Each stretch a segment was under way, as its audible spans. A gap left by an empty
-        buffer does not end a stretch; a pause the output was asked for does."""
+        """Each stretch a segment was under way, as its audible spans clipped at the hangup.
+        A gap left by an empty buffer does not end a stretch; a pause the output was asked for
+        does."""
         until = self.end["t_us"]
+        left = self.hangup_us
         out = []
         for segment in self.segments.values():
             spans = segment.audible(until)
@@ -54,20 +93,104 @@ class Playing:
             run = [spans[0]]
             for (paused, resumed), span in zip(segment.gaps(), spans[1:]):
                 if self.asked_to_pause(paused, resumed):
-                    out.append((run, segment))
+                    clipped = clip_audible(run, left)
+                    if clipped:
+                        out.append((clipped, segment))
                     run = []
                 run.append(span)
-            out.append((run, segment))
+            clipped = clip_audible(run, left)
+            if clipped:
+                out.append((clipped, segment))
         return sorted(out, key=lambda run: run[0][0][0])
 
     def resumes(self) -> list[Event]:
-        """Each time a segment became audible again after a pause the output was asked for."""
+        """Each time a segment became audible again after a pause the output was asked for,
+        strictly before the hangup."""
+        left = self.hangup_us
         return [
             resumed
             for segment in self.segments.values()
             for paused, resumed in segment.gaps()
-            if resumed is not None and self.asked_to_pause(paused, resumed)
+            if resumed is not None
+            and audio_started_heard(resumed["t_us"], left)
+            and self.asked_to_pause(paused, resumed)
         ]
+
+    def heard_starts(self) -> list[Event]:
+        """Each time a segment started or resumed playing strictly before the hangup."""
+        left = self.hangup_us
+        starts = [
+            s.started
+            for s in self.segments.values()
+            if s.started is not None and audio_started_heard(s.started["t_us"], left)
+        ] + self.resumes()
+        starts.sort(key=lambda e: e["seq"])
+        return starts
+
+    def heard_segments(self) -> list[HeardSegment]:
+        """What the user heard of each finished playout segment, in finish order."""
+        left = self.hangup_us
+        until = self.end["t_us"]
+        stamp_word: dict[int, str] = {
+            stamp: word for u in self.utterances.values() for stamp, word in zip(u.stamps, u.words)
+        }
+        seen_stamps: set[int] = set()
+        finished = sorted(
+            (s for s in self.segments.values() if s.finished is not None),
+            key=lambda s: s.finished["seq"] if s.finished is not None else 0,
+        )
+        out: list[HeardSegment] = []
+        for segment in finished:
+            done = segment.finished
+            assert done is not None
+            d = done["data"]
+            utts = tuple(d.get("utterances", ()))
+            synth_text = " ".join(
+                " ".join(self.utterances[u].words) for u in utts if u in self.utterances
+            )
+            audible = bool(d.get("audible")) and (
+                segment.started is None or audio_started_heard(segment.started["t_us"], left)
+            )
+            heard_words: list[str] = []
+            heard_count = 0
+            words_played = d.get("words_played", ())
+            completed = d.get("words_completed_us", ())
+            if words_played:
+                for stamp, at in zip(words_played, completed):
+                    if not word_heard(at, left) or stamp in seen_stamps:
+                        continue
+                    seen_stamps.add(stamp)
+                    heard_count += 1
+                    word = stamp_word.get(stamp, "")
+                    if word:
+                        heard_words.append(word)
+                text_played = " ".join(heard_words)
+            elif audible and d.get("text_played") and word_heard(done["t_us"], left):
+                text_played = plain(d["text_played"])
+            else:
+                text_played = ""
+            pos_us = int(d.get("position_us", 0))
+            if not audible:
+                played_us = 0
+            elif left is None or done["t_us"] <= left:
+                played_us = pos_us
+            else:
+                clipped = clip_audible(segment.audible(until), left)
+                played_us = min(pos_us, sum(max(0, b - a) for a, b in clipped))
+            out.append(
+                HeardSegment(
+                    segment=segment.number,
+                    utterances=utts,
+                    text_synthesized=synth_text,
+                    text_played=text_played,
+                    played=heard_count,
+                    played_us=played_us,
+                    interrupted=bool(d.get("interrupted")),
+                    audible=audible,
+                    event=done,
+                )
+            )
+        return out
 
     @cached_property
     def playouts(self) -> dict[str, Playout]:
@@ -92,10 +215,10 @@ class Playing:
         index_of = {stamp: offset + i for i, stamp in enumerate(utterance.stamps)}
         first_stamp = utterance.stamps[0] if utterance.stamps else None
         # What the user heard ends when they leave.
-        left = self.hangup["t_us"] if self.hangup else None
+        left = self.hangup_us
 
         def heard(at: int | None) -> int | None:
-            return None if at is None or (left is not None and at >= left) else at
+            return at if at is not None and audio_started_heard(at, left) else None
 
         began: list[int] = []  # each instant a segment began to play audio of it
         for segment in self.segments.values():
@@ -117,11 +240,14 @@ class Playing:
             for stamp, at in zip(d["words_played"], d["words_completed_us"]):
                 if stamp not in index_of:
                     continue
-                if left is not None and at > left:
+                if not word_heard(at, left):
                     playout.outlasted_hangup = True
                     continue
+                word_idx = index_of[stamp]
+                if word_idx in playout.completed_us:
+                    continue
                 playout.played += 1
-                playout.completed_us[index_of[stamp]] = at
+                playout.completed_us[word_idx] = at
             if d["word_cut"] in index_of:
                 playout.cut = 1
             if playout.outlasted_hangup:
@@ -140,7 +266,12 @@ class Playing:
             if playout.settled is None or done["seq"] > playout.settled["seq"]:
                 playout.settled = done
         # One text can play in several segments; it was first audible at the earliest.
-        first = heard(min(began, default=None))
+        earliest = min(began, default=None)
+        if earliest is not None and (
+            playout.first_started_us is None or earliest < playout.first_started_us
+        ):
+            playout.first_started_us = earliest
+        first = heard(earliest)
         if first is not None and (
             playout.first_audible_us is None or first < playout.first_audible_us
         ):

@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any
 
+from ...core.unicode import has_transcript
 from ..clock import now_us
 from ..timing import sleep_until
 from .voice import VoicePacer
@@ -222,7 +223,7 @@ def openai_item_to_ledger(
         }
         if role == "user":
             speeches = list(user_speech_by_id.get(iid, ())) if iid is not None else []
-            if not speeches and text:
+            if not speeches and has_transcript(text):
                 for prev in reversed(existing_items):
                     if (
                         prev.get("type") == "message"
@@ -235,7 +236,7 @@ def openai_item_to_ledger(
             entry["speeches"] = speeches
         elif role == "assistant":
             matched_parts: list[dict[str, Any]] = []
-            if text:
+            if has_transcript(text):
                 for prev in reversed(existing_items):
                     if (
                         prev.get("type") == "message"

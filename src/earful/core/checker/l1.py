@@ -35,15 +35,19 @@ class _Budget:
         )
         self._used = 0
         self._ended = (view.history or view.end)["t_us"]
-        self._left = view.hangup["t_us"] if view.hangup else None
+        self._left = view.hangup_us
         self._closed = view.closed_us
         self.withdrawn_by: Speech | None = None
 
-    def settle(self, reached: int | None, chain_us: int) -> tuple[str, int]:
+    def settle(
+        self, reached: int | None, chain_us: int, *, at_hangup: int | None = None
+    ) -> tuple[str, int]:
         """Status and deadline of the external response; ``chain_us`` sums scripted delays."""
         while True:
             deadline = self._base + self._end_of_turn + chain_us + self._slack
             if reached is not None and reached <= deadline:
+                return MET, deadline
+            if at_hangup is not None and at_hangup == deadline:
                 return MET, deadline
             nxt = self._later[self._used] if self._used < len(self._later) else None
             if nxt is not None and nxt.start < deadline:
@@ -224,16 +228,28 @@ def _evaluate_turn(
         return before + extra + trace.ttfb_of(item)
 
     heard: list[tuple[int, Spoken, int]] = []
+    at_hangup: list[tuple[int, Spoken, int]] = []
+    left = view.hangup_us
     for item, before in trace.spoke:
         playout = view.playouts[item.key]
         if playout.first_audible_us is not None and playout.first_audible_us >= speech.start:
             heard.append((playout.first_audible_us, item, before))
+        elif (
+            left is not None
+            and playout.first_started_us == left
+            and playout.first_started_us >= speech.start
+        ):
+            at_hangup.append((playout.first_started_us, item, before))
 
-    def _settle(milestone: str, reached: int | None, chain_us: int) -> Step:
-        status, deadline = trace.budget.settle(reached, chain_us)
+    def _settle(
+        milestone: str, reached: int | None, chain_us: int, *, hangup_at: int | None = None
+    ) -> Step:
+        status, deadline = trace.budget.settle(reached, chain_us, at_hangup=hangup_at)
         if status == WITHDRAWN and trace.budget.withdrawn_by is not None:
             trace.used.append(trace.budget.withdrawn_by.delivery)
             return (WITHDRAWN, MET, trace.budget.withdrawn_by.start, deadline)
+        if status == MET and reached is None and hangup_at is not None:
+            return (milestone, status, hangup_at, deadline)
         return (milestone, status, reached, deadline)
 
     if heard:
@@ -242,6 +258,15 @@ def _evaluate_turn(
         trace.used += playout.events
         trace.used += [s.started for s in playout.segments]
         return trace, _settle(AUDIO, at, budget_of(item, before))
+
+    if at_hangup:
+        at, item, before = min(at_hangup, key=lambda h: (h[0], h[1].born["seq"]))
+        step = _settle(AUDIO, None, budget_of(item, before), hangup_at=at)
+        if step[1] == MET:
+            playout = view.playouts[item.key]
+            trace.used += playout.events
+            trace.used += [s.started for s in playout.segments]
+            return trace, step
 
     if trace.silenced:
         return trace, _settle("a tool asked for silence", trace.silenced_at, trace.elapsed)

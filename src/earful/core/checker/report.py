@@ -41,6 +41,7 @@ CODES: dict[str, str] = {
     "tool-unwitnessed": LOST,
     "work-pending": LOST,
     "undeclared-context-transform": LOST,
+    "redacted-reply": LOST,
 }
 MISSING: dict[str, tuple[str, ...]] = {name: c.codes for name, c in DECLARED.items()}
 

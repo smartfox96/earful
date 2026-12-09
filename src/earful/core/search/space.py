@@ -8,6 +8,7 @@ from typing import Any
 
 from .. import case as cases
 from ..case import Variable
+from ..unicode import has_transcript
 from .runner import Event
 
 # One 10 ms audio frame either side: the finest step at which a framework is given audio.
@@ -22,6 +23,22 @@ STRETCHED = ("backend.latency", "llm.duration")
 
 
 @dataclass(frozen=True)
+class SearchSpace:
+    """Bounds governing what timing and fault variants a search may construct."""
+
+    delay_limit_us: int = DELAY_LIMIT_US
+
+    def allows(self, value_us: int | None) -> bool:
+        return value_us is None or value_us <= self.delay_limit_us
+
+    def check(self, value_us: int | None, label: str = "delay") -> None:
+        if not self.allows(value_us):
+            raise ValueError(
+                f"{label} ({value_us} us) exceeds delay_limit_us ({self.delay_limit_us} us)"
+            )
+
+
+@dataclass(frozen=True)
 class FaultPlacementSpec:
     """Declarative placement rule for one non-backend fault kind."""
 
@@ -31,7 +48,11 @@ class FaultPlacementSpec:
 
 
 def _transcribed_speeches(case: cases.Case, _events: list[Event]) -> list[int]:
-    return [idx for idx, speech in enumerate(case["speeches"], 1) if speech["transcript"]]
+    return [
+        idx
+        for idx, speech in enumerate(case["speeches"], 1)
+        if has_transcript(speech["transcript"])
+    ]
 
 
 def _all_speeches(case: cases.Case, _events: list[Event]) -> range:
@@ -202,7 +223,7 @@ def anchors(header: dict[str, Any], speech: dict[str, Any]) -> dict[str, int]:
         if length >= interrupt:
             out["interrupt"] = interrupt
         out["vad_end"] = length + vad["min_silence_us"]
-    if speech["transcript"]:
+    if has_transcript(speech["transcript"]):
         out["transcript"] = length + speech["stt_delay_us"]
     out["turn_end"] = length + turn_end_delay(header)
     return out

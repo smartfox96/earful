@@ -13,6 +13,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from . import case_rules as rules
+from .unicode import has_transcript
 from .validator import IntegerValidator
 
 SCHEMA = "earful.case/1"
@@ -53,6 +54,8 @@ def validate(case: Any) -> list[str]:
     for n, speech in enumerate(case["speeches"]):
         if rules.empty_speech(speech["start_us"], speech["end_us"]):
             errors.append(f"speeches/{n}: must end after it starts")
+        if speech["expects_reply"] and not has_transcript(speech["transcript"]):
+            errors.append(f"speeches/{n}: expects_reply requires a speech with a transcript")
         if last_end is not None and rules.overlaps(last_end, speech["start_us"]):
             errors.append(f"speeches/{n}: starts before the speech before it has ended")
         last_end = speech["end_us"]

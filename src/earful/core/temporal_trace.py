@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from .ledger import same_value
 from .temporal_view import _WORD_EVENT, Event, Trace
 
 
@@ -30,9 +31,7 @@ def _json_value(value: Any) -> Any:
 def _match_value(actual: Any, expected: Any) -> bool:
     if callable(expected):
         return bool(expected(actual))
-    if isinstance(expected, (list, dict)) and declarative(actual):
-        actual = _json_value(actual)
-    return bool(actual == expected)
+    return same_value(actual, expected)
 
 
 @dataclass(frozen=True)
@@ -360,7 +359,7 @@ def word_played(
     def _pred(trace: Trace, idx: int) -> bool:
         e = trace.events[idx]
         if claim is None and text is None:
-            return bool(e["kind"] == "playout.started")
+            return idx in trace.heard_starts
         if e["kind"] != _WORD_EVENT:
             return False
         if claim is not None and claim not in trace.claim_plays.get(idx, ()):

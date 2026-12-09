@@ -6,6 +6,7 @@ import itertools
 from dataclasses import dataclass
 
 from ...core.timebase import seconds, to_us
+from ...core.unicode import has_transcript
 
 
 @dataclass(frozen=True)
@@ -86,13 +87,13 @@ class UserSpeech:
     def owes_reply(self) -> bool:
         if self.expects_reply is not None:
             return self.expects_reply
-        return bool(self.transcript) and not self.backchannel
+        return has_transcript(self.transcript) and not self.backchannel
 
 
 def check_transcript(speech: Turn | UserSpeech) -> None:
     if not isinstance(speech.transcript, str):
         raise ValueError("speech transcript must be a string")  # noqa: TRY004
-    if speech.expects_reply and not speech.transcript.strip():
+    if speech.expects_reply and not has_transcript(speech.transcript):
         raise ValueError("expects_reply requires a speech with a transcript")
     if not isinstance(speech.retires, (list, tuple)) or not all(
         isinstance(name, str) for name in speech.retires

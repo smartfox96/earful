@@ -6,8 +6,10 @@ import json
 import re
 from typing import Any
 
+from ..ledger import same_json_text
 from .m2_context import TOOL_ITEMS as _TOOL_ITEMS
 from .m2_context import M2Context
+from .records import redact_forms
 from .report import Finding
 from .view import Shown, Speech, ToolInvocation, View
 
@@ -111,13 +113,12 @@ def _tool_output_matches(view: View, shown: dict[str, Any], expected: str) -> bo
     if shown.get("context_op"):
         return True
     got = shown["output"]
-    if got == expected:
-        return True
     cp = view.context_policy
-    if cp.redact_patterns and got == cp.redact(expected):
+    forms = redact_forms(expected, cp)
+    if got in forms:
         return True
     if cp.compact_tool_outputs and isinstance(got, str):
-        return _compact_matches(got, expected)
+        return any(_compact_matches(got, f) for f in forms)
     return False
 
 
@@ -317,12 +318,7 @@ def unrun_results(view: View, context: M2Context) -> int:
 
 
 def _same_arguments(shown: str, asked: str) -> bool:
-    if shown == asked:
-        return True
-    try:
-        return bool(json.loads(shown) == json.loads(asked))
-    except ValueError:
-        return False
+    return same_json_text(shown, asked)
 
 
 def as_asked(view: View, context: M2Context) -> None:

@@ -108,6 +108,7 @@ DECLARED: dict[str, Contract] = {
                 "handoff-context",
                 "history-before-playout",
                 "undeclared-context-transform",
+                "redacted-reply",
             ),
             exercised_by="reply or spoken text whose playout finished or was abandoned",
         ),

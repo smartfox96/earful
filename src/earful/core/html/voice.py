@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from ..checker.playing import audio_started_heard, word_heard
 from ..checker.view import Segment
 from .model import (
     _cells,
@@ -236,7 +237,7 @@ class _VoiceLane(_TimelineCanvas):
             word, length, _count, _rate = word_of.get(stamp, ("", 0, 0, 0))
             begin = instant(max(position(end) - length, 0)) if length else previous
             begin = min(max(begin, previous, t0), end)
-            late = left is not None and end > left
+            late = not word_heard(end, left)
             tip = f'"{word}" completed at {self.at(end)}' if word else f"word {stamp} completed"
             if late:
                 tip += ", after the user had hung up"
@@ -286,7 +287,14 @@ class _VoiceLane(_TimelineCanvas):
             counts.append(cut_note)
         summary += ": " + ", ".join(counts)
         left = self.run.hangup.t if self.run.hangup is not None else None
-        if left is not None and any(c > left for c in completed):
+        if left is not None and (
+            (
+                seg.started is not None
+                and seg.started.t is not None
+                and not audio_started_heard(seg.started.t, left)
+            )
+            or any(not word_heard(c, left) for c in completed)
+        ):
             summary += "; words after the hangup reached no one"
         return summary
 

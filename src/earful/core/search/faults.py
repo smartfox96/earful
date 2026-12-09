@@ -9,7 +9,7 @@ from .. import case as cases
 from ..case import Variable
 from ..case_rules import wrong_wait
 from .runner import Event
-from .space import provider_fault_specs
+from .space import DELAY_LIMIT_US, SearchSpace, provider_fault_specs
 
 
 @dataclass(frozen=True)
@@ -24,33 +24,66 @@ class Faulted:
 
 
 def faulted_versions(
-    case: cases.Case, events: list[Event], kinds: Iterable[str], wait_us: int, after: int = 0
+    case: cases.Case,
+    events: list[Event],
+    kinds: Iterable[str],
+    wait_us: int,
+    after: int = 0,
+    *,
+    delay_limit_us: int = DELAY_LIMIT_US,
+    not_built: list[str] | None = None,
 ) -> list[Faulted]:
     """``case`` with each of ``kinds`` added to each matching occurrence in ``events``."""
     out: list[Faulted] = []
+    space = SearchSpace(delay_limit_us)
     kinds = tuple(kinds)
     provider_kinds = tuple(k for k in kinds if not k.startswith("backend."))
     allowed = cases.backend_kinds(events, kinds)
     for request in (e["data"] for e in events if e["kind"] == "effect.requested"):
         nth, latency = request["request"], request["latency_us"]
         for of in allowed[nth] if nth > after else ():
-            with_one = cases.with_fault(case, of, nth, None if wrong_wait(of, 0) else wait_us)
+            wait = None if wrong_wait(of, 0) else wait_us
+            try:
+                space.check(wait, f"{of} {nth} wait")
+            except ValueError as exc:
+                if not_built is not None:
+                    not_built.append(str(exc))
+                continue
+            with_one = cases.with_fault(case, of, nth, wait)
             if with_one is None:
                 continue  # the write already has a fault
             if of != "backend.timeout":
                 out.append(Faulted(f"{of} {nth}", nth, with_one))
             elif latency < wait_us:
-                slower = cases.with_value(
-                    with_one, Variable("backend.latency", nth), wait_us + 1_000_000
-                )
                 out.append(Faulted(f"{of} {nth}, commit first", nth, with_one, as_written=True))
-                out += [Faulted(f"{of} {nth}, commit later", nth, slower)] if slower else []
+                slow_us = wait_us + 1_000_000
+                try:
+                    space.check(slow_us, f"{of} {nth}, commit later latency")
+                except ValueError as exc:
+                    if not_built is not None:
+                        not_built.append(str(exc))
+                else:
+                    slower = cases.with_value(with_one, Variable("backend.latency", nth), slow_us)
+                    out += [Faulted(f"{of} {nth}, commit later", nth, slower)] if slower else []
             else:
-                patient = cases.with_value(with_one, Variable(cases.WAIT, nth), latency + 1_000_000)
                 out.append(Faulted(f"{of} {nth}, commit later", nth, with_one, as_written=True))
-                out += [Faulted(f"{of} {nth}, commit first", nth, patient)] if patient else []
+                patient_us = latency + 1_000_000
+                try:
+                    space.check(patient_us, f"{of} {nth}, commit first wait")
+                except ValueError as exc:
+                    if not_built is not None:
+                        not_built.append(str(exc))
+                else:
+                    patient = cases.with_value(with_one, Variable(cases.WAIT, nth), patient_us)
+                    out += [Faulted(f"{of} {nth}, commit first", nth, patient)] if patient else []
     if after == 0 and provider_kinds:
         for of, nth, us in provider_fault_specs(case, events, provider_kinds):
+            try:
+                space.check(us, f"{of} {nth}")
+            except ValueError as exc:
+                if not_built is not None:
+                    not_built.append(str(exc))
+                continue
             with_one = cases.with_fault(case, of, nth, us)
             if with_one is not None:
                 out.append(Faulted(f"{of} {nth}", nth, with_one, backend=False))

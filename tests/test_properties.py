@@ -97,7 +97,9 @@ def a_case(draw, transcripts=None):
                 at,
                 transcript,
                 stt_delay_us=draw(st.sampled_from([0, 200_000, 350_000])),
-                expects_reply=draw(st.sampled_from([None, True, False])),
+                expects_reply=draw(
+                    st.sampled_from([None, True, False] if transcript else [None, False])
+                ),
                 backchannel=draw(st.booleans()),
                 retires=draw(st.lists(st.sampled_from(["book-table-1", "cancel-1"]), max_size=1)),
             )

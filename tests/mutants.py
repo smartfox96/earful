@@ -524,7 +524,7 @@ MUTANTS = [
     Mutant(
         "case: silence can owe a reply",
         "src/earful/scripted/parties/user.py",
-        "if speech.expects_reply and not speech.transcript.strip():",
+        "if speech.expects_reply and not has_transcript(speech.transcript):",
         "if False:",
         first="test_shape",
     ),
@@ -685,16 +685,16 @@ MUTANTS = [
     ),
     Mutant(
         "M2: the same arguments written out again are other arguments",
-        "src/earful/core/checker/m2_tools.py",
-        "    try:\n        return bool(json.loads(shown) == json.loads(asked))\n    except ValueError:\n        return False\n",
-        "    return False\n",
+        "src/earful/core/ledger.py",
+        "        try:\n            return same_value(json.loads(a), json.loads(b))\n        except ValueError:\n            return False\n",
+        "        return False\n",
         first="tool_item_is_not_the_call",
     ),
     Mutant(
         "M2: arguments that are no JSON equal any others",
-        "src/earful/core/checker/m2_tools.py",
-        "    except ValueError:\n        return False\n",
-        "    except ValueError:\n        return True\n",
+        "src/earful/core/ledger.py",
+        "        except ValueError:\n            return False\n",
+        "        except ValueError:\n            return True\n",
         first="tool_item_is_not_the_call",
     ),
     Mutant(
@@ -2067,8 +2067,8 @@ MUTANTS = [
     Mutant(
         "search: a second fault takes the place of the first",
         "src/earful/core/search/placer.py",
-        "            for two in faulted_versions(one.case, with_first, fault_kinds, wait_us, after=one.nth):\n",
-        "            for two in faulted_versions(case, with_first, fault_kinds, wait_us, after=one.nth):\n",
+        "            for two in faulted_versions(\n                one.case,\n                with_first,\n                fault_kinds,\n                wait_us,\n                after=one.nth,\n                delay_limit_us=self.delay_limit_us,\n                not_built=self.not_built,\n            ):\n",
+        "            for two in faulted_versions(\n                self.case,\n                with_first,\n                fault_kinds,\n                wait_us,\n                after=one.nth,\n                delay_limit_us=self.delay_limit_us,\n                not_built=self.not_built,\n            ):\n",
         first="test_pairs_put_faults_on_two_writes_and_move_speeches_under_each_fault",
     ),
     Mutant(
@@ -2451,22 +2451,22 @@ MUTANTS = [
     Mutant(
         "view: words finished after the hangup count as played",
         "src/earful/core/checker/playing.py",
-        "                if left is not None and at > left:\n",
+        "                if not word_heard(at, left):\n",
         "                if False:\n",
         first="test_m1_fails_when_the_output_plays_on_after_the_user_has_left",
     ),
     Mutant(
         "view: audio that starts after the hangup is audible",
         "src/earful/core/checker/playing.py",
-        "            return None if at is None or (left is not None and at >= left) else at\n",
+        "            return at if at is not None and audio_started_heard(at, left) else None\n",
         "            return at\n",
         first="test_audio_that_starts_as_the_user_leaves_was_never_audible",
     ),
     Mutant(
         "view: a text played in two segments is first audible when the last began",
         "src/earful/core/checker/playing.py",
-        "        first = heard(min(began, default=None))\n",
-        "        first = heard(max(began, default=None))\n",
+        "        earliest = min(began, default=None)\n",
+        "        earliest = max(began, default=None)\n",
         first="test_a_reply_played_in_two_segments_was_first_audible_when_the_first_began",
     ),
     Mutant(
@@ -3013,14 +3013,14 @@ MUTANTS = [
     Mutant(
         "L2: playing on after a gap in the buffer is a start",
         "src/earful/core/checker/playing.py",
-        "            if resumed is not None and self.asked_to_pause(paused, resumed)\n",
-        "            if resumed is not None\n",
+        "            and self.asked_to_pause(paused, resumed)\n",
+        "            and True\n",
         first="plays_on_after_a_gap_in_its_buffer",
     ),
     Mutant(
         "L2: a reply the framework resumes does not start",
         "src/earful/core/checker/l2.py",
-        "    starts = [s.started for s in view.segments.values() if s.started] + view.resumes()\n",
+        "    starts = view.heard_starts()\n",
         "    starts = [s.started for s in view.segments.values() if s.started]\n",
         first="framework_resumes_inside_the_floor_window",
     ),
@@ -3118,14 +3118,14 @@ MUTANTS = [
     Mutant(
         "L2: a speech exactly as long as the threshold has no interruption point",
         "src/earful/core/checker/l2.py",
-        "        point = reached if reached <= speech.end else None\n",
-        "        point = reached if reached < speech.end else None\n",
+        "        point = reached if reached <= closed and (left is None or reached < left) else None\n",
+        "        point = reached if reached < closed and (left is None or reached < left) else None\n",
         first="as_long_as_the_threshold",
     ),
     Mutant(
         "L2: a speech shorter than the threshold has an interruption point",
         "src/earful/core/checker/l2.py",
-        "        point = reached if reached <= speech.end else None\n",
+        "        point = reached if reached <= closed and (left is None or reached < left) else None\n",
         "        point = reached\n",
         first="as_long_as_the_threshold or shorter_than_the_threshold",
     ),
@@ -6098,15 +6098,15 @@ MUTANTS = [
     Mutant(
         "M1: a reply that played to its end and is absent from memory is within the tolerance",
         "src/earful/core/checker/m1.py",
-        "    if not cut_short and not text:\n",
+        "    if not cut_short and text is None:\n",
         "    if False:\n",
         first="absent_from_memory_fails_whatever",
     ),
     Mutant(
         "M1: a cut-off reply absent from memory fails whatever the tolerance",
         "src/earful/core/checker/m1.py",
-        "    if not cut_short and not text:\n",
-        "    if played and not text:\n",
+        "    if not cut_short and text is None:\n",
+        "    if played and text is None:\n",
         first="cut_off_reply",
     ),
     Mutant(
@@ -6767,7 +6767,7 @@ MUTANTS = [
     Mutant(
         "M1: non-prefix assistant text passes rule 1",
         "src/earful/core/checker/m1.py",
-        "    if text is not None and not plain(effective_text).startswith(plain(text)):\n",
+        "    if not prefix_ok:\n",
         "    if False:\n",
         first="m1_rule_1_catches_non_prefix_corrupted_reply",
     ),
@@ -6802,7 +6802,7 @@ MUTANTS = [
     Mutant(
         "M2: correlated user text ignores redact_patterns",
         "src/earful/core/checker/m2.py",
-        "            ok = got == expected or (bool(cp.redact_patterns) and got == plain(cp.redact(raw)))\n",
+        "            ok = any(got == plain(form) for form in redact_forms(raw, cp))\n",
         "            ok = got == expected\n",
         first="redact_patterns_pass_when_valid_and_catch_framework_corruption",
     ),
@@ -7047,7 +7047,7 @@ MUTANTS = [
     Mutant(
         "stt: trailing_interim fault is ignored",
         "src/earful/scripted/parties/stt.py",
-        "        if text and nth in trailing:\n",
+        "        if spoken and nth in trailing:\n",
         "        if False:\n",
         first="pipecat_provider_fault_stt_trailing_interim_red_and_green",
     ),
@@ -7531,8 +7531,8 @@ MUTANTS = [
     Mutant(
         "hardening: M1 skips unmatched realtime.truncated events",
         "src/earful/core/checker/m1.py",
-        '        played_us = sum(int(p["data"]["position_us"]) for p in matched)\n',
-        '        if not matched:\n            continue\n        played_us = sum(int(p["data"]["position_us"]) for p in matched)\n',
+        "        played_us = sum(seg.played_us for seg in matched)\n",
+        "        if not matched:\n            continue\n        played_us = sum(seg.played_us for seg in matched)\n",
         first="l2_dynamic_allow_interruptions_and_m1_unmatched_realtime_truncation",
     ),
     Mutant(

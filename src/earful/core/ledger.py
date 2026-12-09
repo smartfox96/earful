@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import dataclasses
+import datetime
+import decimal
 import enum
 import hashlib
 import json
 import math
 import os
 import re
+import uuid
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -70,14 +73,82 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def same_value(a: Any, b: Any) -> bool:
+    """Equality of parsed JSON values: ``bool`` never equals ``int`` or ``float``."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return len(a) == len(b) and all(k in b and same_value(v, b[k]) for k, v in a.items())
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(same_value(x, y) for x, y in zip(a, b))
+    return bool(a == b)
+
+
+def _key_norm(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {k: _key_norm(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_key_norm(v) for v in value]
+    return value
+
+
+def value_key(value: Any) -> str:
+    """Canonical grouping key for parsed JSON values that agrees with ``same_value``."""
+    return _canonical(_key_norm(value))
+
+
+def same_json_text(a: Any, b: Any) -> bool:
+    """Whether two serialized JSON strings (or values) hold equal parsed values."""
+    if isinstance(a, str) and isinstance(b, str):
+        if a == b:
+            return True
+        try:
+            return same_value(json.loads(a), json.loads(b))
+        except ValueError:
+            return False
+    return same_value(a, b)
+
+
+def canonical_json_text(value: Any) -> Any:
+    """Canonical string key for a JSON-encoded text field, or the value unchanged."""
+    if isinstance(value, str):
+        try:
+            return value_key(json.loads(value))
+        except ValueError:
+            return value
+    return value
+
+
 def json_value(value: Any, _within: frozenset[int] = frozenset()) -> Any:
-    """``value`` as JSON can hold it: an enum by its value. Anything else, a float that is
-    not a number and a value that holds itself included, becomes
+    """``value`` as JSON can hold it. Dates, times, decimals, UUIDs and enums carry their
+    ISO or value text with a ``__type__`` tag, and sets are sorted canonically. Anything else,
+    a float that is not a number and a value that holds itself included, becomes
     ``{"unrepresentable": <type>}``, since a default ``repr`` would put a memory address in
-    the ledger."""
+    the ledger. Colliding stringified dict keys (such as ``1`` and ``"1"``) raise
+    ``ValueError``."""
     unrepresentable = {"unrepresentable": type(value).__name__}
     if isinstance(value, enum.Enum):
-        return json_value(value.value, _within)
+        return {
+            "__type__": "enum",
+            "enum": type(value).__name__,
+            "value": json_value(value.value, _within),
+        }
+    if isinstance(value, datetime.datetime):
+        return {"__type__": "datetime", "value": value.isoformat()}
+    if isinstance(value, datetime.date):
+        return {"__type__": "date", "value": value.isoformat()}
+    if isinstance(value, datetime.time):
+        return {"__type__": "time", "value": value.isoformat()}
+    if isinstance(value, decimal.Decimal):
+        if not value.is_finite():
+            return unrepresentable
+        return {"__type__": "decimal", "value": str(value)}
+    if isinstance(value, uuid.UUID):
+        return {"__type__": "uuid", "value": str(value)}
     if isinstance(value, float) and not math.isfinite(value):
         return unrepresentable
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -86,9 +157,19 @@ def json_value(value: Any, _within: frozenset[int] = frozenset()) -> Any:
         return unrepresentable
     within = _within | {id(value)}
     if isinstance(value, dict):
-        return {str(k): json_value(v, within) for k, v in value.items()}
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            key = str(k)
+            if key in out:
+                raise ValueError(f"duplicate JSON key {key!r} after stringifying dict keys")
+            out[key] = json_value(v, within)
+        return out
     if isinstance(value, (list, tuple)):
         return [json_value(v, within) for v in value]
+    if isinstance(value, (set, frozenset)):
+        items = [json_value(v, within) for v in value]
+        items.sort(key=value_key)
+        return {"__type__": type(value).__name__, "value": items}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         # Field by field: ``asdict`` deep-copies each value, and a lock cannot be copied.
         fields = dataclasses.fields(value)

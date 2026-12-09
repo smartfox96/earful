@@ -187,26 +187,14 @@ def explore(
         rels = RELATIONS if metamorphic is True else tuple(metamorphic)
         remaining = None if max_runs is None else max(0, max_runs - runner.runs)
         m_report = run_metamorphic(
-            case, runner, relations=rels, max_runs=remaining, wait_us=wait_us
+            case,
+            runner,
+            relations=rels,
+            max_runs=remaining,
+            wait_us=wait_us,
+            delay_limit_us=delay_limit_us,
         )
-        found.metamorphic = m_report
-        for mf in m_report.failures:
-            fail_case = mf.minimal or mf.case or case
-            base_outcome = runner.outcome(fail_case)
-            merged = Outcome(
-                fail_case,
-                tuple(sorted({*base_outcome.failures, mf.predicate})),
-                {**base_outcome.outcomes, "METAMORPHIC": "fail"},
-                base_outcome.hash,
-                base_outcome.missing,
-                base_outcome.invalid,
-                base_outcome.refused,
-                base_outcome.error,
-                base_outcome.session_scope,
-            )
-            found.tried.append(
-                Tried(Candidate(fail_case, None, None, base=f"metamorphic {mf.relation}"), merged)
-            )
+        found.attach_metamorphic(m_report)
     return found
 
 
@@ -262,6 +250,7 @@ class _Placer:
         self.found: dict[str, Candidate] = {}
         self.impossible: list[Placement] = []
         self.unread: dict[str, Unread] = {}
+        self.not_built: list[str] = []
 
     def read(self, wanted: list[tuple[str, cases.Case]]) -> list[list[Event] | None]:
         """The ledgers of runs made to find where to put things, each named. One that cannot
@@ -344,7 +333,14 @@ class _Placer:
     ) -> tuple[list[Faulted], dict[str, list[Event]]]:
         """Each fault on each write, and the times its run makes worth moving: when the caller
         gave up, and when the write commits. Returns the faulted cases and their runs."""
-        faulted = faulted_versions(self.case, events, fault_kinds, wait_us)
+        faulted = faulted_versions(
+            self.case,
+            events,
+            fault_kinds,
+            wait_us,
+            delay_limit_us=self.delay_limit_us,
+            not_built=self.not_built,
+        )
         for one in faulted:
             self.keep(Candidate(one.case, None, None, base=one.label))
         under: dict[str, list[Event]] = {}  # label -> the run with that fault in place
@@ -400,7 +396,15 @@ class _Placer:
                 continue
             # A second fault goes on a later write of the run with the first: a retry is one.
             with_first = under.get(one.label, [])
-            for two in faulted_versions(one.case, with_first, fault_kinds, wait_us, after=one.nth):
+            for two in faulted_versions(
+                one.case,
+                with_first,
+                fault_kinds,
+                wait_us,
+                after=one.nth,
+                delay_limit_us=self.delay_limit_us,
+                not_built=self.not_built,
+            ):
                 self.keep(Candidate(two.case, None, None, base=f"{one.label} + {two.label}"))
         to = min(stretch_us, self.delay_limit_us)
         slow: list[tuple[str, cases.Case]] = []
@@ -473,4 +477,6 @@ def _run_found(
         max_runs,
         not_run=len(dropped),
         unread=list(placer.unread.values()),
+        not_built=list(placer.not_built),
+        delay_limit_us=placer.delay_limit_us,
     )

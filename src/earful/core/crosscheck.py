@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from .checker import judge
+from .checker.playing import audio_started_heard, word_heard
 from .checker.report import broken_rules
-from .ledger import session_scope
+from .checker.view import View
+from .ledger import canonical_json_text, session_scope, value_key
 from .schema import validity
 
 Event = dict[str, Any]
@@ -180,20 +182,47 @@ def _order_and_timing(
 
 
 def segments(events: list[Event]) -> list[dict[str, Any]]:
+    if events and events[0].get("kind") == "run.start":
+        return [
+            {
+                "segment": seg.segment,
+                "text": seg.text_synthesized,
+                "played": seg.played,
+                "interrupted": seg.interrupted,
+                "audible": seg.audible,
+            }
+            for seg in View(events).heard_segments()
+        ]
+    hangup_us = next((e["t_us"] for e in events if e["kind"] == "user.hangup"), None)
+    started_us = {e["data"]["segment"]: e["t_us"] for e in events if e["kind"] == "playout.started"}
     said = {
         e["data"]["utterance"]: e["data"]["text"] for e in events if e["kind"] == "tts.synthesized"
     }
-    return [
-        {
-            "segment": e["data"]["segment"],
-            "text": " ".join(said.get(u, "") for u in e["data"]["utterances"]),
-            "played": len(e["data"]["words_played"]),
-            "interrupted": e["data"]["interrupted"],
-            "audible": e["data"]["audible"],
-        }
-        for e in events
-        if e["kind"] == "playout.finished"
-    ]
+    seen_stamps: set[int] = set()
+    out: list[dict[str, Any]] = []
+    for e in events:
+        if e["kind"] != "playout.finished":
+            continue
+        d = e["data"]
+        seg_start = started_us.get(d["segment"])
+        audible = bool(d["audible"]) and (
+            seg_start is None or audio_started_heard(seg_start, hangup_us)
+        )
+        played = 0
+        for stamp, at in zip(d.get("words_played", ()), d.get("words_completed_us", ())):
+            if word_heard(at, hangup_us) and stamp not in seen_stamps:
+                seen_stamps.add(stamp)
+                played += 1
+        out.append(
+            {
+                "segment": d["segment"],
+                "text": " ".join(said.get(u, "") for u in d["utterances"]),
+                "played": played,
+                "interrupted": d["interrupted"],
+                "audible": audible,
+            }
+        )
+    return out
 
 
 def _audible(virtual: list[Event], real: list[Event], tolerance: Tolerance) -> list[Difference]:
@@ -224,7 +253,12 @@ def _item(item: dict[str, Any]) -> tuple[Any, ...]:
     if kind == "message":
         return (kind, item.get("role"), item.get("text") or "", item.get("interrupted", False))
     if kind == "function_call":
-        return (kind, item.get("name"), item.get("arguments"), item.get("call_id"))
+        return (
+            kind,
+            item.get("name"),
+            canonical_json_text(item.get("arguments")),
+            item.get("call_id"),
+        )
     if kind == "function_call_output":
         return (
             kind,
@@ -286,7 +320,7 @@ def effect_diffs(virtual: list[Event], real: list[Event]) -> list[Difference]:
                 e["data"]["request"],
                 e["data"]["intent"],
                 e["data"]["key"],
-                repr(e["data"]["payload"]),
+                value_key(e["data"]["payload"]),
                 became.get(e["data"]["request"], "no outcome"),
                 e["data"]["request"] in gave_up,
             )

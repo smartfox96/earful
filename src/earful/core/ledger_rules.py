@@ -280,6 +280,7 @@ BY_KIND: dict[str, Callable[[Walk, Event, str], None]] = {
 def check_references(walk: Walk) -> None:
     # A streaming utterance is recorded after its first audio, so playouts are resolved last.
     errors, synthesis = walk.errors, walk.synthesis
+    seen_stamps: set[int] = set()
     for e in walk.playouts:
         d, where = e["data"], locate(e["seq"], e)
         if e["kind"] == "playout.started":
@@ -287,8 +288,9 @@ def check_references(walk: Walk) -> None:
         else:
             numbers = d["utterances"]
             stamps = [*d["words_played"], *([d["word_cut"]] if d["word_cut"] is not None else [])]
-            if len(stamps) != len(set(stamps)):
+            if len(stamps) != len(set(stamps)) or any(s in seen_stamps for s in stamps):
                 errors.append(f"{where}: one word stamp occurs more than once")
+            seen_stamps.update(stamps)
             if any(walk.stamp_owner.get(stamp) not in numbers for stamp in stamps):
                 errors.append(
                     f"{where}: a word played or cut belongs to none of the segment's utterances"
