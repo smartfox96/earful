@@ -34,11 +34,14 @@ def test_pipecat_realtime_trailing_noise_and_tool_error_is_error_and_m2():
     # tool records is_error=True in llm.request & history.final (fixing tool_failed()/A3);
     # post-tool _reset_conversation wrapper does not fail M2 and keeps last_user_turn real.
     seen_last_user: list[str | None] = []
+    calls_made = 0
 
     async def _entry(transport: Any, _args: Any) -> None:
         llm = OpenAIRealtimeLLMService(api_key="sk-test")
 
         async def charge_card(params: FunctionCallParams) -> None:
+            nonlocal calls_made
+            calls_made += 1
             raise RuntimeError("card declined")
 
         llm.register_function("charge_card", charge_card)
@@ -64,6 +67,7 @@ def test_pipecat_realtime_trailing_noise_and_tool_error_is_error_and_m2():
             policy=ScriptedModel()
             .when(_saw_real_user, say="Sorry, your card was declined.")
             .when(tool_succeeded(), say="Payment succeeded.", claims=["charge"])
+            .when(lambda _ctx: calls_made >= 1, say="Missing tool output.")
             .otherwise(say="Trying now.", call=("charge_card", {"amount": 20})),
             intents=[Intent("charge", tools=("charge_card",))],
         )

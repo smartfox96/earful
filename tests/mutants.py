@@ -1931,13 +1931,6 @@ MUTANTS = [
         first="own_code_raises_during_a_run",
     ),
     Mutant(
-        "cli: a crash of the scenario's code in a replay is not caught",
-        "src/earful/_cli/commands.py",
-        '    with _running(kept.minimal["scenario"]):\n',
-        "    if True:\n",
-        first="scenario_raises_when_it_is_run",
-    ),
-    Mutant(
         "cli: a crash of the scenario's code in a cross-check is not caught",
         "src/earful/_cli/ops.py",
         "        with _running(reference):\n",

@@ -142,7 +142,7 @@ def _a_bug(*args, **kwargs):
 _RECORDED = ["the scripted output raised KeyError: 'a bug in Earful'"]
 
 
-@pytest.mark.parametrize("broken", ["_take", "_finish"])
+@pytest.mark.parametrize("broken", ["_open_segment", "_take", "_finish"])
 def test_an_exception_inside_the_sink_makes_the_run_invalid(monkeypatch, broken):
     """``_take`` runs as a frame arrives, ``_finish`` on the timer that ends a segment."""
     monkeypatch.setattr(ClockedSink, broken, _a_bug)

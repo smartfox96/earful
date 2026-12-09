@@ -623,14 +623,24 @@ def test_realtime_server_trailing_noise_segment_and_wire_filters():
 
 
 def test_run_real_seeded_entropy_crosscheck_timeout_and_named_filtering():
-    # Bug #14a: run_real with seed produces deterministic uuid4/secrets while keeping real datetime.
-    async def _sample() -> tuple[str, str, int]:
-        return str(uuid.uuid4()), secrets.token_hex(8), datetime.datetime.now().year
+    import os
+
+    # Bug #14a: run_real with seed produces deterministic uuid4/secrets while keeping real datetime,
+    # isolated from os.urandom consumption.
+    async def _sample(consume_urandom: bool = False) -> tuple[str, bytes, str, int]:
+        if consume_urandom:
+            os.urandom(32)
+        return (
+            str(uuid.uuid4()),
+            secrets.token_bytes(8),
+            secrets.token_hex(8),
+            datetime.datetime.now().year,
+        )
 
     a = run_real(_sample, timeout=5.0, seed=7)
-    b = run_real(_sample, timeout=5.0, seed=7)
-    assert a[:2] == b[:2]
-    assert a[2] >= 2024  # real wall clock, not WALL_CLOCK_EPOCH (2023)
+    b = run_real(lambda: _sample(consume_urandom=True), timeout=5.0, seed=7)
+    assert a[:3] == b[:3]
+    assert a[3] >= 2024  # real wall clock, not WALL_CLOCK_EPOCH (2023)
 
     # Bug #14a: AdapterAPI.cross_check turns asyncio.TimeoutError into an unusable Comparison.
     virt_events = _minimal_ledger()

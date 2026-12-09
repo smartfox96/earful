@@ -182,28 +182,31 @@ def test_outbound_sip_entrypoint_uses_job_context_tool_wait_and_deletes_room():
 
 def test_stateful_userdata_and_deterministic_entropy_yield_identical_hashes():
     """Shape 3: userdata + uuid4/secrets.choice/token_hex/datetime.now are 100% deterministic."""
+    import os
 
-    class OrderAgent(lk.Agent):
-        def __init__(self) -> None:
-            super().__init__(instructions="Take orders.")
+    def make_case(perturb_urandom: bool = False) -> Case:
+        class OrderAgent(lk.Agent):
+            def __init__(self) -> None:
+                super().__init__(instructions="Take orders.")
 
-        @lk.function_tool
-        async def create_order(self, context: lk.RunContext[_OrderState], item: str) -> str:
-            """Create a deterministic order id."""
-            code = secrets.choice(["ALPHA", "BETA", "GAMMA"])
-            token = secrets.token_hex(4)
-            order_uuid = str(uuid.uuid4())
-            stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
-            order_id = f"{code}-{token}-{order_uuid[:8]}@{stamp}"
-            context.userdata.orders.append(order_id)
-            return order_id
+            @lk.function_tool
+            async def create_order(self, context: lk.RunContext[_OrderState], item: str) -> str:
+                """Create a deterministic order id."""
+                if perturb_urandom:
+                    os.urandom(32)
+                code = secrets.choice(["ALPHA", "BETA", "GAMMA"])
+                token = secrets.token_hex(4)
+                order_uuid = str(uuid.uuid4())
+                stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                order_id = f"{code}-{token}-{order_uuid[:8]}@{stamp}"
+                context.userdata.orders.append(order_id)
+                return order_id
 
-    async def entrypoint(ctx: lk.JobContext) -> None:
-        await ctx.connect()
-        session = lk.AgentSession[_OrderState](userdata=_OrderState(), llm="openai/gpt-4o-mini")
-        await session.start(agent=OrderAgent(), room=ctx.room)
+        async def entrypoint(ctx: lk.JobContext) -> None:
+            await ctx.connect()
+            session = lk.AgentSession[_OrderState](userdata=_OrderState(), llm="openai/gpt-4o-mini")
+            await session.start(agent=OrderAgent(), room=ctx.room)
 
-    def make_case() -> Case:
         return Case(
             name="deterministic_orders",
             entrypoint=entrypoint,
@@ -214,7 +217,7 @@ def test_stateful_userdata_and_deterministic_entropy_yield_identical_hashes():
         )
 
     r1 = run_case(make_case(), seed=42)
-    r2 = run_case(make_case(), seed=42)
+    r2 = run_case(make_case(perturb_urandom=True), seed=42)
     r3 = run_case(make_case(), seed=99)
     assert r1.report.valid and r2.report.valid and r3.report.valid
     assert r1.hash == r2.hash
