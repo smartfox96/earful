@@ -74,6 +74,7 @@ class View(Playing):
         self.commits: list[Event] = []
         self.raised: list[Event] = []
         self.config_changes: list[Event] = []
+        self.faults_injected: list[Event] = []
         self.history: Event | None = None
         self.seeded: list[dict[str, Any]] = [dict(i) for i in self.scenario.get("history", [])]
         self.intents: dict[str, dict[str, Any]] = {
@@ -138,6 +139,8 @@ class View(Playing):
                 self.raised.append(e)
             elif kind == "app.config_changed" and d.get("what") == "options":
                 self.config_changes.append(e)
+            elif kind == "provider.fault_injected":
+                self.faults_injected.append(e)
             elif kind == "history.final":
                 self.history = e
 

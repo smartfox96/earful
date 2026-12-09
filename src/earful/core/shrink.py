@@ -23,7 +23,34 @@ MARGIN_US = 50_000
 
 
 def _keeping(case: cases.Case, name: str, keep: Sequence[int]) -> cases.Case:
+    if name == "speeches":
+        return cases.keeping_speeches(case, keep)
     return {**copy.deepcopy(case), name: [copy.deepcopy(case[name][i]) for i in keep]}
+
+
+def _retarget_fault_counts(
+    reduced: cases.Case,
+    breaks: Callable[[cases.Case], bool],
+    spent: Callable[[], bool],
+) -> tuple[cases.Case, str] | None:
+    """When removing a speech leaves a fault targeting a later occurrence count, try each
+    earlier count ``1..nth-1`` of that fault's kind in the reduced case."""
+    for idx, fault in enumerate(reduced["faults"]):
+        nth = fault["nth"]
+        if nth <= 1 or fault["of"] in cases.SPEECH_FAULT_KINDS:
+            continue
+        for candidate_nth in range(1, nth):
+            if spent():
+                return None
+            trial = copy.deepcopy(reduced)
+            trial["faults"][idx]["nth"] = candidate_nth
+            # Also retarget a paired delay on the same occurrence if present.
+            for delay in trial["delays"]:
+                if delay["of"] == "backend.latency" and delay["nth"] == nth:
+                    delay["nth"] = candidate_nth
+            if breaks(trial):
+                return trial, f"{fault['of']} #{nth} -> #{candidate_nth}"
+    return None
 
 
 def ddmin(items: Sequence[T], fails: Callable[[list[T]], bool]) -> list[T]:
@@ -158,6 +185,23 @@ def _remove(
                     current = _keeping(current, name, kept)
                     steps.append(f"removed {len(items) - len(kept)} of {len(items)} {plural}")
                     removed = True
+        if (
+            not removed
+            and drop_speeches
+            and current["speeches"]
+            and current["faults"]
+            and not spent()
+        ):
+            for idx in range(len(current["speeches"])):
+                if spent():
+                    break
+                dropped = cases.without_speech(current, idx)
+                found_retarget = _retarget_fault_counts(dropped, breaks, spent)
+                if found_retarget is not None:
+                    current, note = found_retarget
+                    steps.append(f"removed speech {idx} and retargeted {note}")
+                    removed = True
+                    break
     return current
 
 

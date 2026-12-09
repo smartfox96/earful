@@ -10,7 +10,7 @@ from .view import View
 def check(view: View, policy: policies.A1) -> ContractResult:
     verdicts = []
     for speech in view.delivered:
-        for intent in speech.retires:
+        for intent in dict.fromkeys(speech.retires):
             point = speech.delivery
             instance = {"speech": speech.index, "intent": intent}
             effects = [e for e in view.effects.values() if e.intent == intent]

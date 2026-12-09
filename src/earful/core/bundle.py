@@ -18,6 +18,7 @@ from . import case as cases
 from .bundle_relation import divergence, framework_of, reduce_variant, replay_pair
 from .checker import CONTRACTS, FAIL, PASS, check
 from .checker.report import RULES, parse_rule
+from .fault_targets import fault_targets
 from .ledger import LAST_READER, ledger_hash, read_jsonl, write_jsonl
 from .ledger import SCHEMA as LEDGER
 from .metamorphic import RELATIONS
@@ -192,6 +193,9 @@ def capture(
     else:
         original_findings = list(details_of(check(found_events), predicate))
         minimal_findings = list(details_of(check(minimal_events), predicate))
+    orig_targets = list(fault_targets(found_events))
+    min_targets = list(fault_targets(minimal_events))
+    targets_changed = bool(orig_targets or min_targets) and orig_targets != min_targets
     manifest = {
         "schema": SCHEMA,
         "schema_minor": SCHEMA_MINOR if exp is not None or relation else minor,
@@ -208,6 +212,7 @@ def capture(
             "delays": len(case["delays"]),
             "faults": len(case["faults"]),
             "findings": original_findings,
+            **({"fault_targets": orig_targets} if orig_targets else {}),
         },
         "minimal": {
             "hash": ledger_hash(minimal_events),
@@ -216,12 +221,14 @@ def capture(
             "delays": len(shrunk.case["delays"]),
             "faults": len(shrunk.case["faults"]),
             "findings": minimal_findings,
+            **({"fault_targets": min_targets} if min_targets else {}),
         },
         "reduction": {
             "runs": shrunk.runs,
             "complete": shrunk.complete,
             "steps": shrunk.steps,
             "differences": shrunk.differences,
+            **({"fault_targets_changed": True} if targets_changed else {}),
         },
         "windows": [found.to_json() for found in shrunk.windows],
         "replay": {"repeats": repeats, "distinct_hashes": 1},

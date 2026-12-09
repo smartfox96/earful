@@ -132,8 +132,8 @@ MUTANTS = [
     Mutant(
         "L1: a declared tool wait is ignored",
         "src/earful/core/checker/l1.py",
-        " + latency + wait",
-        " + latency",
+        "                + latency\n                + wait\n",
+        "                + latency\n",
         first="only_the_called_tools_wait",
     ),
     Mutant(
@@ -1130,15 +1130,15 @@ MUTANTS = [
     Mutant(
         "L1: the time the model takes to ask is not in the budget of its tool calls",
         "src/earful/core/checker/l1.py",
-        '            trace.elapsed += data["duration_us"] + audio + latency + wait\n',
-        "            trace.elapsed += audio + latency + wait\n",
+        '            trace.elapsed += (\n                data["duration_us"]\n                + l1_faults.call_fault_us(view, current.call)\n                + audio\n                + latency\n                + wait\n            )\n',
+        "            trace.elapsed += (\n                l1_faults.call_fault_us(view, current.call)\n                + audio\n                + latency\n                + wait\n            )\n",
         first="deadline_adds_the_delays",
     ),
     Mutant(
         "L1: the audio of a reply that asks for tools is not in the budget of what follows",
         "src/earful/core/checker/l1.py",
-        " + audio + latency + wait",
-        " + latency + wait",
+        "                + audio\n                + latency\n                + wait\n",
+        "                + latency\n                + wait\n",
         first="deadline_adds_the_delays",
     ),
     Mutant(
@@ -1982,8 +1982,8 @@ MUTANTS = [
     Mutant(
         "L1: the voice's default ttfb",
         "src/earful/core/checker/l1.py",
-        '        if item is not None and item.parts:\n            return int(item.parts[0].event["data"]["ttfb_us"])\n',
-        '        if False:\n            return int(item.parts[0].event["data"]["ttfb_us"])\n',
+        '        if item is not None and item.parts:\n            base = int(item.parts[0].event["data"]["ttfb_us"])\n',
+        '        if False:\n            base = int(item.parts[0].event["data"]["ttfb_us"])\n',
         first="test_l1_budgets_a_reply_with_the_delays_declared_for_it",
     ),
     Mutant(
@@ -2004,15 +2004,15 @@ MUTANTS = [
     Mutant(
         "backend: a timed-out write never commits",
         "src/earful/core/backend.py",
-        '        if fault != "backend.drop" and (fault != "backend.stall" or applied_stall):\n',
-        '        if fault not in ("backend.drop", "backend.timeout") and (fault != "backend.stall" or applied_stall):\n',
+        '        outcome: asyncio.Future[str] = loop.create_future()\n        if fault != "backend.drop" and (fault != "backend.stall" or applied_stall):\n',
+        '        outcome: asyncio.Future[str] = loop.create_future()\n        if fault not in ("backend.drop", "backend.timeout") and (fault != "backend.stall" or applied_stall):\n',
         first="test_a_fault_on_the_write_is_what_the_tool_raises",
     ),
     Mutant(
         "backend: a rejected write commits",
         "src/earful/core/backend.py",
-        '                rejected=fault == "backend.error",\n',
-        "                rejected=False,\n",
+        '                rejected=fault == "backend.error",\n                idempotent=idempotent,\n',
+        "                rejected=False,\n                idempotent=idempotent,\n",
         first="test_run_exits_1_when_the_scenario_breaks_a_rule_as_it_does_from_a_saved_case",
     ),
     Mutant(
@@ -3090,8 +3090,8 @@ MUTANTS = [
     Mutant(
         "L2: a reply that stops at the interruption point was not audible at it",
         "src/earful/core/checker/l2.py",
-        "            run = next((r for r in runs if r[0][0][0] <= point <= r[0][-1][1]), None)\n",
-        "            run = next((r for r in runs if r[0][0][0] <= point < r[0][-1][1]), None)\n",
+        "            under_way = [r for r in runs if r[0][0][0] <= point <= r[0][-1][1]]\n",
+        "            under_way = [r for r in runs if r[0][0][0] <= point < r[0][-1][1]]\n",
         first="stops_at_the_interruption_point",
     ),
     Mutant(
@@ -6091,8 +6091,8 @@ MUTANTS = [
     Mutant(
         "L2: a reply that starts at the interruption point is not under way",
         "src/earful/core/checker/l2.py",
-        "            run = next((r for r in runs if r[0][0][0] <= point <= r[0][-1][1]), None)\n",
-        "            run = next((r for r in runs if r[0][0][0] < point <= r[0][-1][1]), None)\n",
+        "            under_way = [r for r in runs if r[0][0][0] <= point <= r[0][-1][1]]\n",
+        "            under_way = [r for r in runs if r[0][0][0] < point <= r[0][-1][1]]\n",
         first="held_to_the_bound",
     ),
     Mutant(
@@ -8861,8 +8861,8 @@ MUTANTS = [
     Mutant(
         "core/metamorphic: _insert_noise omit out['speeches'].append({'start_us': start_us, 'end_us': start_us + duration_us,…",
         "src/earful/core/metamorphic.py",
-        '    out["speeches"].append(\n        {\n            "start_us": start_us,\n            "end_us": start_us + duration_us,\n            "transcript": "",\n            "stt_delay_us": 0,\n            "expects_reply": False,\n            "backchannel": False,\n            "retires": [],\n        }\n    )\n',
-        "    pass\n",
+        '    out = cases.with_speech_inserted(\n        case,\n        {\n            "start_us": start_us,\n            "end_us": start_us + duration_us,\n            "transcript": "",\n            "stt_delay_us": 0,\n            "expects_reply": False,\n            "backchannel": False,\n            "retires": [],\n        },\n    )\n',
+        "    out = copy.deepcopy(case)\n",
         first="metamorphic_noise_duration_respects_zero_and_equal_min_speech",
     ),
     Mutant(

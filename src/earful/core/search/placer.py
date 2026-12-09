@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from .. import case as cases
 from ..case import Variable
 from .coverage import Exploration, Plan, Tried, Unread
-from .faults import Faulted, faulted_versions
+from .faults import Faulted, faulted_versions, variant_faults
 from .random_search import check_samples, minimize_random_breaks, sample_random_candidates
 from .runner import Each, Event, Outcome, Run, Runner
 
@@ -164,7 +164,7 @@ def explore(
     faulted, under = placer.under_faults(events, fault_kinds, wait_us)
     if pairs:
         placer.in_pairs(events, faulted, under, fault_kinds, wait_us, stretch_us)
-    placer.under_profiles(events, profiles)
+    placer.under_profiles(events, profiles, wait_us=wait_us)
     for candidate in sample_random_candidates(
         case,
         events,
@@ -406,10 +406,11 @@ class _Placer:
                 not_built=self.not_built,
             ):
                 self.keep(Candidate(two.case, None, None, base=f"{one.label} + {two.label}"))
+        base_clean = cases.without_faults(self.case)
         to = min(stretch_us, self.delay_limit_us)
         slow: list[tuple[str, cases.Case]] = []
         for delay in delay_handles(events, STRETCHED):
-            longer = cases.with_value(self.case, delay.variable, to)
+            longer = cases.with_value(base_clean, delay.variable, to)
             if delay.value_us < to and longer is not None:
                 label = f"{delay.variable}, stretched"
                 slow.append((label, longer))
@@ -419,10 +420,24 @@ class _Placer:
             if produced is not None:
                 self.move_speeches(longer, produced, label, coarse=True)
                 self.move_hangup(longer, produced, label, coarse=True)
+                self._place_variant_faults(longer, produced, label, wait_us)
 
-    def under_profiles(self, events: list[Event], profiles: int) -> None:
+    def _place_variant_faults(
+        self, variant: cases.Case, produced: list[Event], label: str, wait_us: int
+    ) -> None:
+        for f in variant_faults(
+            self.case,
+            variant,
+            produced,
+            wait_us,
+            delay_limit_us=self.delay_limit_us,
+            not_built=self.not_built,
+        ):
+            self.keep(Candidate(f.case, None, None, base=f"{label} + {f.label}"))
+
+    def under_profiles(self, events: list[Event], profiles: int, *, wait_us: int = WAIT_US) -> None:
         """The speeches moved again under seeded redraws of every provider delay."""
-        case = self.case
+        case = cases.without_faults(self.case)
         applied = delay_handles(events, cases.DELAY_KINDS)
         redrawn: list[cases.Case] = []
         for number in range(1, profiles + 1):
@@ -439,6 +454,7 @@ class _Placer:
             if produced is not None:
                 self.keep(Candidate(profile, None, None, base=f"profile {number}"))
                 self.move_speeches(profile, produced, f"profile {number}")
+                self._place_variant_faults(profile, produced, f"profile {number}", wait_us)
 
 
 def _run_found(

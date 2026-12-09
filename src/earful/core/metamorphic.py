@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -189,8 +188,8 @@ def retry_diverges(base: list[Event], retried: list[Event]) -> list[str]:
 
 
 def _insert_noise(case: cases.Case, start_us: int, duration_us: int) -> cases.Case | None:
-    out = copy.deepcopy(case)
-    out["speeches"].append(
+    out = cases.with_speech_inserted(
+        case,
         {
             "start_us": start_us,
             "end_us": start_us + duration_us,
@@ -199,9 +198,8 @@ def _insert_noise(case: cases.Case, start_us: int, duration_us: int) -> cases.Ca
             "expects_reply": False,
             "backchannel": False,
             "retires": [],
-        }
+        },
     )
-    out["speeches"].sort(key=lambda s: s["start_us"])
     return None if cases.validate(out) else out
 
 

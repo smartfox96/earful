@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+from ..fault_targets import fault_targets
 from ..ledger import session_scope
 from ..schema import validity
 from .contracts import DECLARED
@@ -56,6 +57,7 @@ def check(
     data = events[0].get("data") if events and isinstance(events[0], dict) else None
     scope = session_scope(data) if isinstance(data, dict) else ""
     pending, unapplied = _left(events)
+    targets = fault_targets(events)
     errors = tuple(
         f"Tool {info['name']} raised {info['error']}: {info['message']}"
         for event in events
@@ -84,6 +86,7 @@ def check(
             app_errors=app_errors,
             pending=pending,
             unapplied=unapplied,
+            fault_targets=targets,
         )
     view = View(events)
     results = judge(events, view)
@@ -102,6 +105,7 @@ def check(
         session_scope=scope,
         pending=pending,
         unapplied=unapplied,
+        fault_targets=targets,
     )
 
 

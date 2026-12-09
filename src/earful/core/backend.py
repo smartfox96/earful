@@ -250,6 +250,9 @@ class EffectBackend:
                 pair for pair in self._duplicate_timers if pair[1] is not done
             ]
             request = self._requests + 1
+            fault, _give_up_us = self._faults.get(request, (None, None))
+            applied_stall = fault == "backend.stall" and request in self._stalls_applied
+            dup_latency_us = 0 if applied_stall else self._latencies_us.get(request, latency_us)
             self._ledger.append(
                 "backend",
                 "effect.requested",
@@ -258,11 +261,19 @@ class EffectBackend:
                 key=key,
                 payload=payload,
                 tool=tool_id,
-                latency_us=latency_us,
+                latency_us=dup_latency_us,
             )
             self._requests = request
             dup_outcome: asyncio.Future[str] = loop.create_future()
-            self._schedule(dup_outcome, request, intent, key, latency_us, rejected=False)
+            if fault != "backend.drop" and (fault != "backend.stall" or applied_stall):
+                self._schedule(
+                    dup_outcome,
+                    request,
+                    intent,
+                    key,
+                    dup_latency_us,
+                    rejected=fault == "backend.error",
+                )
             if not done.done():
                 done.set_result(None)
 

@@ -1746,9 +1746,18 @@ def _spoke_after_the_turn(events, start_us, **said):
     """Speech 1 ends at 6.0 s and its clock starts at 6.2 s, with nothing to spare: the model
     call at 6.5 s is late unless the speech at ``start_us`` excuses it."""
     speeches = events[0]["data"]["scenario"]["speeches"]
-    later = {**speeches[1], "speech": 2, "start_us": start_us, "end_us": start_us + 50_000}
-    speeches.append({**later, **said})
-    return check(_over_at_once(events)).results["L1"]
+    later = {**speeches[1], "speech": 2, "start_us": start_us, "end_us": start_us + 50_000, **said}
+    speeches.append(later)
+    out = _over_at_once(events)
+    if later["transcript"]:
+        delivered_at = of(out, "history.final")["t_us"] - 1
+        final = {
+            **of(out, "user.transcript_final", 1),
+            "t_us": delivered_at,
+            "data": {"speech": 2, "text": later["transcript"]},
+        }
+        out = _moved([*out, final], final, delivered_at)
+    return check(out).results["L1"]
 
 
 def _noise_after_the_turn(events, start_us, timeout_us):
@@ -2239,7 +2248,7 @@ def test_l1_a_speech_that_starts_at_the_deadline_does_not_carry_the_obligation(
 ):
     result = _spoke_after_the_turn(barge, start_us)
     if carried:
-        assert [v.instance for v in result.verdicts] == [{"speech": 0}]
+        assert [v.instance for v in result.verdicts] == [{"speech": 0}, {"speech": 2}]
         (note,) = result.notes
         assert note.startswith("speech 1: the user spoke again before a response was due;")
     else:

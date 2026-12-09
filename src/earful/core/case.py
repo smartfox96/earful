@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
@@ -98,9 +99,46 @@ def canonical(case: Case) -> str:
     return json.dumps(case, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def without_speech(case: Case, index: int) -> Case:
+def keeping_speeches(case: Case, keep: Sequence[int]) -> Case:
+    """``case`` keeping only the speeches at indices ``keep``, dropping speech-indexed faults
+    for removed speeches and renumbering surviving speech-indexed faults."""
     out = copy.deepcopy(case)
-    del out["speeches"][index]
+    kept = list(keep)
+    remap = {old_idx + 1: new_idx + 1 for new_idx, old_idx in enumerate(kept)}
+    out["speeches"] = [out["speeches"][i] for i in kept]
+    new_faults: list[dict[str, Any]] = []
+    for fault in out["faults"]:
+        if fault["of"] in SPEECH_FAULT_KINDS:
+            mapped = remap.get(fault["nth"])
+            if mapped is None:
+                continue
+            fault["nth"] = mapped
+        new_faults.append(fault)
+    out["faults"] = new_faults
+    return out
+
+
+def without_speech(case: Case, index: int) -> Case:
+    return keeping_speeches(case, [i for i in range(len(case["speeches"])) if i != index])
+
+
+def with_speech_inserted(case: Case, speech: dict[str, Any]) -> Case:
+    """Insert ``speech`` in ``start_us`` order and shift speech-indexed faults after it."""
+    out = copy.deepcopy(case)
+    speeches = out["speeches"]
+    at = 0
+    while at < len(speeches) and speeches[at]["start_us"] <= speech["start_us"]:
+        at += 1
+    speeches.insert(at, copy.deepcopy(speech))
+    for fault in out["faults"]:
+        if fault["of"] in SPEECH_FAULT_KINDS and fault["nth"] > at:
+            fault["nth"] += 1
+    return out
+
+
+def without_faults(case: Case) -> Case:
+    out = copy.deepcopy(case)
+    out["faults"] = []
     return out
 
 
@@ -150,6 +188,13 @@ LIFECYCLE_FAULT_KINDS = (
     "user.mid_speech_hangup",
     "client.duplicate_write",
     "session.close_with_write_pending",
+)
+SPEECH_FAULT_KINDS = (
+    "stt.trailing_interim",
+    "stt.revise",
+    "turn.early_eou",
+    "turn.late_eou",
+    "user.mid_speech_hangup",
 )
 ALL_FAULT_KINDS = (*FAULT_KINDS, *PROVIDER_FAULT_KINDS, *LIFECYCLE_FAULT_KINDS)
 FAULT_PROFILES: dict[str, tuple[str, ...]] = {
@@ -364,6 +409,7 @@ __all__ = [
     "LIFECYCLE_FAULT_KINDS",
     "PROVIDER_FAULT_KINDS",
     "SCHEMA",
+    "SPEECH_FAULT_KINDS",
     "SPEECH_KINDS",
     "WAIT",
     "Case",
@@ -371,6 +417,7 @@ __all__ = [
     "backend_kinds",
     "canonical",
     "http_writes",
+    "keeping_speeches",
     "load_schema",
     "refused_on_http",
     "unapplied",
@@ -378,8 +425,10 @@ __all__ = [
     "validate",
     "value",
     "with_fault",
+    "with_speech_inserted",
     "with_value",
     "without_delay",
+    "without_faults",
     "without_hangup",
     "without_speech",
 ]

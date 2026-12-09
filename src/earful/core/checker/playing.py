@@ -248,6 +248,7 @@ class Playing:
                     continue
                 playout.played += 1
                 playout.completed_us[word_idx] = at
+                playout.word_segment[word_idx] = segment
             if d["word_cut"] in index_of:
                 playout.cut = 1
             if playout.outlasted_hangup:
@@ -299,4 +300,7 @@ class Playing:
             for paused, resumed in segment.pauses:
                 if paused["t_us"] == start and resumed is not None and index > 0:
                     start = resumed["t_us"]
+        seg = playout.word_segment.get(index)
+        if seg is not None and seg.started is not None:
+            start = max(start, seg.started["t_us"])
         return start

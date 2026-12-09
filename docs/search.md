@@ -475,8 +475,8 @@ The manifest freezes the failure. Its shape is
 | `formats` | The versions of the `ledger`, `contracts` and `case` formats the bundle is written in |
 | `environment` | What it was made with, by name. The LiveKit adapter gives the framework, Earful, the interpreter, the platform, and a digest of every installed distribution and its version. For the record; a replay does not depend on it |
 | `scenario_digest` | SHA-256 of the source of the one module that defines the scenario's function. Empty if that source could not be read. What it covers is set out under Replaying |
-| `original`, `minimal` | Per case: the ledger `hash`, the `case_digest` of its case file, how many `speeches`, declared `delays` and `faults` it has, and the checker's `findings` for the frozen rule, in its own words |
-| `reduction` | `runs`: how many times the system was run. `complete`: false if the budget was spent first. `steps`: what was done, in order. `differences`: every way the reduced case differs from the author's scenario |
+| `original`, `minimal` | Per case: the ledger `hash`, the `case_digest` of its case file, how many `speeches`, declared `delays` and `faults` it has, the checker's `findings` for the frozen rule in its own words, and (when faults are declared) `fault_targets` saying in words what each fault hit |
+| `reduction` | `runs`: how many times the system was run. `complete`: false if the budget was spent first. `steps`: what was done, in order. `differences`: every way the reduced case differs from the author's scenario. `fault_targets_changed`: true when what declared faults hit in the minimal case differs from what they hit in the original case (Earful does not claim a fault in a derived case is the same fault) |
 | `windows` | For each speech of the reduced case, and each time the reduction settled: the `variable`, `lo_us`, `hi_us`, `width_us`, `lo_end`, `hi_end`, `resolution_us`, and whether it is an `instant` |
 | `replay` | `repeats`: how many times the reduced case was run again when the bundle was made. `distinct_hashes`: how many different ledgers that gave, always 1 |
 

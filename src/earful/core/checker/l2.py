@@ -89,7 +89,12 @@ def check(view: View, policy: policies.L2) -> ContractResult:
         # A reply that starts at the point itself may start there, and is held to the bound.
         run = None
         if point is not None:
-            run = next((r for r in runs if r[0][0][0] <= point <= r[0][-1][1]), None)
+            under_way = [r for r in runs if r[0][0][0] <= point <= r[0][-1][1]]
+            run = max(
+                under_way,
+                default=None,
+                key=lambda r: max((b for a, b in r[0] if a < closed and b >= point), default=point),
+            )
         if interruptions_allowed and point is not None:
             # What was heard of it from the point on: a gap that outlasts the floor ends it.
             heard = [b for a, b in run[0] if a < closed and b >= point] if run else []

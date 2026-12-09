@@ -287,6 +287,7 @@ class Playout:
     played: int = 0  # words whose last sample was consumed
     cut: int = 0  # 1 if playout stopped inside one of its words
     completed_us: dict[int, int] = field(default_factory=dict)  # word index -> completion time
+    word_segment: dict[int, Segment] = field(default_factory=dict)  # word index -> segment
     first_audible_us: int | None = None
     first_started_us: int | None = None
     outlasted_hangup: bool = False

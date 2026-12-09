@@ -90,4 +90,27 @@ def faulted_versions(
     return out
 
 
-__all__ = ["Faulted", "faulted_versions"]
+def variant_faults(
+    source_case: cases.Case,
+    variant: cases.Case,
+    produced: list[Event],
+    wait_us: int,
+    *,
+    delay_limit_us: int = DELAY_LIMIT_US,
+    not_built: list[str] | None = None,
+) -> list[Faulted]:
+    """Place faults of the kinds declared in ``source_case`` onto ``variant``'s unfaulted run."""
+    orig_kinds = tuple(dict.fromkeys(f["of"] for f in source_case["faults"]))
+    if not orig_kinds:
+        return []
+    return faulted_versions(
+        variant,
+        produced,
+        orig_kinds,
+        wait_us,
+        delay_limit_us=delay_limit_us,
+        not_built=not_built,
+    )
+
+
+__all__ = ["Faulted", "faulted_versions", "variant_faults"]

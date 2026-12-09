@@ -171,6 +171,7 @@ class Report:
     unheard: tuple[str, ...] = ()  # speeches whose audio reached no active recognizer
     pending: tuple[str, ...] = ()  # the application's work still running at the end
     unapplied: tuple[str, ...] = ()  # declared effects, delays and faults the run never reached
+    fault_targets: tuple[str, ...] = ()  # what each declared fault hit in this run
 
     def outcome(self, contract: str) -> str:
         return self.results[contract].outcome
@@ -186,7 +187,14 @@ class Report:
 
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
-        for name in ("tool_errors", "app_errors", "unheard", "pending", "unapplied"):
+        for name in (
+            "tool_errors",
+            "app_errors",
+            "unheard",
+            "pending",
+            "unapplied",
+            "fault_targets",
+        ):
             if not data[name]:
                 del data[name]
         if not self.session_scope:
@@ -216,6 +224,7 @@ class Report:
         out.extend(self.app_errors)
         out += [f"unheard  {line}" for line in self.unheard]
         out += [f"unapplied  {line}" for line in self.unapplied]
+        out += [f"fault  {line}" for line in self.fault_targets]
         out += [f"left running  {name}" for name in self.pending]
         if not self.valid:
             return [*out, *(f"invalid: {reason}" for reason in self.invalid)]
