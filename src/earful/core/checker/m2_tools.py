@@ -282,6 +282,8 @@ def unrun_results(view: View, context: M2Context) -> int:
             continue  # judged with its call
         if item.get("context_op"):
             continue
+        if invocation is None and not item["is_error"] and cp.allow_synthetic_tools:
+            continue
         if invocation is None and call_id in synthetic:
             if cp.allow_synthetic_tools:
                 continue

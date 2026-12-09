@@ -12,6 +12,7 @@ from . import crosscheck
 from .checker import check
 from .checker.records import plain
 from .reduce import reduce_case
+from .schema import validity
 from .search import (
     DEFAULT_VARIABLES,
     DELAY_LIMIT_US,
@@ -171,11 +172,11 @@ def _memory_diff(a: list[Event], b: list[Event]) -> list[AspectDiff]:
     for extra in sorted(theirs - ours):
         out.append(AspectDiff("memory", f"{extra} present in B only"))
 
-    def _committed(events: list[Event]) -> list[list[tuple[Any, ...]]]:
+    def _committed(events: list[Event]) -> list[tuple[Any, ...]]:
         return [
-            [crosscheck._item(i) for i in e["data"].get("items", ())]
+            crosscheck._item(e["data"]["item"])
             for e in events
-            if e["kind"] == "memory.committed"
+            if e["kind"] == "memory.committed" and isinstance(e["data"].get("item"), dict)
         ]
 
     comm_a, comm_b = _committed(a), _committed(b)
@@ -200,6 +201,11 @@ def compare_ledgers(
     unknown = sorted(set(aspects) - set(DIFF_ASPECTS))
     if unknown:
         raise ValueError(f"unknown diff aspects {unknown}; choose from {list(DIFF_ASPECTS)}")
+    invalid_a, invalid_b = validity(events_a), validity(events_b)
+    if invalid_a or invalid_b:
+        if invalid_a != invalid_b:
+            return [AspectDiff("validity", f"validity differs: B={invalid_b}, A={invalid_a}")]
+        return [AspectDiff("validity", f"both ledgers are invalid: {invalid_a}")]
     diffs: list[AspectDiff] = []
     for aspect in aspects:
         if aspect == "effects":

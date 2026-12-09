@@ -216,6 +216,7 @@ def _settle(
 ) -> tuple[cases.Case, list[Window]]:
     """Measure each moved time variable and settle it away from the failure's edges."""
     windows: list[Window] = []
+    moved = False
     for variable in moved_times(author, current):
         found = measured(current, variable)
         if found is None:
@@ -231,8 +232,18 @@ def _settle(
             candidate = cases.with_value(current, variable, to)
             if candidate is not None and breaks(candidate):
                 current = candidate
+                moved = True
                 steps.append(f"{variable}: settled at {to} us, inside {found.lo_us}..{found.hi_us}")
         windows.append(found)
+    if moved:
+        refreshed: list[Window] = []
+        for variable in moved_times(author, current):
+            found = measured(current, variable)
+            if found is None:
+                break
+            refreshed.append(found)
+        if len(refreshed) == len(moved_times(author, current)):
+            windows = refreshed
     return current, windows
 
 
@@ -260,7 +271,11 @@ def shrink(
         return runner.runs - start >= max_runs
 
     def breaks(candidate: cases.Case) -> bool:
-        return not cases.validate(candidate) and not spent() and runner.breaks(candidate, predicate)
+        return (
+            not cases.validate(candidate)
+            and (runner.seen(candidate) or not spent())
+            and runner.breaks(candidate, predicate)
+        )
 
     current = _isolate(author, current, breaks, steps)
     # Removing one kind of thing can make another removable, so the passes repeat until a

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from . import case as cases
 from .checker import FAIL, PASS, check
@@ -76,3 +76,18 @@ def replay_pair(
         else:
             variant.outcomes[predicate.contract] = PASS
     return variant, base.hash or "", framework, unapplied
+
+
+def parse_relations(spec: bool | str | Iterable[str]) -> tuple[str, ...]:
+    """Validate and normalize a ``metamorphic=`` option into relation names."""
+    from .metamorphic import RELATIONS
+
+    if spec is True:
+        return RELATIONS
+    if not spec:
+        return ()
+    rels = (spec,) if isinstance(spec, str) else tuple(spec)
+    unknown = sorted(set(rels) - set(RELATIONS))
+    if unknown:
+        raise ValueError(f"unknown metamorphic relations {unknown}; choose from {list(RELATIONS)}")
+    return rels

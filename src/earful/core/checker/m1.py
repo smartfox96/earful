@@ -210,6 +210,8 @@ def _check_realtime_truncations(view: View, policy: policies.M1) -> list[Verdict
     out: list[Verdict] = []
     for e in truncs:
         d = e["data"]
+        if d["utterance"] is None and d["call"] is None:
+            continue
         utt_nums: set[int] = set()
         if d["utterance"] is not None:
             utt_nums.add(d["utterance"])

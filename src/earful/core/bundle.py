@@ -25,7 +25,7 @@ from .metamorphic import RELATIONS
 from .predicate import ExpectationPredicate, Predicate, details_of, failures
 from .reduce import Reduced
 from .schema import validate as ledger_errors
-from .search import Run, Runner, judged
+from .search import CaseRefused, Outcome, Run, Runner, judged
 from .shrink import Shrunk, shrink
 from .temporal import Expectation
 
@@ -262,7 +262,7 @@ class Bundle:
 
 def _json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="ascii"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except OSError as exc:
         raise ValueError(f"cannot read {path}: {exc.strerror}") from exc
     except ValueError as exc:  # not JSON, or not ASCII
@@ -425,15 +425,11 @@ def replay(
     changed = None
     if fingerprint is not None and recorded:
         changed = fingerprint(bundle.minimal["scenario"]) != recorded
-    outcomes = []
+    outcomes: list[Outcome] = []
     framework: dict[str, str] = {}
-    unapplied: list[str] = []
-    baseline_hashes: list[str] = []
-    expect = (
-        (bundle.predicate.expectation,)
-        if isinstance(bundle.predicate, ExpectationPredicate)
-        else ()
-    )
+    unapplied, baseline_hashes = [], []
+    pred = bundle.predicate
+    expect = (pred.expectation,) if isinstance(pred, ExpectationPredicate) else ()
     for _ in range(repeats):
         if bundle.predicate.contract == "METAMORPHIC":
             outcome, base_hash, framework, unused = replay_pair(
@@ -442,10 +438,17 @@ def replay(
             baseline_hashes.append(base_hash)
             unapplied.extend(unused)
         else:
-            events = run(bundle.minimal)
-            framework = framework_of(events)
-            unapplied += check(events).unapplied
-            outcome = judged(bundle.minimal, events, expect=expect)
+            try:
+                events = run(bundle.minimal)
+            except CaseRefused:
+                raise
+            except (SystemExit, Exception) as exc:  # noqa: BLE001
+                err = f"{type(exc).__name__}: {exc}"
+                outcome = Outcome(bundle.minimal, invalid=(err,), error=err)
+            else:
+                framework = framework_of(events)
+                unapplied += check(events).unapplied
+                outcome = judged(bundle.minimal, events, expect=expect)
         outcomes.append(outcome)
     # A run that is not valid evidence has no failures, so it never counts as breaking.
     broke = [bundle.predicate in o.failures for o in outcomes]

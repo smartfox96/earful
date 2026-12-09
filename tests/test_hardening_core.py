@@ -488,7 +488,21 @@ def test_diff_validates_arguments_fault_profile_memory_and_cli_missing_file(caps
                 2_400_000,
                 {"call": 2, "handle": 2, "step": 1, "agent": None, "items": []},
             ),
-            ("llm", "memory.committed", 2_410_000, {"items": []}),
+            (
+                "llm",
+                "memory.committed",
+                2_410_000,
+                {
+                    "item": {
+                        "type": "message",
+                        "id": "m1",
+                        "role": "assistant",
+                        "text": "Hi.",
+                        "interrupted": False,
+                        "parts": [],
+                    }
+                },
+            ),
         ]
     )
     mem_diffs = diff.compare_ledgers(ev_a, ev_b, aspects=("memory",))

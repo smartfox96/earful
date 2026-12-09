@@ -80,6 +80,14 @@ def _user_event(walk: Walk, e: Event, where: str) -> None:
         walk.delivered.add(d["speech"])
 
 
+def _user_interim(walk: Walk, e: Event, where: str) -> None:
+    d, errors = e["data"], walk.errors
+    if d["speech"] >= len(walk.speeches):
+        errors.append(f"{where}: speech {d['speech']} is not declared")
+    if walk.origin_seq is None or walk.origin_seq > e["seq"]:
+        errors.append(f"{where}: comes before user.origin")
+
+
 def _llm_request(walk: Walk, e: Event, where: str) -> None:
     d = e["data"]
     if d["call"] in walk.requests:
@@ -253,6 +261,7 @@ def _realtime_truncated(walk: Walk, e: Event, where: str) -> None:
 BY_KIND: dict[str, Callable[[Walk, Event, str], None]] = {
     "user.vad_start": _user_event,
     "user.vad_end": _user_event,
+    "user.transcript_interim": _user_interim,
     "user.transcript_final": _user_event,
     "llm.request": _llm_request,
     "llm.response": _llm_response,

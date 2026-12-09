@@ -58,6 +58,7 @@ class RunPorts:
     disconnect: Callable[[], Awaitable[None]]  # the user leaves
     history: Callable[[], FinalHistory]
     close: Callable[[], Awaitable[None]]  # stops whatever still runs and releases the run
+    playout_progress: Callable[[], tuple[int, int]] = lambda: (0, 0)
 
 
 CaseT_contra = TypeVar("CaseT_contra", contravariant=True)

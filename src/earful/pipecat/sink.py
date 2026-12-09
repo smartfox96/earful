@@ -95,6 +95,11 @@ class ClockedOutput(BaseOutputTransport):
     def playing(self) -> bool:
         return self._segment is not None or self._writing
 
+    @property
+    def progress(self) -> tuple[int, int]:
+        seg = self._segment
+        return (self._segments, seg.pushed if seg is not None else 0)
+
     async def start(self, frame: StartFrame) -> None:
         await super().start(frame)
         await self.set_transport_ready(frame)

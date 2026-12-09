@@ -42,7 +42,7 @@ def _user_text(view: View, context: _Context) -> None:
     present_texts.discard("")
     for index in context.holds.stray:
         item = context.items[index]
-        if item.get("context_op") or cp.allow_synthetic_turns:
+        if item.get("context_op"):
             continue
         text = item.get("text")
         if plain(text) in present_texts:
@@ -53,6 +53,8 @@ def _user_text(view: View, context: _Context) -> None:
                     (context.event["seq"],),
                 )
             )
+            continue
+        if cp.allow_synthetic_turns:
             continue
         context.unknown.append(
             (
@@ -260,6 +262,8 @@ def _replies(view: View, context: _Context) -> None:
             context.findings.append(
                 Finding("rule c", f"{key} appears before it was generated", (event["seq"],))
             )
+            continue
+        if not plain(spoken.text):
             continue
         first_idx = entries[0][0]
         if not context.items[first_idx].get("context_op"):

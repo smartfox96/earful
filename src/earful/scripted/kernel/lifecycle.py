@@ -189,6 +189,7 @@ class _Ending:
             return
         loop = asyncio.get_running_loop()
         settle_by = loop.time() + self.timeout
+        prev_progress = self.ports.playout_progress()
         while not self.ended():
             quieted = asyncio.ensure_future(quiet(self.busy))
             await _first(
@@ -202,6 +203,11 @@ class _Ending:
             if self.ended():
                 return
             if not quieted.done() and self.busy():
+                cur_progress = self.ports.playout_progress()
+                if not livelocked(loop) and cur_progress != prev_progress:
+                    prev_progress = cur_progress
+                    settle_by = loop.time() + self.timeout
+                    continue
                 doing = self.doing()
                 msg = f"the agent was still busy {self.timeout:g} s after the scenario: {doing}"
                 if livelocked(loop):

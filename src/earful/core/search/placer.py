@@ -132,6 +132,9 @@ def explore(
     if preset == "quick":
         words = False
     check_samples(random)
+    from ..bundle_relation import parse_relations
+
+    meta_rels = parse_relations(metamorphic)
     wanted_speeches, wanted_moments = _wanted(case, speeches, moments, profiles, max_runs)
     for name, value, least in (
         ("delay_limit_us", delay_limit_us, 1),
@@ -180,16 +183,14 @@ def explore(
     found = _run_found(placer, original, max_runs, planned)
     if random:
         minimize_random_breaks(case, found, max_runs=max_runs)
-    if metamorphic:
-        from ..metamorphic import RELATIONS
+    if meta_rels:
         from ..metamorphic import metamorphic as run_metamorphic
 
-        rels = RELATIONS if metamorphic is True else tuple(metamorphic)
         remaining = None if max_runs is None else max(0, max_runs - runner.runs)
         m_report = run_metamorphic(
             case,
             runner,
-            relations=rels,
+            relations=meta_rels,
             max_runs=remaining,
             wait_us=wait_us,
             delay_limit_us=delay_limit_us,

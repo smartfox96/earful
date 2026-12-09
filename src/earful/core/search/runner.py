@@ -90,10 +90,10 @@ def attempt(
     An explicit refusal, a process exit or an operating system failure is recorded as a refusal."""
     try:
         events = run(case)
-    except SystemExit as exc:
-        return Outcome(case, refused=f"scenario called sys.exit({exc.code!r})"), None
-    except (OSError, CaseRefused) as exc:
+    except CaseRefused as exc:
         return Outcome(case, refused=str(exc) or type(exc).__name__), None
+    except SystemExit as exc:
+        return Outcome(case, error=f"scenario called sys.exit({exc.code!r})"), None
     except Exception as exc:  # noqa: BLE001
         return Outcome(case, error=f"{type(exc).__name__}: {exc}"), None
     outcome = judged(case, events, expect=expect)

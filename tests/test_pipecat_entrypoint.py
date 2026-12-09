@@ -578,7 +578,7 @@ def _http_retry_case(key):
         async with aiohttp.ClientSession() as client:
             try:
                 response = await client.get("https://bistro.example/config")
-            except aiohttp.ServerDisconnectedError:
+            except aiohttp.ClientError:
                 pass  # the fixture has a usable local configuration
             else:
                 assert await response.json() == {"open": True}

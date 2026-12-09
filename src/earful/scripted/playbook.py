@@ -278,6 +278,8 @@ def _given(
             f"answer must be a Reply (or use say=/call= keyword arguments), "
             f"got {type(answer).__name__}"
         )
+    if say and not say.strip():
+        raise ValueError("say cannot be whitespace-only; pass nonempty text or omit say")
     spelled = bool(say or call or claims or ttft is not None or duration is not None)
     if answer is not None and spelled:
         raise ValueError("give a Reply, or the parts of one, not both")

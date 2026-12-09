@@ -27,7 +27,7 @@ class Trace:
         self.word_prefix: dict[int, tuple[str, str]] = {}  # idx -> (prev_prefix, curr_prefix)
         self.heard_starts: set[int] = set()
         self.call_agent: dict[int, str | None] = {}
-        self._index_cache: dict[int, list[int]] = {}
+        self._index_cache: dict[Formula, list[int]] = {}
         hangup_us = next((int(e["t_us"]) for e in raw_events if e["kind"] == "user.hangup"), None)
         self.hangup_us: int | None = hangup_us
         seg_started_us: dict[int, int] = {}
@@ -180,9 +180,8 @@ class Trace:
 
     def matches(self, formula: Formula) -> list[int]:
         """Sorted indices where ``formula`` holds (cached per formula object for this trace)."""
-        key = id(formula)
-        found = self._index_cache.get(key)
+        found = self._index_cache.get(formula)
         if found is None:
             found = [i for i in range(len(self.events)) if formula.eval_at(self, i).ok]
-            self._index_cache[key] = found
+            self._index_cache[formula] = found
         return found

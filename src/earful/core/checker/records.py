@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -9,6 +10,12 @@ from ..context_policy import ContextPolicy
 from ..unicode import has_transcript
 
 Event = dict[str, Any]
+
+_CJK_KANA_THAI = (
+    r"[\u0E00-\u0E7F\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF"
+    r"\uF900-\uFAFF\U00020000-\U0002FFFF]"
+)
+_NO_SPACE_EDGE = re.compile(rf"(?<={_CJK_KANA_THAI}) | (?={_CJK_KANA_THAI})")
 
 
 @dataclass
@@ -43,8 +50,9 @@ class Speech:
 
 
 def plain(text: str | None) -> str:
-    """A text with its runs of whitespace as single spaces, as texts are compared."""
-    return " ".join((text or "").split())
+    """A text with its runs of whitespace as single spaces (none beside CJK, kana, or Thai)."""
+    collapsed = " ".join((text or "").split())
+    return _NO_SPACE_EDGE.sub("", collapsed)
 
 
 def redact_forms(text: str, policy: ContextPolicy) -> list[str]:
@@ -113,10 +121,11 @@ def held_words(words: list[str], text: str) -> tuple[int, int]:
     1 if it ends inside the word after them."""
     held, at = 0, 0
     remembered = len(plain(text))
-    for word in words:
-        if remembered < at + len(word):
+    for idx in range(1, len(words) + 1):
+        end = len(plain(" ".join(words[:idx])))
+        if remembered < end:
             return held, int(remembered > at)
-        held, at = held + 1, at + len(word) + 1
+        held, at = idx, end
     return held, 0
 
 

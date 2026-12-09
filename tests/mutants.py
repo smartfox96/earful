@@ -1468,8 +1468,8 @@ MUTANTS = [
     Mutant(
         "search: any ValueError a run raises is taken for a refusal",
         "src/earful/core/search/runner.py",
-        "(OSError, CaseRefused)",
-        "(OSError, ValueError)",
+        "except CaseRefused as exc:",
+        "except ValueError as exc:",
         first="one_bad_run_does_not_end_a_search or refused_only_if_the_adapter_refused_it",
     ),
     Mutant(
@@ -6795,7 +6795,7 @@ MUTANTS = [
     Mutant(
         "M2: undeclared synthetic user turn passes instead of unobservable",
         "src/earful/core/checker/m2.py",
-        '        if item.get("context_op") or cp.allow_synthetic_turns:\n',
+        "        if cp.allow_synthetic_turns:\n",
         "        if True:\n",
         first="undeclared_synthetic_turns_and_tools_yield_unobservable_not_false_pass_or_fail",
     ),
@@ -7517,8 +7517,8 @@ MUTANTS = [
     Mutant(
         "hardening: Always deduplicates distinct Implies trigger failures",
         "src/earful/core/temporal.py",
-        "                if not is_implies:\n",
-        "                if True:\n",
+        "                if res.seqs and res.seqs in seen:\n                    continue\n                if res.seqs:\n                    seen.add(res.seqs)\n",
+        "                tail = res.seqs[1:] if len(res.seqs) > 1 else ()\n                if tail and tail in seen:\n                    continue\n                if tail:\n                    seen.add(tail)\n",
         first="temporal_causal_ordering_at_equal_t_us_and_selectors_and_always",
     ),
     Mutant(

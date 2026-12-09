@@ -100,6 +100,8 @@ def _diff(args: argparse.Namespace) -> int:
         for path, events in ((args.target, events_a), (args.other, events_b)):
             if errors := schema.validate(events):
                 raise Refused(f"{path}: {errors[0]}")
+            if invalid := schema.validity(events):
+                raise Refused(f"{path} is not a valid ledger: {invalid[0]}")
         found = diff.compare_ledgers(events_a, events_b, aspects=aspects)
         result = diff.DiffResult(
             diverged=bool(found),

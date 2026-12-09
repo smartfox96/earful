@@ -323,7 +323,7 @@ class EffectBackend:
             else:
                 if not outcome.done():
                     outcome.set_result(receipt)
-            if pending is not None:
+            if pending is not None and not pending[1].done():
                 pending[1].set_result(None)
 
         if latency_us <= 0:

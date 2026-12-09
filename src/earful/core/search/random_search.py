@@ -66,9 +66,7 @@ def sample_random_candidates(
         return []
     pool, delays = sample_occurrences(case, events, kinds, fault_kinds, wait_us)
     speech_slots = list(range(len(case["speeches"]))) if speeches is None else sorted(speeches)
-    horizon = min(
-        delay_limit_us, max(max((e["t_us"] for e in events), default=0) + 1_000_000, 3_000_000)
-    )
+    horizon = max(max((e["t_us"] for e in events), default=0) + 1_000_000, 3_000_000)
     seen, found = {cases.canonical(case)}, []
     for idx in range(1, samples + 1):
         rng = Random(f"{case['seed']}:random:{idx}")

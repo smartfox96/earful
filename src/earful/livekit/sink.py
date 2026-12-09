@@ -95,6 +95,13 @@ class ClockedSink(io.AudioOutput):
     def stamp_errors(self) -> int:
         return self._reader.errors + self._resampled + self._short
 
+    @property
+    def progress(self) -> tuple[int, int]:
+        seg = self._segment
+        if seg is None or seg.started_us is None:
+            return (self._segments, 0)
+        return (self._segments, min(seg.played_us(self._ledger.now_us()), seg.pushed_us()))
+
     def _take(self, segment: _Segment, runs: list[tuple[int, int]]) -> None:
         for stamp, count in runs:
             if segment.runs and segment.runs[-1][0] == stamp:

@@ -161,10 +161,10 @@ def noise_diverges(base: list[Event], noisy: list[Event]) -> list[str]:
         base_cancelled = base_tools.get(name, Counter()).get("tool.cancelled", 0)
         if counts.get("tool.cancelled", 0) > base_cancelled:
             reasons.append(f"tool {name!r} was cancelled by sub-threshold noise")
-    base_l1 = check(base).results["L1"].outcome
-    noisy_l1 = check(noisy).results["L1"].outcome
-    if noisy_l1 == FAIL and base_l1 != FAIL:
-        reasons.append("liveness (L1) failed under sub-threshold noise")
+    base_outcomes, noisy_outcomes = check(base).outcomes(), check(noisy).outcomes()
+    for contract, outcome in sorted(noisy_outcomes.items()):
+        if outcome == FAIL and base_outcomes.get(contract) != FAIL:
+            reasons.append(f"{contract} failed under sub-threshold noise")
     base_spoken, noisy_spoken = _spoken_segments(base), _spoken_segments(noisy)
     if base_spoken != noisy_spoken:
         reasons.append(

@@ -350,10 +350,23 @@ def write_jsonl(
     path.write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
+def _refuse_constant(token: str) -> Any:
+    raise ValueError(f"invalid JSON constant {token!r}")
+
+
 def read_jsonl(path: str | os.PathLike[str]) -> list[dict[str, Any]]:
     """The events of a ledger file, in order."""
     text = Path(path).read_text(encoding="utf-8-sig")
-    return [json.loads(line) for line in text.splitlines() if line]
+    out: list[dict[str, Any]] = []
+    for line_no, raw in enumerate(text.split("\n"), 1):
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line, parse_constant=_refuse_constant))
+        except ValueError as exc:
+            raise ValueError(f"line {line_no}: {exc}") from exc
+    return out
 
 
 def compare_view(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

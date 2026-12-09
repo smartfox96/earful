@@ -150,6 +150,7 @@ class VenvWorker:
         self._scenario = scenario
         self._seed = seed
         self._next_id = 0
+        self._crashes = 0
         self._default_case: cases.Case | None = None
 
     @property
@@ -172,16 +173,34 @@ class VenvWorker:
         )
 
     def _rpc(self, payload: dict[str, Any], *, _retried: bool = False) -> dict[str, Any]:
+        if (
+            hasattr(self._proc, "poll")
+            and self._proc.poll() is not None
+            and self._scenario is not None
+        ):
+            if self._crashes >= 2:
+                raise RuntimeError(f"worker {self.python} crashed repeatedly: {self._read_err()}")
+            self._restart()
         self._next_id += 1
         req_id = self._next_id
         wire = {**payload, "id": req_id}
         proc = self._proc
         assert proc.stdin is not None and proc.stdout is not None
-        proc.stdin.write(json.dumps(wire, separators=(",", ":")) + "\n")
-        proc.stdin.flush()
-        reply = proc.stdout.readline()
+        try:
+            proc.stdin.write(json.dumps(wire, separators=(",", ":")) + "\n")
+            proc.stdin.flush()
+            reply = proc.stdout.readline()
+        except OSError as exc:
+            reply = ""
+            if not self._read_err():
+                raise RuntimeError(f"worker {self.python} pipe failed: {exc}") from exc
         if not reply:
-            raise RuntimeError(f"worker {self.python} exited mid-run: {self._read_err()}")
+            self._crashes += 1
+            stderr = self._read_err()
+            if self._scenario is not None and self._crashes < 2:
+                with contextlib.suppress(RuntimeError, OSError):
+                    self._restart()
+            raise RuntimeError(f"worker {self.python} exited mid-run: {stderr}")
         try:
             msg: dict[str, Any] = json.loads(reply)
         except json.JSONDecodeError as exc:

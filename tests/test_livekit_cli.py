@@ -341,13 +341,15 @@ def test_a_kept_failure_whose_scenario_raises_when_it_is_run_is_refused_in_one_l
     kept = tmp_path / "kept"
     shutil.copytree(KEPT_3702, kept)
     monkeypatch.setattr(shipped, "book_then_interrupt", crashes_when_run)
-    for command in ("replay", "crosscheck"):
-        status, out, err = earful(capsys, command, kept)
-        assert status == REFUSED and out == "", err
-        assert len(err.splitlines()) == 1 and err.startswith(
-            "earful: scenario 'earful.livekit.cases:book_then_interrupt' could not be run: "
-            "RuntimeError: no database (test_livekit_cli.py, line "
-        )
+    status, out, err = earful(capsys, "crosscheck", kept)
+    assert status == REFUSED and out == "", err
+    assert len(err.splitlines()) == 1 and err.startswith(
+        "earful: scenario 'earful.livekit.cases:book_then_interrupt' could not be run: "
+        "RuntimeError: no database (test_livekit_cli.py, line "
+    )
+    # TD13: replay records a raising run as an invalid replay (NO_VERDICT) instead of crashing.
+    status, out, err = earful(capsys, "replay", kept)
+    assert status == NO_VERDICT and "RuntimeError: no database" in out and err == ""
 
 
 def test_a_kept_failure_whose_scenario_no_longer_builds_is_refused_in_one_line(

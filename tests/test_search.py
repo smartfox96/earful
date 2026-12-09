@@ -2231,13 +2231,19 @@ def test_a_replay_with_a_damaged_header_is_refused(tmp_path, events):
         bundle.replay(kept, lambda case: events, repeats=1)
 
 
-@pytest.mark.parametrize("exc", [SystemExit(), OSError()])
-def test_an_exit_or_os_error_names_the_reason_a_search_case_was_refused(exc):
-    def refused(_case):
+@pytest.mark.parametrize("exc", [SystemExit(), OSError(), TimeoutError()])
+def test_an_exit_or_os_error_fails_the_search_while_case_refused_is_refused(exc):
+    def fails(_case):
         raise exc
 
-    outcome = evaluate(refused, a_case(BOOK))
-    assert outcome.why_not == "refused" and outcome.reason
+    outcome = evaluate(fails, a_case(BOOK))
+    assert outcome.why_not == "error" and outcome.reason
+
+    def refused(_case):
+        raise CaseRefused("not modelled")
+
+    refused_outcome = evaluate(refused, a_case(BOOK))
+    assert refused_outcome.why_not == "refused" and "not modelled" in refused_outcome.reason
 
 
 def test_an_untested_release_stays_visible_in_the_report_and_kept_bundle(tmp_path):
