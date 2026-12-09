@@ -139,6 +139,8 @@
               "backend.error",
               "backend.timeout",
               "backend.drop",
+              "backend.stall",
+              "backend.applied_then_error",
               "stt.trailing_interim",
               "stt.revise",
               "llm.stall",
@@ -149,6 +151,8 @@
               "tts.stall",
               "tts.reconnect_delay",
               "http.connection_reset",
+              "http.connection_aborted",
+              "http.connection_refused",
               "turn.early_eou",
               "turn.late_eou",
               "user.mid_speech_hangup",
@@ -169,6 +173,10 @@
             ],
             "minimum": 0,
             "description": "Fault timing parameter in microseconds (wait, delay, or cutoff). Null for backend.error and optional for tts.drop_word_events."
+          },
+          "applied": {
+            "type": "boolean",
+            "description": "backend.stall only: whether the server applies the write at read. Absent: not applied."
           }
         }
       }

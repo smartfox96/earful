@@ -80,6 +80,8 @@ def validate(case: Any) -> list[str]:
     if sum(f["of"] == "user.mid_speech_hangup" for f in case["faults"]) > 1:
         errors.append("faults: user.mid_speech_hangup may be declared at most once")
     for n, fault in enumerate(case["faults"]):
+        if fault.get("applied") is not None and fault["of"] != "backend.stall":
+            errors.append(f"faults/{n}: only backend.stall says whether the write is applied")
         if rules.wrong_wait(fault["of"], fault["us"]):
             if fault["us"] is not None:
                 errors.append(f"faults/{n}: {fault['of']} takes no wait/delay in microseconds")
@@ -118,7 +120,13 @@ SPEECH_KINDS = ("speech.position", "speech.end", "speech.stt_delay")
 DELAY_KINDS = ("llm.ttft", "llm.duration", "tts.ttfb", "backend.latency")
 WAIT = "backend.wait"  # how long the caller of a write with a timeout or a drop waits
 HANGUP = "user.hangup"
-FAULT_KINDS = ("backend.error", "backend.timeout", "backend.drop")
+FAULT_KINDS = (
+    "backend.error",
+    "backend.timeout",
+    "backend.drop",
+    "backend.stall",
+    "backend.applied_then_error",
+)
 PROVIDER_FAULT_KINDS = (
     "stt.trailing_interim",
     "stt.revise",
@@ -130,6 +138,8 @@ PROVIDER_FAULT_KINDS = (
     "tts.stall",
     "tts.reconnect_delay",
     "http.connection_reset",
+    "http.connection_aborted",
+    "http.connection_refused",
     "turn.early_eou",
     "turn.late_eou",
 )
@@ -292,6 +302,56 @@ def unapplied(events: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def http_writes(events: list[dict[str, Any]]) -> dict[int, int]:
+    """Each backend write an HTTP request made, by write number: the request's number. A
+    ledger from before the link (no ``client`` on its requests) has each such request
+    recorded just before its write."""
+    linked = any("client" in e["data"] for e in events if e["kind"] == "http.requested")
+    out: dict[int, int] = {}
+    for before, event in zip([None, *events], events):
+        if event["kind"] != "effect.requested":
+            continue
+        data = event["data"]
+        if linked:
+            if data.get("http") is not None:
+                out[data["request"]] = data["http"]
+        elif (
+            before is not None
+            and before["kind"] == "http.requested"
+            and (before["data"]["intent"], before["data"]["tool"]) == (data["intent"], data["tool"])
+        ):
+            out[data["request"]] = before["data"]["request"]
+    return out
+
+
+def refused_on_http(case: Case, events: list[dict[str, Any]]) -> str | None:
+    """Why a stored case and the ledger it gave are refused: a fault an HTTP write cannot
+    take (``case_rules.HTTP_FAULTS``), named with the write. None if nothing is refused."""
+    writes = http_writes(events)
+    for fault in case["faults"]:
+        text = rules.http_refusal(fault["of"])
+        if text is not None and fault["nth"] in writes:
+            return f"{text} (backend write {fault['nth']})"
+    return None
+
+
+def backend_kinds(events: list[dict[str, Any]], kinds: tuple[str, ...]) -> dict[int, list[str]]:
+    """For each backend write of a run, the kinds of ``kinds`` a search may add to it: an HTTP
+    write takes the rows of the HTTP table, an ``effect()`` write the kinds it always took."""
+    on_http = set(rules.http_write_faults())
+    writes = http_writes(events)
+    return {
+        e["data"]["request"]: [
+            of
+            for of in kinds
+            if of in FAULT_KINDS
+            and (of in on_http if e["data"]["request"] in writes else of not in rules.HTTP_ONLY)
+        ]
+        for e in events
+        if e["kind"] == "effect.requested"
+    }
+
+
 __all__ = [
     "ALL_FAULT_KINDS",
     "DELAY_KINDS",
@@ -305,8 +365,11 @@ __all__ = [
     "WAIT",
     "Case",
     "Variable",
+    "backend_kinds",
     "canonical",
+    "http_writes",
     "load_schema",
+    "refused_on_http",
     "unapplied",
     "unused_effects",
     "validate",

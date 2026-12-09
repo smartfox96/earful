@@ -775,7 +775,10 @@ def test_where_livekit_is_absent_every_other_test_runs_and_a_skip_fails_the_job(
         in jobs["prose"]
     )
     # And with no framework, none of the files that need one.
-    bare = "scripts/ran_every_test.sh --without livekit --without pipecat --without pydantic\n"
+    bare = (
+        "scripts/ran_every_test.sh --without livekit --without pipecat"
+        " --without pydantic --without aiohttp\n"
+    )
     assert bare + "          .venvs/bare/bin/python -n auto\n" in jobs["bare"]
     assert "        run: scripts/make_bare_env.sh\n" in jobs["bare"]
 

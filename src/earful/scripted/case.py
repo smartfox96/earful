@@ -54,11 +54,13 @@ class Delay:
 @dataclass(frozen=True)
 class Fault:
     """A fault the scenario declares for backend write ``nth``, counted from 1.
-    A ``backend.timeout`` write still commits; ``backend.error`` and ``backend.drop`` do not."""
+    A ``backend.timeout`` write still commits; ``backend.error`` and ``backend.drop`` do not.
+    On an HTTP route each fault is what a server does (docs/testing.md)."""
 
     of: str
     nth: int
     seconds: float | None = None  # how long the caller waits; not used by backend.error
+    applied: bool = False  # backend.stall only: the server applies the write at read
 
 
 @dataclass
@@ -183,6 +185,11 @@ def check_case(case: Case) -> None:
             raise ValueError(f"unknown fault {fault.of!r}; choose from {list(ALL_FAULT_KINDS)}")
         if fault.nth < 1:
             raise ValueError(f"fault {fault.of} #{fault.nth}: nth counts from 1")
+        if not isinstance(fault.applied, bool) or (fault.applied and fault.of != "backend.stall"):
+            raise ValueError(
+                f"fault {fault.of} #{fault.nth}: only backend.stall says whether the write is "
+                "applied, as True or False"
+            )
         if rules.wrong_wait(fault.of, fault.seconds):
             if fault.seconds is not None:
                 raise ValueError(
@@ -275,3 +282,18 @@ def backend_faults(case: Case) -> dict[int, tuple[str, int | None]]:
         for f in case.faults
         if f.of.startswith("backend.")
     }
+
+
+def stalls_applied(case: Case) -> frozenset[int]:
+    """The backend writes whose declared ``backend.stall`` applies the write at read."""
+    return frozenset(f.nth for f in case.faults if f.of == "backend.stall" and f.applied)
+
+
+def encode_fault(fault: Fault) -> dict[str, Any]:
+    """``fault`` as a case or a ledger header holds it; ``applied`` only when it is true."""
+    encoded: dict[str, Any] = {
+        "of": fault.of,
+        "nth": fault.nth,
+        "us": None if fault.seconds is None else to_us(fault.seconds),
+    }
+    return {**encoded, "applied": True} if fault.applied else encoded

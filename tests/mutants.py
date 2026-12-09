@@ -2004,21 +2004,21 @@ MUTANTS = [
     Mutant(
         "backend: a timed-out write never commits",
         "src/earful/core/backend.py",
-        '        if fault != "backend.drop":\n',
-        '        if fault not in ("backend.drop", "backend.timeout"):\n',
+        '        if fault != "backend.drop" and (fault != "backend.stall" or applied_stall):\n',
+        '        if fault not in ("backend.drop", "backend.timeout") and (fault != "backend.stall" or applied_stall):\n',
         first="test_a_fault_on_the_write_is_what_the_tool_raises",
     ),
     Mutant(
         "backend: a rejected write commits",
         "src/earful/core/backend.py",
-        'rejected=fault == "backend.error"\n',
-        "rejected=False\n",
+        '                rejected=fault == "backend.error",\n',
+        "                rejected=False,\n",
         first="test_run_exits_1_when_the_scenario_breaks_a_rule_as_it_does_from_a_saved_case",
     ),
     Mutant(
         "backend: the caller is told at once",
         "src/earful/core/backend.py",
-        "            await asyncio.sleep(to_seconds(give_up_us))\n",
+        "            await asyncio.sleep(to_seconds(pending.give_up_us))\n",
         "            await asyncio.sleep(0)\n",
         first="test_a_caller_that_times_out_first_is_told_so_and_the_write_still_commits",
     ),
@@ -2308,7 +2308,12 @@ MUTANTS = [
         "src/earful/scripted/scenario.py",
         (
             "    case.faults = [\n"
-            '        Fault(f["of"], f["nth"], None if f["us"] is None else to_seconds(f["us"]))\n'
+            "        Fault(\n"
+            '            f["of"],\n'
+            '            f["nth"],\n'
+            '            None if f["us"] is None else to_seconds(f["us"]),\n'
+            '            f.get("applied", False),\n'
+            "        )\n"
             '        for f in data["faults"]\n'
             "    ]\n"
         ),
@@ -2359,8 +2364,14 @@ MUTANTS = [
     Mutant(
         "backend: a rejected write whose caller has gone is not recorded",
         "src/earful/core/backend.py",
-        ('        if fault != "backend.drop":\n            self._schedule('),
-        ('        if fault not in ("backend.drop", "backend.error"):\n            self._schedule('),
+        (
+            '        if fault != "backend.drop" and (fault != "backend.stall" or applied_stall):\n'
+            "            self._schedule("
+        ),
+        (
+            '        if fault not in ("backend.drop", "backend.error") and (fault != "backend.stall" or applied_stall):\n'
+            "            self._schedule("
+        ),
         first="test_run_exits_1_when_the_scenario_breaks_a_rule_as_it_does_from_a_saved_case",
     ),
     Mutant(
@@ -7422,7 +7433,7 @@ MUTANTS = [
     Mutant(
         "backend: session.close_with_write_pending does not extend write latency",
         "src/earful/core/backend.py",
-        "            latency_us = max(latency_us, close_after_us + 100_000)\n",
+        "            latency_us = latency_us if at_once else max(latency_us, close_after_us + 100_000)\n",
         "            latency_us = latency_us\n",
         first="livekit_lifecycle_faults_and_realtime_tts_faults",
     ),
@@ -9129,24 +9140,17 @@ MUTANTS = [
     ),
     Mutant(
         "HTTP routes: an idempotency header keeps its original casing",
-        "src/earful/scripted/http.py",
-        "key = req.headers.get(route.key_header.lower())",
-        "key = req.headers.get(route.key_header)",
-        first="backend_error_timeout_drop_and_idempotency",
+        "src/earful/scripted/http_server.py",
+        "key = request.headers.get(route.key_header.lower())",
+        "key = request.headers.get(route.key_header)",
+        first="backend_error_drop_and_idempotency",
     ),
     Mutant(
-        "HTTP routes: a reset never leaves a durable write in flight",
-        "src/earful/scripted/http.py",
-        "            if route.intent is not None and us is not None:",
-        "            if False:",
+        "HTTP routes: a reset with a time closes before it reads the request",
+        "src/earful/scripted/http_server.py",
+        "        if nth in self.resets and self.resets[nth] is None:",
+        "        if nth in self.resets:",
         first="connection_reset_and_setup_ledger",
-    ),
-    Mutant(
-        "aiohttp response stream: reading a chunk does not advance the cursor",
-        "src/earful/scripted/http_aiohttp.py",
-        "        self._offset = end",
-        "        self._offset = len(self._body)",
-        first="http_response_stream_reads_and_yields_the_remaining_body",
     ),
     Mutant(
         "cassette: a missing recording delegates to the fallback",

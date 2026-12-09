@@ -361,8 +361,9 @@ position stopped inside, if any, and `word_cut_samples` how many of its samples 
 
 | Kind | Fields | When |
 | --- | --- | --- |
-| `http.requested` | `request`, `method`, `url`, `intent`, `tool` | A request matched a declared route. HTTP request ordinals count from 1 independently of backend writes. Read-only routes use a null intent. Calls outside a witnessed tool use a null tool. Setup requests appear just after `run.start` |
-| `effect.requested` | `request`, `intent`, `key`, `payload`, `tool`, `latency_us` | A tool asks for a write. `tool` is the witnessed invocation that asked, if any |
+| `http.requested` | `request`, `method`, `url`, `intent`, `tool`, `client`, `connection`, `retry_of` | A request matched a declared route, recorded when its last byte reached the server. HTTP request ordinals count from 1 independently of backend writes. Read-only routes use a null intent. Calls outside a witnessed tool use a null tool. Setup requests appear just after `run.start`. `client` names the client library and release; `connection` the connection that carried it; `retry_of`, when present, the request the server closed without an answer in the same instant that this one repeats: the client library's retry |
+| `http.client_closed` | `request` | The client closed the connection while the request was waiting for its answer, at the instant the server saw it. A write the server had read is not undone |
+| `effect.requested` | `request`, `intent`, `key`, `payload`, `tool`, `latency_us`, `http` | A tool asks for a write. `tool` is the witnessed invocation that asked, if any. `http`, when present, is the HTTP request that made it |
 | `effect.committed` | `request`, `intent`, `key`, `receipt`, `count_for_intent` | The write becomes durable |
 | `effect.deduplicated` | `request`, `intent`, `key`, `receipt` | In `keyed` mode, the key already committed; the original receipt is returned |
 | `effect.failed` | `request`, `intent`, `key` | The backend rejected the write. Nothing was committed and the caller was told |

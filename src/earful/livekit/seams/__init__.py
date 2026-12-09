@@ -44,6 +44,7 @@ from .providers import (
 from .session import (
     agent_hook,
     agent_option,
+    bind_http_context,
     bind_job_context,
     clear_agent_provider,
     close_reason,
@@ -79,6 +80,7 @@ __all__ = [
     "TranscriptSynchronizer",
     "agent_hook",
     "agent_option",
+    "bind_http_context",
     "bind_job_context",
     "call_id",
     "called_name",

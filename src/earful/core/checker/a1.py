@@ -31,6 +31,30 @@ def check(view: View, policy: policies.A1) -> ContractResult:
                     )
                 )
                 continue
+            tied = [
+                e.requested
+                for e in effects
+                if e.requested["t_us"] == point["t_us"] and view.write_order_unknown(e)
+            ]
+            if tied:
+                verdicts.append(
+                    verdict(
+                        "A1",
+                        instance,
+                        f"cannot tell whether {intent!r} was written after the retirement",
+                        events=[point, *tied],
+                        missing=[
+                            (
+                                "http-write-order",
+                                (
+                                    "an HTTP write in the instant of the retirement, from a "
+                                    "client whose writes do not order as its caller's step"
+                                ),
+                            )
+                        ],
+                    )
+                )
+                continue
 
             new = [e for e in effects if e.requested["seq"] > point["seq"]]
             late = [

@@ -243,9 +243,10 @@ A fault declared for one backend write or provider event
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `of` | required | Backend: `'backend.error'`, `'backend.timeout'`, `'backend.drop'`. Provider: `'stt.trailing_interim'`, `'stt.revise'`, `'tts.drop_word_events'`, `'tts.reconnect_delay'`, `'turn.early_eou'`, `'turn.late_eou'` |
+| `of` | required | Backend: `'backend.error'`, `'backend.timeout'`, `'backend.drop'`, `'backend.stall'`, `'backend.applied_then_error'`. HTTP: `'http.connection_reset'`, `'http.connection_aborted'`, `'http.connection_refused'`. Provider: `'stt.trailing_interim'`, `'stt.revise'`, `'tts.drop_word_events'`, `'tts.reconnect_delay'`, `'turn.early_eou'`, `'turn.late_eou'`. On an HTTP route each is what a server does ([`testing.md`](testing.md#running-an-existing-application-with-http)) |
 | `nth` | required | Which occurrence, counted from 1 |
 | `seconds` | `None` | Fault timing parameter in seconds (caller wait for backend timeout/drop, offset or delay for provider faults). Refused for `'backend.error'`, optional for `'tts.drop_word_events'` |
+| `applied` | `False` | `'backend.stall'` only: the server applies the write at read |
 
 ### `ContextPolicy`, `mark_context` and `context_op`
 

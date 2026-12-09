@@ -1069,7 +1069,10 @@ def test_troubleshooting_covers_runtime_diagnostics():
             "the scripted input did not complete within",
             ("backend write {pending} had no outcome", "backend write 1 had no outcome"),
         ),
-        "scripted/http.py": ("unmatched HTTP request", "synchronous httpx.Client cannot run"),
+        "scripted/http_server.py": ("unmatched HTTP request",),
+        "scripted/http_httpcore.py": (
+            ("synchronous {client}.Client cannot run", "synchronous httpx.Client cannot run"),
+        ),
         "scripted/cassette.py": (
             "has no recorded reply for context",
             "does not exist; run earful record first",

@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 
 from earful.core import case as cases
 from earful.core.case import Variable
+from earful.core.case_rules import wrong_wait
 from earful.core.checker import FAIL, NOT_EXERCISED, PASS, UNOBSERVABLE, check
 from earful.core.checker.report import RULES
 from earful.core.ledger import SOURCES, read_jsonl, run_id
@@ -124,7 +125,7 @@ def a_case(draw, transcripts=None):
                 {
                     "of": of,
                     "nth": nth,
-                    "us": None if of == "backend.error" else draw(st.integers(0, 3_000_000)),
+                    "us": None if wrong_wait(of, 0) else draw(st.integers(0, 3_000_000)),
                 }
                 for nth, of in faults.items()
             ),

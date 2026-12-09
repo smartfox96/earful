@@ -22,6 +22,10 @@ from .records import (
     unseeded,
 )
 
+# Client libraries whose request reaches the server after a same-instant event of the
+# caller's step: httpx on httpcore 1 (measured on 0.28.1); aiohttp and httpx2 order as the step.
+UNORDERED_HTTP_CLIENTS = ("httpx",)
+
 
 @dataclass(frozen=True)
 class Shown:
@@ -65,6 +69,7 @@ class View(Playing):
         self.segments: dict[int, Segment] = {}
         self.tools: dict[int, ToolInvocation] = {}
         self.effects: dict[int, Effect] = {}
+        self.http_requests: dict[int, Event] = {}
         self.commands: list[Event] = []
         self.commits: list[Event] = []
         self.raised: list[Event] = []
@@ -119,6 +124,8 @@ class View(Playing):
                 self.tools[d["tool"]] = ToolInvocation(d["tool"], d["name"], d["call_id"], e)
             elif kind in ("tool.returned", "tool.raised", "tool.cancelled"):
                 self.tools[d["tool"]].outcome = e
+            elif kind == "http.requested":
+                self.http_requests[d["request"]] = e
             elif kind == "effect.requested":
                 self.effects[d["request"]] = Effect(d["request"], d["intent"], e)
             elif kind in ("effect.committed", "effect.deduplicated", "effect.failed"):
@@ -270,6 +277,18 @@ class View(Playing):
         wrote = {e.requested["data"]["tool"] for e in self.effects.values()}
         tools = self.intents[intent]["tools"]
         return [t.called for t in self.tools.values() if t.name in tools and t.tool not in wrote]
+
+    def requests_for(self, intent: str) -> list[Event]:
+        """The HTTP requests naming the intent's route that the server accepted a connection
+        for: received, whether or not the server read them."""
+        return [e for e in self.http_requests.values() if e["data"]["intent"] == intent]
+
+    def write_order_unknown(self, effect: Effect) -> bool:
+        """Whether an HTTP write's instant may not order against events of the same instant
+        as its caller's step does: measured for each client release (tests/test_http_seam.py)."""
+        request = self.http_requests.get(effect.requested["data"].get("http", -1))
+        client = "" if request is None else str(request["data"].get("client", ""))
+        return client.split(" ")[0] in UNORDERED_HTTP_CLIENTS
 
     @cached_property
     def invocation_of(self) -> dict[str, ToolInvocation]:

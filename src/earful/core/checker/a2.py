@@ -12,7 +12,9 @@ def check(view: View, policy: policies.A2) -> ContractResult:
     for intent, declared in view.intents.items():
         instance = {"intent": intent}
         effects = [e for e in view.effects.values() if e.intent == intent]
-        if not effects:
+        # A request the server closed before reading reached no write: still received.
+        received = [] if effects else view.requests_for(intent)
+        if not effects and not received:
             calls = view.unaccounted_calls(intent)
             if calls:
                 verdicts.append(
@@ -50,7 +52,7 @@ def check(view: View, policy: policies.A2) -> ContractResult:
                 "A2",
                 instance,
                 f"{len(commits)} durable effect(s) for {intent!r}, {authorized} authorized",
-                events=[*(e.requested for e in effects), *(e.outcome for e in effects)],
+                events=[*(e.requested for e in effects), *(e.outcome for e in effects), *received],
                 findings=findings,
                 missing=[("work-pending", f"the application left work running: {left}")]
                 if left
@@ -64,6 +66,7 @@ def check(view: View, policy: policies.A2) -> ContractResult:
                     "no_outcome": became.count(None),
                     "caller_timed_out": sum(1 for e in effects if e.timed_out),
                     "backend_mode": view.providers["backend"]["mode"],
+                    **({"received_unread": len(received)} if received else {}),
                 },
             )
         )

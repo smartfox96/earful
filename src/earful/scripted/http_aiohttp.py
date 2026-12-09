@@ -1,195 +1,168 @@
-"""The in-memory response returned by the aiohttp interception seam."""
+"""The aiohttp seam: every connection aiohttp's TCP connector opens is made to the run's byte
+server over an in-memory transport, so the whole client runs above it: its parser, timers,
+cookies, redirects, retries and connection pool."""
 
 from __future__ import annotations
 
-import json
-from collections.abc import AsyncIterator
+import asyncio
+import errno
 from contextlib import ExitStack
-from http import HTTPStatus
 from importlib import import_module
 from typing import Any
-from urllib.parse import urlencode
 
-from ..core.backend import BackendTimeout
 from . import patches
-from .http import _Http, _request, _Reset, _Unmatched
+from .clock import VIRTUAL_READS
+from .http_server import Connection, Server
+
+_SEGMENT = 2**16  # the most one data_received call hands the client, as a socket read does
+_REFUSED = ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+_RESET = ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")
+# What the seam relies on in aiohttp: a release without one of them is refused by name.
+_NEEDED = (
+    ("aiohttp.connector", "TCPConnector._create_connection"),
+    ("aiohttp.connector", "monotonic"),
+    ("aiohttp.connector", "UnixConnector._create_connection"),
+    ("aiohttp.connector", "NamedPipeConnector._create_connection"),
+    ("aiohttp.client_proto", "ResponseHandler"),
+)
 
 
-class _AioStream:
-    """Read the virtual response body with an independent stream cursor."""
+class _Transport(asyncio.Transport):
+    """One in-memory connection: the client's writes go to the server's connection, and what
+    the server sends reaches aiohttp's protocol a step later, as from a socket."""
 
-    def __init__(self, body: bytes) -> None:
-        self._body = body
-        self._offset = 0
+    def __init__(self, loop: asyncio.AbstractEventLoop, peer: tuple[str, int]) -> None:
+        super().__init__()
+        self._loop, self._peer = loop, peer
+        self._protocol: Any = None
+        self.connection: Connection | None = None
+        self._closing = False
+        self._ending: bool | None = None  # set when the server ends it: True for a reset
+        self._paused = False
+        self._pending = bytearray()
+        self._scheduled = False
 
-    async def read(self, n: int = -1) -> bytes:
-        end = len(self._body) if n < 0 else min(self._offset + n, len(self._body))
-        data = self._body[self._offset : end]
-        self._offset = end
-        return data
+    def attach(self, protocol: Any, connection: Connection) -> None:
+        self._protocol, self.connection = protocol, connection
 
-    async def readany(self) -> bytes:
-        return await self.read()
+    def write(self, data: Any) -> None:
+        if not self._closing and self.connection is not None:
+            self.connection.receive(bytes(data))
 
-    async def readline(self) -> bytes:
-        newline = self._body.find(b"\n", self._offset)
-        return await self.read(-1 if newline < 0 else newline + 1 - self._offset)
+    def writelines(self, list_of_data: Any) -> None:
+        self.write(b"".join(bytes(piece) for piece in list_of_data))
 
-    async def iter_chunked(self, n: int) -> AsyncIterator[bytes]:
-        if n <= 0:
-            raise ValueError("HTTP response chunk size must be positive")
-        while chunk := await self.read(n):
-            yield chunk
+    def is_closing(self) -> bool:
+        return self._closing
 
-    async def iter_any(self) -> AsyncIterator[bytes]:
-        if chunk := await self.readany():
-            yield chunk
+    def close(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        if self.connection is not None:
+            self.connection.eof()
+        self._loop.call_soon(self._protocol.connection_lost, None)
 
-    def at_eof(self) -> bool:
-        return self._offset == len(self._body)
+    def abort(self) -> None:
+        self.close()
 
-    def __aiter__(self) -> _AioStream:
-        return self
+    def get_extra_info(self, name: str, default: Any = None) -> Any:
+        return {"peername": self._peer, "sockname": ("127.0.0.1", 0)}.get(name, default)
 
-    async def __anext__(self) -> bytes:
-        if line := await self.readline():
-            return line
-        raise StopAsyncIteration
+    def pause_reading(self) -> None:
+        self._paused = True
 
+    def resume_reading(self) -> None:
+        self._paused = False
+        self._schedule()
 
-class AioResponse:
-    def __init__(self, library: Any, request_info: Any, status: int, headers: Any, body: bytes):
-        self._library = library
-        self._body = body
-        self.content = _AioStream(body)
-        self.request_info = request_info
-        self.method = request_info.method
-        self.url = request_info.url
-        self.real_url = request_info.real_url
-        self.status = status
-        self.reason = ""
-        try:
-            self.reason = HTTPStatus(status).phrase
-        except ValueError:
-            pass
-        self.headers = headers
-        self.history: tuple[Any, ...] = ()
-        self.closed = False
+    def is_reading(self) -> bool:
+        return not self._paused
 
-    @property
-    def ok(self) -> bool:
-        return self.status < 400
+    def get_write_buffer_size(self) -> int:
+        return 0
 
-    def raise_for_status(self) -> None:
-        if not self.ok:
-            raise self._library.ClientResponseError(
-                self.request_info,
-                self.history,
-                status=self.status,
-                message=self.reason,
-                headers=self.headers,
-            )
+    def set_write_buffer_limits(self, high: int | None = None, low: int | None = None) -> None:
+        return None
 
-    async def read(self) -> bytes:
-        return self._body
+    def can_write_eof(self) -> bool:
+        return False
 
-    async def text(self, encoding: str | None = None, errors: str = "strict") -> str:
-        return self._body.decode(encoding or "utf-8", errors=errors)
+    def to_client(self, data: bytes) -> None:
+        self._pending += data
+        self._schedule()
 
-    async def json(
-        self,
-        *,
-        encoding: str | None = None,
-        loads: Any = json.loads,
-        content_type: str | None = "application/json",
-    ) -> Any:
-        actual = self.headers.get("Content-Type", "").partition(";")[0].lower().strip()
-        if content_type and not (
-            actual == content_type
-            or (content_type == "application/json" and actual.endswith("+json"))
-        ):
-            raise self._library.ContentTypeError(
-                self.request_info,
-                self.history,
-                status=self.status,
-                message=f"Attempt to decode JSON with unexpected mimetype: {actual}",
-                headers=self.headers,
-            )
-        text = await self.text(encoding)
-        return loads(text) if text.strip() else None
+    def end(self, *, reset: bool) -> None:
+        """The server ends the connection: after what it sent, or at once with a reset."""
+        self._ending = reset
+        if reset:
+            self._pending.clear()
+        self._schedule()
 
-    def release(self) -> None:
-        self.closed = True
+    def _schedule(self) -> None:
+        if not self._scheduled:
+            self._scheduled = True
+            self._loop.call_soon(self._flush)
 
-    close = release
-
-    async def wait_for_close(self) -> None:
-        self.release()
-
-    async def __aenter__(self) -> AioResponse:  # noqa: PYI034 - Self requires Python 3.11
-        return self
-
-    async def __aexit__(self, *_exc: object) -> None:
-        self.release()
+    def _flush(self) -> None:
+        self._scheduled = False
+        if self._closing or self._paused:
+            return
+        if self._pending:
+            piece = bytes(self._pending[:_SEGMENT])
+            del self._pending[:_SEGMENT]
+            self._protocol.data_received(piece)
+            if self._pending or self._ending is not None:
+                self._schedule()
+        elif self._ending is not None:
+            self._closing = True
+            if self._ending:
+                self._protocol.connection_lost(_RESET)
+            else:
+                self._protocol.eof_received()
+                self._protocol.connection_lost(None)
 
 
-def _chunk_bytes(chunk: Any) -> bytes:
-    return chunk.encode("utf-8") if isinstance(chunk, str) else bytes(chunk)
+def _check_seam() -> None:
+    for module, name in _NEEDED:
+        owner: Any = import_module(module)
+        for part in name.split("."):
+            if not hasattr(owner, part):
+                version = import_module("aiohttp").__version__
+                raise ImportError(f"aiohttp {version} has no {module}.{name}, Earful's HTTP seam")
+            owner = getattr(owner, part)
 
 
-async def _read_request_body(data: Any) -> bytes:
-    if data is None:
-        return b""
-    if isinstance(data, (bytes, bytearray, memoryview, str)):
-        return _chunk_bytes(data)
-    if hasattr(data, "__aiter__"):
-        return b"".join([_chunk_bytes(chunk) async for chunk in data])
-    if hasattr(data, "read"):
-        return _chunk_bytes(data.read())
-    return b"".join(_chunk_bytes(chunk) for chunk in data)
+def install_aiohttp(stack: ExitStack, server: Server) -> None:
+    """Connect aiohttp's TCP connections to ``server`` for the run; refuse Unix sockets and
+    named pipes by name; read aiohttp's keep-alive clock on the virtual clock."""
+    _check_seam()
+    aiohttp = import_module("aiohttp")
+    connector = import_module("aiohttp.connector")
+    client = f"aiohttp {aiohttp.__version__}"
+
+    async def connect(self: Any, req: Any, traces: Any, timeout: Any) -> Any:
+        wire = _Transport(self._loop, (req.host, req.port))
+        connection = server.connect(wire, client)
+        if connection is None:
+            raise aiohttp.ClientConnectorError(req.connection_key, _REFUSED)
+        connection.scheme = "https" if req.is_ssl() else "http"
+        protocol = self._factory()
+        wire.attach(protocol, connection)
+        protocol.connection_made(wire)
+        return protocol
+
+    async def refuse(self: Any, req: Any, traces: Any, timeout: Any) -> Any:
+        kind = type(self).__name__
+        message = server.error(
+            f"aiohttp {kind} to {req.url} is refused: Earful answers HTTP over TCP connections"
+        )
+        raise aiohttp.ClientConnectorError(req.connection_key, OSError(errno.EPERM, message))
+
+    stack.enter_context(patches.attribute(connector.TCPConnector, "_create_connection", connect))
+    for kind in (connector.UnixConnector, connector.NamedPipeConnector):
+        stack.enter_context(patches.attribute(kind, "_create_connection", refuse))
+    stack.enter_context(patches.attribute(connector, "monotonic", VIRTUAL_READS["monotonic"]))
 
 
-def patch_aiohttp(stack: ExitStack, http: _Http, mod: Any) -> None:
-    multidict = import_module("multidict")
-
-    async def handle(session: Any, method: str, url: Any, **kw: Any) -> Any:
-        if session.closed:
-            raise RuntimeError("Session is closed")
-        address = session._build_url(url)
-        if kw.get("params"):
-            address = address.extend_query(kw["params"])
-        headers = session._prepare_headers(kw.get("headers"))
-        data = kw.get("data")
-        if kw.get("json") is not None:
-            if data is not None:
-                raise ValueError("data and json parameters cannot be used at the same time")
-            data = json.dumps(kw["json"])
-            headers.setdefault("Content-Type", "application/json")
-        if isinstance(data, dict) or (
-            isinstance(data, (tuple, list))
-            and all(isinstance(pair, (list, tuple)) for pair in data)
-        ):
-            data = urlencode(data, doseq=True)
-            headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
-        body = await _read_request_body(data)
-        req = _request(method, str(address), headers, body)
-        try:
-            status, response_headers, content = await http.dispatch(req)
-        except BackendTimeout as exc:
-            raise mod.ServerTimeoutError(str(exc)) from exc
-        except _Unmatched as exc:
-            raise mod.ClientConnectionError(str(exc)) from exc
-        except _Reset as exc:
-            raise mod.ServerDisconnectedError(str(exc)) from exc
-        info = mod.RequestInfo(address, req.method, multidict.CIMultiDictProxy(headers), address)
-        response = AioResponse(mod, info, status, multidict.CIMultiDict(response_headers), content)
-        raise_status = kw.get("raise_for_status")
-        if raise_status is None:
-            raise_status = session.raise_for_status
-        if callable(raise_status):
-            await raise_status(response)
-        elif raise_status:
-            response.raise_for_status()
-        return response
-
-    stack.enter_context(patches.attribute(mod.ClientSession, "_request", handle))
+__all__ = ["install_aiohttp"]

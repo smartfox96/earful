@@ -297,6 +297,10 @@ def load(directory: Path) -> Bundle:
         raise ValueError(f"{path} names {named}, a rule no contract has") from None
     found = {which: _case(directory / FILES[which][0], manifest[which]) for which in FILES}
     events = {which: _ledger(directory / FILES[which][1], manifest[which]) for which in FILES}
+    for which in FILES:
+        refusal = cases.refused_on_http(found[which], events[which])
+        if refusal is not None:
+            raise ValueError(f"{directory / FILES[which][0]} is refused: {refusal}")
     if predicate.contract == "expect":
         try:
             exp = Expectation.from_json(manifest["predicate"]["expectation"])

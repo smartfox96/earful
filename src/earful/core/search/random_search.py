@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .. import case as cases
 from ..case import Variable
+from ..case_rules import wrong_wait
 from ..shrink_diff import nearest
 from .runner import Event
 from .space import Candidate, delay_handles, provider_fault_specs
@@ -34,11 +35,9 @@ def sample_occurrences(
         if of in cases.PROVIDER_FAULT_KINDS or of in cases.LIFECYCLE_FAULT_KINDS
     )
     pool = [
-        (of, e["data"]["request"], None if of == "backend.error" else wait_us)
-        for e in events
-        if e["kind"] == "effect.requested"
-        for of in fault_kinds
-        if of in cases.FAULT_KINDS
+        (of, nth, None if wrong_wait(of, 0) else wait_us)
+        for nth, allowed in cases.backend_kinds(events, fault_kinds).items()
+        for of in allowed
     ]
     pool.extend(provider_fault_specs(case, events, provider))
     delays = list(

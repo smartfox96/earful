@@ -119,6 +119,8 @@ RULES = (
     ("tests/conftest.py", "core"),
     ("tests/*.py", "declared"),
     ("tests/shapes/*.py", "declared"),
+    ("tests/twice/*.py", "declared"),
+    ("tests/http_rows/**", "core"),
     ("src/earful/releases.toml", "broad"),
     ("src/**", "core"),
     ("pyproject.toml", "build"),

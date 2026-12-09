@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar
 from ..core import case as case_format
 from ..core.search import CaseRefused
 from ..core.timebase import seconds, to_seconds, to_us
-from .case import Case, Delay, Fault, check_case
+from .case import Case, Delay, Fault, check_case, encode_fault
 from .releases import SUPPORT, quiet_worker
 from .turns import resolve_turns
 from .world import UserSpeech
@@ -221,12 +221,7 @@ def describe(
             for delay in sorted(case.delays, key=lambda d: (d.of, d.nth))
         ],
         "faults": [
-            {
-                "of": fault.of,
-                "nth": fault.nth,
-                "us": None if fault.seconds is None else to_us(fault.seconds),
-            }
-            for fault in sorted(case.faults, key=lambda f: (f.of, f.nth))
+            encode_fault(fault) for fault in sorted(case.faults, key=lambda f: (f.of, f.nth))
         ],
         "settings": {
             **{name: to_us(seconds(attr, getattr(case, attr))) for name, attr in times.items()},
@@ -280,7 +275,12 @@ def build(
     case.hangup = None if data["hangup_us"] is None else to_seconds(data["hangup_us"])
     case.delays = [Delay(d["of"], d["nth"], to_seconds(d["us"])) for d in data["delays"]]
     case.faults = [
-        Fault(f["of"], f["nth"], None if f["us"] is None else to_seconds(f["us"]))
+        Fault(
+            f["of"],
+            f["nth"],
+            None if f["us"] is None else to_seconds(f["us"]),
+            f.get("applied", False),
+        )
         for f in data["faults"]
     ]
     settings = {**_DEFAULT_OMITTED, **data["settings"]}

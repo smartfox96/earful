@@ -7,7 +7,7 @@ from typing import Any
 
 from ..core.backend import Effect
 from ..core.timebase import to_us
-from .case import Case, declared_intents
+from .case import Case, declared_intents, encode_fault
 
 
 def declarations(
@@ -41,12 +41,7 @@ def declarations(
             for delay in sorted(case.delays, key=lambda d: (d.of, d.nth))
         ],
         "faults": [
-            {
-                "of": fault.of,
-                "nth": fault.nth,
-                "us": None if fault.seconds is None else to_us(fault.seconds),
-            }
-            for fault in sorted(case.faults, key=lambda f: (f.of, f.nth))
+            encode_fault(fault) for fault in sorted(case.faults, key=lambda f: (f.of, f.nth))
         ],
     }
     if effects:

@@ -485,7 +485,7 @@ earful: unknown variables ['speech.start']; choose from ['speech.position', 'spe
 ```
 
 ```text
-earful: unknown faults ['backend.slow']; choose from ['backend.error', 'backend.timeout', 'backend.drop', 'stt.trailing_interim', 'stt.revise', 'llm.stall', 'llm.cancelled_stream', 'llm.tool_only', 'tts.drop_word_events', 'tts.burst', 'tts.stall', 'tts.reconnect_delay', 'http.connection_reset', 'turn.early_eou', 'turn.late_eou', 'user.mid_speech_hangup', 'client.duplicate_write', 'session.close_with_write_pending']
+earful: unknown faults ['backend.slow']; choose from ['backend.error', 'backend.timeout', 'backend.drop', 'backend.stall', 'backend.applied_then_error', 'stt.trailing_interim', 'stt.revise', 'llm.stall', 'llm.cancelled_stream', 'llm.tool_only', 'tts.drop_word_events', 'tts.burst', 'tts.stall', 'tts.reconnect_delay', 'http.connection_reset', 'http.connection_aborted', 'http.connection_refused', 'turn.early_eou', 'turn.late_eou', 'user.mid_speech_hangup', 'client.duplicate_write', 'session.close_with_write_pending']
 ```
 
 ### Nothing was kept

@@ -328,6 +328,7 @@ class _VirtualProc:
     pid: int = 1
     executor_type: Any = field(default_factory=seams.default_executor_type)
     userdata: dict[str, Any] = field(default_factory=dict)
+    http_proxy: str | None = None  # LiveKit's http_context reads it: a run uses no proxy
 
 
 class VirtualJobContext(_StandIn):

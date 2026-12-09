@@ -699,11 +699,39 @@ http_booking = Case(
 )
 ```
 
-Existing `httpx.AsyncClient` and `aiohttp.ClientSession` calls use the first matching
-HTTP route. HTTP writes enter the same backend as `effect()`. With `backend_mode="keyed"`,
-a repeated `Idempotency-Key` returns the existing receipt once a write commits.
-Backend timeouts and drops surface as client timeout errors. A connection reset can
-leave the write in flight. To search for resets, add
+Earful is the server: `aiohttp`, `httpx` and `httpx2` run whole, and their connections
+reach a server on the run's clock that answers with the first matching HTTP route. The
+client's own timeouts, cookies, redirects, retries and connection pool all run. A request
+no route matches gets a 404 and makes the run invalid. A proxy, HTTP/2 and Unix sockets
+are not served. HTTP writes enter the same backend as `effect()`. With
+`backend_mode="keyed"`, a repeated `Idempotency-Key` returns the existing receipt once a
+write commits. A `PUT` or `DELETE` write is keyed by its route's key, or else by its
+method, path and body, and two applications of one key are one effect in either mode.
+
+A fault on an HTTP route is something a server does:
+
+| Fault | On an HTTP route |
+| --- | --- |
+| `backend.latency` | the write is applied at its scheduled time; the answer comes after the latency |
+| `backend.error` | the write is not applied; the server answers with the route's error status |
+| `backend.stall` | the server reads the request and never answers; the write is not applied, or applied at read when the fault says `applied=True` |
+| `backend.drop` with a time | the server reads the request, does not apply the write, and closes the connection without an answer after that time |
+| `http.connection_reset` without a time | the server closes the connection before it reads the request. The request still counts as received for A2 when its route names an intent: nothing was applied |
+| `http.connection_reset` with a time | the server reads the request, applies the write at read, and closes the connection without an answer after that time |
+| `backend.applied_then_error` | the write is applied and the server answers with the route's error status |
+| `http.connection_refused` | the connection attempt fails at the seam with the client's own connect error |
+| `http.connection_aborted` with a time | the server reads the request, applies the write at read, and the connection ends with a reset instead of an end of file |
+| `backend.timeout` | backend.timeout is refused on an HTTP route: a timeout is the client's. Declare `backend.stall` when the application has its own timeout and you want it to fire; `http.connection_reset` with a time for 'the write is applied and the caller is told of a failure' |
+| `client.duplicate_write` | client.duplicate_write is refused on an HTTP route: it is a client's act, and the client library's own retry is the real one |
+| `session.close_with_write_pending` | unchanged: the session is asked to close while the write is under way |
+
+A timeout is the client's: under `backend.stall` each client's own timer fires, in its own
+error class, at its own time. The client library's own retry is a request like any other,
+and the request after a close of the same method, URL and body in the same instant carries
+`retry_of`. `backend.*` faults count the backend's writes, shared with `effect()`;
+`http.connection_reset` and `http.connection_aborted` count the requests the server
+accepts a connection for, whether or not it reads them; `http.connection_refused` counts
+connection attempts. To search for these faults, add
 `explore(http_booking, fault_profile="all", random=60)`.
 
 Declare `Intent("book-table", tools=("create_reservation",))` when a tool can

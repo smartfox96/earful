@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from .. import case as cases
 from ..case import Variable
+from ..case_rules import wrong_wait
 from .runner import Event
 from .space import provider_fault_specs
 
@@ -28,12 +29,12 @@ def faulted_versions(
     """``case`` with each of ``kinds`` added to each matching occurrence in ``events``."""
     out: list[Faulted] = []
     kinds = tuple(kinds)
-    backend_kinds = tuple(k for k in kinds if k.startswith("backend."))
     provider_kinds = tuple(k for k in kinds if not k.startswith("backend."))
+    allowed = cases.backend_kinds(events, kinds)
     for request in (e["data"] for e in events if e["kind"] == "effect.requested"):
         nth, latency = request["request"], request["latency_us"]
-        for of in backend_kinds if nth > after else ():
-            with_one = cases.with_fault(case, of, nth, None if of == "backend.error" else wait_us)
+        for of in allowed[nth] if nth > after else ():
+            with_one = cases.with_fault(case, of, nth, None if wrong_wait(of, 0) else wait_us)
             if with_one is None:
                 continue  # the write already has a fault
             if of != "backend.timeout":

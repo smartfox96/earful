@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 import livekit.agents as lk
 from livekit import rtc
 from livekit.agents import job as lk_job
 from livekit.agents.types import NOT_GIVEN
+from livekit.agents.utils import http_context
 
 from ...scripted import patches
 
@@ -108,6 +109,16 @@ def bind_job_context(ctx: Any) -> Iterator[None]:
         yield
     finally:
         lk_job._JobContextVar.reset(token)
+
+
+@contextlib.asynccontextmanager
+async def bind_http_context() -> AsyncIterator[None]:
+    """LiveKit's shared aiohttp session for the run, opened and closed as a job process does."""
+    http_context._new_session_ctx()
+    try:
+        yield
+    finally:
+        await http_context._close_http_ctx()
 
 
 @contextlib.contextmanager

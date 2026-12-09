@@ -67,8 +67,19 @@ def _effect_requests(_case: cases.Case, events: list[Event]) -> list[int]:
     return [e["data"]["request"] for e in events if e["kind"] == "effect.requested"]
 
 
+def _effect_writes(_case: cases.Case, events: list[Event]) -> list[int]:
+    """The writes no HTTP request made: a client's duplicate is refused on an HTTP write."""
+    made = cases.http_writes(events)
+    return [n for n in _effect_requests(_case, events) if n not in made]
+
+
 def _http_requests(_case: cases.Case, events: list[Event]) -> list[int]:
     return [e["data"]["request"] for e in events if e["kind"] == "http.requested"]
+
+
+def _http_connections(_case: cases.Case, events: list[Event]) -> range:
+    numbers = [e["data"].get("connection", 0) for e in events if e["kind"] == "http.requested"]
+    return range(1, max(numbers, default=0) + 1)
 
 
 def _word_aligned_utterances(_case: cases.Case, events: list[Event]) -> list[int]:
@@ -101,8 +112,10 @@ FAULT_PLACEMENT_SPECS: tuple[FaultPlacementSpec, ...] = (
     FaultPlacementSpec("tts.stall", 500_000, _synthesized_utterances),
     FaultPlacementSpec("tts.reconnect_delay", 500_000, _reconnect_slots),
     FaultPlacementSpec("http.connection_reset", 50_000, _http_requests),
+    FaultPlacementSpec("http.connection_aborted", 50_000, _http_requests),
+    FaultPlacementSpec("http.connection_refused", None, _http_connections),
     FaultPlacementSpec("user.mid_speech_hangup", None, _all_speeches),
-    FaultPlacementSpec("client.duplicate_write", 10_000, _effect_requests),
+    FaultPlacementSpec("client.duplicate_write", 10_000, _effect_writes),
     FaultPlacementSpec("session.close_with_write_pending", 50_000, _effect_requests),
 )
 _FAULT_SPECS_BY_KIND: dict[str, FaultPlacementSpec] = {

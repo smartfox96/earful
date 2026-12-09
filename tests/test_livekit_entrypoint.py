@@ -394,8 +394,8 @@ def test_recording_replays_offered_tools_and_judges_an_optimistic_reply(tmp_path
     )
     fallback = case.policy
     case.policy = RecordedModel(path, fallback=fallback)
-    first = explore(case, workers=0, variables=(), faults=("backend.timeout",))
-    second = explore(case, workers=0, variables=(), faults=("backend.timeout",))
+    first = explore(case, workers=0, variables=(), faults=("backend.drop",))
+    second = explore(case, workers=0, variables=(), faults=("backend.drop",))
     assert any(str(predicate) == "A3/rule" for predicate in first.predicates())
     assert [t.outcome.hash for t in first.tried] == [t.outcome.hash for t in second.tried]
     assert not first.errored

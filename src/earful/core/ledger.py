@@ -47,6 +47,7 @@ WITNESSES: dict[str, tuple[str, ...]] = {
     ),
     "backend": (
         "http.requested",
+        "http.client_closed",
         "effect.requested",
         "effect.committed",
         "effect.deduplicated",

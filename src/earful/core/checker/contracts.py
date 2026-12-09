@@ -69,7 +69,7 @@ DECLARED: dict[str, Contract] = {
             statement="After the user corrects or cancels an intent, no new write for it starts.",
             policy=A1,
             rules=("rule", "in-flight"),
-            codes=("outside-backend",),
+            codes=("outside-backend", "http-write-order"),
             exercised_by="speech that retires an intent and whose transcript was delivered",
         ),
         Contract(

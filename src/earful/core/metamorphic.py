@@ -304,13 +304,17 @@ def _run_retry_idempotency(
     if mode != "keyed" or not requests:
         return MetamorphicFinding("retry-idempotency", "not_applicable")
     tried = 0
+    made_by = cases.http_writes(base_events)
     for req in requests:
         if run_limit is not None and runner.runs >= run_limit:
             break
         nth, latency = req["request"], req["latency_us"]
         variants: list[cases.Case] = []
-        base_fault = cases.with_fault(case, "backend.timeout", nth, wait_us)
-        if base_fault is not None:
+        if nth in made_by:
+            # A timeout is the client's: the server's "applied, the caller told of a failure".
+            reset = cases.with_fault(case, "http.connection_reset", made_by[nth], wait_us)
+            variants += [reset] if reset is not None else []
+        elif (base_fault := cases.with_fault(case, "backend.timeout", nth, wait_us)) is not None:
             variants.append(base_fault)
             # Also try the commit-after-timeout ordering.
             if latency < wait_us:

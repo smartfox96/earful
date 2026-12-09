@@ -50,6 +50,7 @@ async def build(case: Case, context: RunContext) -> AsyncIterator[RunPorts]:
     errors_token = record_errors_in(harness_errors)
     try:
         async with AsyncExitStack() as stack:
+            await stack.enter_async_context(seams.bind_http_context())
             if case.entrypoint is not None:
                 yield await start_entrypoint(case, context, witness, stack)
             else:

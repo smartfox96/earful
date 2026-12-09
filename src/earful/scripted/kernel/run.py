@@ -22,6 +22,7 @@ from ..case import (
     backend_faults,
     declared_delays,
     declared_faults,
+    stalls_applied,
 )
 from ..clock import VirtualTimeLoop, left_the_clock, now_us, patch_report, run_real, run_virtual
 from ..http import virtual_http
@@ -70,6 +71,8 @@ def run(
             mode=case.backend_mode,
             latencies_us=delays("backend.latency"),
             faults=backend_faults(case),
+            stalls_applied=stalls_applied(case),
+            errors=errors,
         )
         origin = WorldOrigin(ledger)
         context = RunContext(
@@ -92,7 +95,7 @@ def run(
             ports = await stack.enter_async_context(build(case, context))
             record_start(context, case, seed, framework, ports.config())
             http.flush_pre_start()
-            own_end = await drive(case, drain, context, ports, settle_http=http.settle)
+            own_end = await drive(case, drain, context, ports)
             ledger.append("harness", "history.final", **ports.history())
             bound = 3 * drain.drain_timeout  # the adapter reports what it waited on within it
             closed, _ = await within(ports.close(), bound)

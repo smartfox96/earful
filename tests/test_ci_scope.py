@@ -234,6 +234,8 @@ _EXAMPLES = {
     "tests/conftest.py": "tests/conftest.py",
     "tests/*.py": "tests/test_releases.py",
     "tests/shapes/*.py": "tests/shapes/corpus.py",
+    "tests/twice/*.py": "tests/twice/check.py",
+    "tests/http_rows/**": "tests/http_rows/aiohttp.txt",
     "src/earful/releases.toml": "src/earful/releases.toml",
     "src/**": "src/earful/core/schemas/ledger.json",
     "pyproject.toml": "pyproject.toml",

@@ -431,3 +431,13 @@ def test_room_and_sip_requests_carry_their_fields():
         "transfer_to": "tel:+15550100",
     }
     assert moving.play_dialtone is True
+
+
+@pytest.mark.asyncio
+async def test_bind_http_context_opens_and_closes_livekits_shared_session():
+    from livekit.agents.utils import http_context
+
+    async with seams.bind_http_context():
+        session = http_context.http_session()
+        assert not session.closed
+    assert session.closed

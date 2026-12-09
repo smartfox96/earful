@@ -33,6 +33,7 @@ CODES: dict[str, str] = {
     "no-reply-under-way": NOTHING,
     "no-interruption-point": NOTHING,
     "outside-backend": LOST,
+    "http-write-order": LOST,
     "word-start-unknown": LOST,
     "handoff-context": LOST,
     "history-before-playout": LOST,

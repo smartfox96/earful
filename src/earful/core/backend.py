@@ -9,8 +9,10 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from .case_rules import HTTP_ONLY
 from .ledger import Ledger, json_value
 from .timebase import seconds, to_seconds, to_us
+from .witnessing import witness
 
 # The witnessed tool invocation currently running, if any; set by a framework adapter.
 current_tool: ContextVar[int | None] = ContextVar("earful_current_tool", default=None)
@@ -27,12 +29,24 @@ class BackendTimeout(TimeoutError):
     """The caller stopped waiting for a write. Whether it committed is not known to it."""
 
 
+@dataclass(frozen=True)
+class Pending:
+    """A requested write: its number, the fault declared for it, and its outcome, which a
+    dropped or stalled write never gets."""
+
+    request: int
+    fault: str | None
+    give_up_us: int | None
+    outcome: asyncio.Future[str]
+
+
 class EffectBackend:
     """A deterministic store for the writes of one run.
 
     ``plain`` commits every write; ``keyed`` deduplicates a write whose key has committed.
     ``latencies_us`` and ``faults`` are keyed by request number, from 1. A fault is
     ``("backend.error", None)``, or a timeout or drop with how long the caller waits, in us.
+    ``stalls_applied`` holds the requests whose ``backend.stall`` applies the write at read.
     """
 
     def __init__(
@@ -42,12 +56,16 @@ class EffectBackend:
         mode: BackendMode = "plain",
         latencies_us: dict[int, int] | None = None,
         faults: dict[int, tuple[str, int | None]] | None = None,
+        stalls_applied: frozenset[int] = frozenset(),
+        errors: list[str] | None = None,
     ) -> None:
         if mode not in ("plain", "keyed"):
             raise ValueError(f"unknown backend mode: {mode}")
         self.mode = mode
         self._latencies_us = dict(latencies_us or {})
         self._faults = dict(faults or {})
+        self._stalls_applied = stalls_applied
+        self._errors = errors
         self._ledger = ledger
         self._requests = 0
         self._primary_requests = 0
@@ -84,6 +102,15 @@ class EffectBackend:
                 done.set_result(None)
         self._duplicate_timers.clear()
 
+    @property
+    def next_request(self) -> int:
+        return self._requests + 1
+
+    def upcoming(self) -> tuple[str | None, bool]:
+        """The fault declared for the next write, and whether a duplicate is declared for it."""
+        fault = self._faults.get(self.next_request, (None, None))[0]
+        return fault, self._primary_requests + 1 in self._duplicate_writes
+
     async def write(
         self,
         intent: str,
@@ -95,6 +122,42 @@ class EffectBackend:
         """Request one durable effect for ``intent`` and return its receipt. ``latency`` is
         in seconds; a keyed backend decides whether a key repeats when the write commits.
         Raises ``BackendError`` or ``BackendTimeout`` for a write with a declared fault."""
+        fault = self.upcoming()[0]
+        if fault in HTTP_ONLY:
+            message = f"{fault} on backend write {self.next_request}: it is a server's act, "
+            message += "and an effect() write has no server; declare it on an HTTP route"
+            if self._errors is not None and message not in self._errors:
+                self._errors.append(message)
+            raise BackendError(message)
+        pending = self.begin(intent, payload, key=key, latency=latency)
+        if pending.fault in ("backend.timeout", "backend.drop"):
+            assert pending.give_up_us is not None
+            await asyncio.sleep(to_seconds(pending.give_up_us))
+            self._ledger.append(
+                "backend",
+                "effect.timed_out",
+                request=pending.request,
+                intent=intent,
+                key=key,
+                after_us=pending.give_up_us,
+            )
+            raise BackendTimeout(f"write {pending.request} timed out after {pending.give_up_us} us")
+        return await pending.outcome
+
+    def begin(
+        self,
+        intent: str,
+        payload: dict[str, Any],
+        *,
+        key: str | None = None,
+        latency: float = 0.0,
+        http: int | None = None,
+        idempotent: bool = False,
+        at_read: bool = False,
+    ) -> Pending:
+        """Request one durable effect and schedule its outcome now, whatever becomes of the
+        caller. ``http`` is the HTTP request that made it; an ``idempotent`` write repeats a
+        committed key's receipt in either mode; ``at_read`` applies it at once."""
         if not isinstance(payload, dict):
             raise TypeError("effect payload must be a JSON object")
         if not isinstance(intent, str) or not intent:
@@ -104,33 +167,31 @@ class EffectBackend:
         seconds("effect latency", latency)
         primary = self._primary_requests + 1
         request = self._requests + 1
-        latency_us = self._latencies_us.get(request, to_us(latency))
+        fault, give_up_us = self._faults.get(request, (None, None))
+        applied_stall = fault == "backend.stall" and request in self._stalls_applied
+        at_once = at_read or applied_stall
+        latency_us = 0 if at_once else self._latencies_us.get(request, to_us(latency))
         close_after_us: int | None = None
         close_raw_us: int | None = None
         if primary in self._close_with_pending:
             close_raw_us = self._close_with_pending[primary]
             close_after_us = close_raw_us if close_raw_us is not None else 50_000
-            latency_us = max(latency_us, close_after_us + 100_000)
-        fault, give_up_us = self._faults.get(request, (None, None))
+            latency_us = latency_us if at_once else max(latency_us, close_after_us + 100_000)
         tool_id = current_tool.get()
-        self._ledger.append(
-            "backend",
-            "effect.requested",
-            request=request,
-            intent=intent,
-            key=key,
-            payload=payload,
-            tool=tool_id,
-            latency_us=latency_us,
-        )
+        self._effect_requested(request, intent, key, payload, tool_id, latency_us, http)
         self._primary_requests = primary
         self._requests = request
-        # The outcome is scheduled now, whatever becomes of the caller. A dropped write has none.
         loop = asyncio.get_running_loop()
         outcome: asyncio.Future[str] = loop.create_future()
-        if fault != "backend.drop":
+        if fault != "backend.drop" and (fault != "backend.stall" or applied_stall):
             self._schedule(
-                outcome, request, intent, key, latency_us, rejected=fault == "backend.error"
+                outcome,
+                request,
+                intent,
+                key,
+                latency_us,
+                rejected=fault == "backend.error",
+                idempotent=idempotent,
             )
         if primary in self._duplicate_writes:
             dup_raw_us = self._duplicate_writes[primary]
@@ -146,19 +207,31 @@ class EffectBackend:
             )
         if close_after_us is not None:
             self._schedule_close(primary, close_raw_us, close_after_us)
-        if fault in ("backend.timeout", "backend.drop"):
-            assert give_up_us is not None
-            await asyncio.sleep(to_seconds(give_up_us))
-            self._ledger.append(
-                "backend",
-                "effect.timed_out",
-                request=request,
-                intent=intent,
-                key=key,
-                after_us=give_up_us,
-            )
-            raise BackendTimeout(f"write {request} timed out after {give_up_us} us")
-        return await outcome
+        return Pending(request, fault, give_up_us, outcome)
+
+    @witness
+    def _effect_requested(
+        self,
+        request: int,
+        intent: str,
+        key: str | None,
+        payload: dict[str, Any],
+        tool: int | None,
+        latency_us: int,
+        http: int | None,
+    ) -> None:
+        made_by = {} if http is None else {"http": http}
+        self._ledger.append(
+            "backend",
+            "effect.requested",
+            request=request,
+            intent=intent,
+            key=key,
+            payload=payload,
+            tool=tool,
+            latency_us=latency_us,
+            **made_by,
+        )
 
     def _schedule_duplicate(
         self,
@@ -221,11 +294,14 @@ class EffectBackend:
         latency_us: int,
         *,
         rejected: bool,
+        idempotent: bool = False,
     ) -> None:
         def settle() -> None:
             pending = self._in_flight.pop(request, None)
             try:
-                receipt = self._complete(request, intent, key, rejected=rejected)
+                receipt = self._complete(
+                    request, intent, key, rejected=rejected, idempotent=idempotent
+                )
             except BackendError as exc:
                 if not outcome.done():  # a caller that has gone is told nothing
                     outcome.set_exception(exc)
@@ -244,12 +320,14 @@ class EffectBackend:
             loop.create_future(),
         )
 
-    def _complete(self, request: int, intent: str, key: str | None, *, rejected: bool) -> str:
+    def _complete(
+        self, request: int, intent: str, key: str | None, *, rejected: bool, idempotent: bool
+    ) -> str:
         if rejected:
             self._ledger.append("backend", "effect.failed", request=request, intent=intent, key=key)
             raise BackendError(f"write {request} was rejected")
 
-        if self.mode == "keyed" and key is not None and key in self._by_key:
+        if (self.mode == "keyed" or idempotent) and key is not None and key in self._by_key:
             receipt = self._by_key[key]
             self._ledger.append(
                 "backend",
@@ -365,6 +443,7 @@ __all__ = [
     "BackendTimeout",
     "Effect",
     "EffectBackend",
+    "Pending",
     "active",
     "current_tool",
     "effect",
