@@ -124,9 +124,9 @@ def _tool_output_matches(view: View, shown: dict[str, Any], expected: str) -> bo
 
 def _batch_still_running(view: View, call_id: str, cutoff_seq: int) -> bool:
     asked = view.request_of.get(call_id)
-    if asked is None or asked.answer is None:
+    if asked is None or asked.response is None:
         return False
-    for tc in asked.answer["data"]["tool_calls"]:
+    for tc in asked.response["data"]["tool_calls"]:
         sib_id = tc["call_id"]
         if sib_id == call_id or view.refusal(sib_id) is not None:
             continue
