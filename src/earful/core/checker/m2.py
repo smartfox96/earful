@@ -10,6 +10,7 @@ from .m2_context import M2Context as _Context
 from .records import plain, redact_forms
 from .report import ContractResult, Finding, result, verdict
 from .view import Event, Speech, View
+from .wording import surface_forms
 
 
 def _system_injections(view: View, context: _Context) -> None:
@@ -268,7 +269,7 @@ def _replies(view: View, context: _Context) -> None:
         first_idx = entries[0][0]
         if not context.items[first_idx].get("context_op"):
             remembered = context.holds.remembered(key)
-            forms = redact_forms(spoken.text, cp)
+            forms = surface_forms(spoken, cp)
             if not any(plain(form).startswith(plain(remembered)) for form in forms):
                 context.findings.append(
                     Finding(

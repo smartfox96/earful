@@ -31,7 +31,7 @@ from earful.livekit.cases import LONG_REPLY
 class _StubRealtimeModel(lk_llm.RealtimeModel):
     """Minimal stand-in for an external provider's RealtimeModel (e.g. OpenAI/Google)."""
 
-    def __init__(self, model: str = "gpt-realtime-test") -> None:
+    def __init__(self, model: str = "gpt-realtime-test", *, turn_detection: Any = None) -> None:
         from earful.livekit import seams
 
         super().__init__(
@@ -45,6 +45,7 @@ class _StubRealtimeModel(lk_llm.RealtimeModel):
             )
         )
         self._model_name = model
+        self.turn_detection = turn_detection
 
     @property
     def model(self) -> str:
@@ -374,3 +375,169 @@ def test_livekit_explore_all_profile_cascade_and_realtime():
         "client.duplicate_write",
         "session.close_with_write_pending",
     } <= rt_faults
+
+
+def test_livekit_realtime_rt1_chat_ctx_removal_and_rt2_state_on_emit():
+    from earful import ContextPolicy
+
+    class _PruningAgent(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="Summarize and prune prior user messages.")
+
+        @lk.function_tool
+        async def prune_old(self) -> str:
+            """Prune the earliest user message after summarizing."""
+            kept = []
+            dropped = False
+            for item in self.chat_ctx.items:
+                if not dropped and isinstance(item, lk_llm.ChatMessage) and item.role == "user":
+                    dropped = True
+                    continue
+                kept.append(item)
+            await self.update_chat_ctx(lk_llm.ChatContext(kept))
+            return "Pruned."
+
+    async def _prune_entry(ctx: Any) -> None:
+        await ctx.connect()
+        session: Any = lk.AgentSession(llm=_StubRealtimeModel())
+        await session.start(_PruningAgent(), room=ctx.room)
+
+    def _prune_policy(items: list[dict[str, Any]]) -> Reply:
+        users = [
+            i.get("text", "") for i in items if i["type"] == "message" and i.get("role") == "user"
+        ]
+        if any(i["type"] == "function_call_output" for i in items):
+            assert "First secret." not in users
+            return Reply(text="Done pruning.")
+        if any("Second turn." in u for u in users):
+            return Reply(text="Pruning now.", tool_calls=(ToolCall("prune_old", "{}"),))
+        return Reply(text="Noted.")
+
+    pruned_res = run_case(
+        Case(
+            name="lk_rt1_prune",
+            entrypoint=_prune_entry,
+            speeches=[
+                UserSpeech(0.5, 1.1, "First secret."),
+                UserSpeech(2.5, 3.1, "Second turn."),
+            ],
+            policy=_prune_policy,
+            context_policy=ContextPolicy(window="sliding", min_kept_turns=1),
+        )
+    )
+    assert pruned_res.report.valid
+    reqs = [e for e in pruned_res.events if e["kind"] == "llm.request"]
+    assert len(reqs) == 3
+    final_req_users = [
+        i.get("text")
+        for i in reqs[-1]["data"]["items"]
+        if i["type"] == "message" and i.get("role") == "user"
+    ]
+    assert "First secret." not in final_req_users
+
+    # RT2: barge-in during ttft before any token/audio/tool call leaves zero phantom items
+    async def _barge_entry(ctx: Any) -> None:
+        await ctx.connect()
+        session: Any = lk.AgentSession(llm=_StubRealtimeModel())
+        await session.start(_BookingRealtimeAgent(), room=ctx.room)
+
+    def _ttft_barge_policy(items: list[dict[str, Any]]) -> Reply:
+        last_user = next(
+            (
+                i.get("text", "")
+                for i in reversed(items)
+                if i["type"] == "message" and i.get("role") == "user"
+            ),
+            "",
+        )
+        if "Wait" in last_user:
+            assert not any(
+                i["type"] == "message" and i.get("role") == "assistant" for i in items
+            ), f"phantom assistant item leaked before emit: {items}"
+            assert not any(i["type"] == "function_call" for i in items), (
+                f"phantom function_call leaked before emit: {items}"
+            )
+            return Reply(text="Cancelled cleanly.")
+        return Reply(
+            text="Never emitted.",
+            tool_calls=(ToolCall("create_booking", '{"guests": 2}'),),
+            ttft=0.9,
+            duration=1.2,
+        )
+
+    rt2_res = run_case(
+        Case(
+            name="lk_rt2_ttft_barge",
+            entrypoint=_barge_entry,
+            speeches=[
+                UserSpeech(0.5, 1.0, "Book two."),
+                UserSpeech(1.7, 2.2, "Wait cancel that."),
+            ],
+            policy=_ttft_barge_policy,
+            min_interruption_duration=0.05,
+        )
+    )
+    assert rt2_res.report.valid
+    assert sum(e["kind"] == "effect.committed" for e in rt2_res.events) == 0
+
+
+def test_livekit_realtime_rt4_rt5_and_semantic_vad():
+    from earful.core.search.space import provider_fault_specs
+
+    async def _entry_low_sem(ctx: Any) -> None:
+        await ctx.connect()
+        session: Any = lk.AgentSession(
+            llm=_StubRealtimeModel(turn_detection={"type": "semantic_vad", "eagerness": "low"})
+        )
+        await session.start(lk.Agent(instructions="Listen patiently."), room=ctx.room)
+
+    # RT4 (sub-threshold 20 ms blip ignored) + RT5 (slow stt_delay across open speech 2)
+    async def _entry_default(ctx: Any) -> None:
+        await ctx.connect()
+        session: Any = lk.AgentSession(llm=_StubRealtimeModel())
+        await session.start(lk.Agent(instructions="Listen."), room=ctx.room)
+
+    rt45 = run_case(
+        Case(
+            name="lk_rt4_rt5",
+            entrypoint=_entry_default,
+            speeches=[
+                UserSpeech(0.10, 0.12, "blip"),  # 20 ms < 50 ms vad_min_speech -> ignored
+                UserSpeech(0.50, 1.00, "First part", stt_delay=1.1),  # final arrives at 2.1s!
+                UserSpeech(1.80, 2.50, "and second part."),  # VAD open 1.85..3.00s
+            ],
+            policy=ScriptedModel().otherwise(say="Got both parts."),
+        )
+    )
+    assert rt45.report.valid
+    finals = [e["data"]["text"] for e in rt45.events if e["kind"] == "user.transcript_final"]
+    assert finals == ["First part", "and second part."]
+    reqs = [e for e in rt45.events if e["kind"] == "llm.request"]
+    assert len(reqs) == 1, f"expected slow final not to fire mid-speech, got {len(reqs)} requests"
+
+    # Semantic VAD ("low" eagerness): 680 ms on complete clause vs 2,450 ms on incomplete clause
+    sem_res = run_case(
+        Case(
+            name="lk_semantic_vad_low",
+            entrypoint=_entry_low_sem,
+            speeches=[
+                UserSpeech(0.50, 1.00, "Hello."),
+                UserSpeech(3.50, 4.00, "I need a table and"),
+            ],
+            policy=ScriptedModel().otherwise(say="Okay."),
+        )
+    )
+    assert sem_res.report.valid
+    assert sem_res.report.results["L1"].outcome == "pass"
+    origin_us = next(e["t_us"] for e in sem_res.events if e["kind"] == "user.origin")
+    vad_ends = [e["t_us"] - origin_us for e in sem_res.events if e["kind"] == "user.vad_end"]
+    assert vad_ends == [1_680_000, 6_450_000]
+    raw_case = {"speeches": [{"start_us": 500_000, "end_us": 1_000_000}]}
+    specs = {
+        of: us
+        for of, _nth, us in provider_fault_specs(
+            raw_case, sem_res.events, ("turn.early_eou", "turn.late_eou")
+        )
+    }
+    assert specs["turn.early_eou"] == 180_000
+    assert specs["turn.late_eou"] == 7_320_000

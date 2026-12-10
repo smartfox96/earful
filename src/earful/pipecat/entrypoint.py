@@ -13,6 +13,7 @@ from pipecat.pipeline.worker import PipelineWorker
 from pipecat.workers.runner import WorkerRunner
 
 from ..core.search import CaseRefused
+from ..core.semantic_vad import parse_turn_detection
 from ..core.timebase import to_us
 from ..scripted.case import check_intent_tools
 from ..scripted.entrypoint import await_ready, call_guarded, resolve_entrypoint
@@ -127,6 +128,9 @@ async def start_entrypoint(
         rt_server: ScriptedRealtimeServer | None = None
         if vp.realtime_service is not None:
             seams.ensure_fresh_loop(vp.realtime_service)
+            td_spec = parse_turn_detection(vp.realtime_service.settings.session_properties)
+            if td_spec is not None and td_spec.mode == "semantic_vad":
+                vp.options["realtime_turn_detection"] = td_spec.to_json()
             rt_server = ScriptedRealtimeServer(
                 ledger,
                 case.policy,
@@ -140,6 +144,7 @@ async def start_entrypoint(
                 tts_synthesis_rate=case.tts_synthesis_rate,
                 vad_min_speech_us=to_us(vp.vad_start_secs),
                 vad_min_silence_us=to_us(vp.vad_stop_secs),
+                turn_detection=td_spec,
             )
             bridge = PipecatRealtimeBridge(
                 vp.realtime_service,

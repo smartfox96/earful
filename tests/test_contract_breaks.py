@@ -419,7 +419,7 @@ def test_m1_passes_at_a_hangup_with_the_unmodified_output():
     report = check(_hung_up_on(ClockedSink))
     assert report.outcome("M1") == PASS
     (reply,) = report.results["M1"].verdicts
-    assert (reply.measures["played"], reply.measures["contexts"][0]["remembered"]) == (6, 5)
+    assert (reply.measures["played"], reply.measures["contexts"][0]["remembered"]) == (6, 6)
     assert "played_on_after_the_hangup" not in reply.flags
 
 
@@ -740,3 +740,79 @@ def test_a2_cannot_pass_while_the_application_has_left_work_running():
     assert report.outcome("A2") == UNOBSERVABLE and report.lost() == ["A2/work-pending"]
     (verdict,) = report.results["A2"].verdicts
     assert verdict.findings[0].detail.endswith("Host.book_table.<locals>.book_and_retry")
+
+
+def test_livekit_tool_result_wrapper_and_lk1_lk2_refusals():
+    from livekit.agents import llm as lk_llm
+
+    from earful.core.search import CaseRefused
+
+    if hasattr(lk_llm, "ToolResult"):
+
+        class _ToolResultAgent(lk.Agent):
+            def __init__(self) -> None:
+                super().__init__(instructions="Take reservations.")
+
+            @lk.function_tool
+            async def create_reservation(self, party_size: int) -> object:
+                """Reserve a table."""
+                return lk_llm.ToolResult(output=f"Booked for {party_size}.", reply_required=True)
+
+        report = _report(_booking(_book_once(), agent=_ToolResultAgent))
+        assert report.outcome("M2") == PASS
+
+    if hasattr(lk.RunContext, "update"):
+
+        class _UpdaterAgent(lk.Agent):
+            def __init__(self) -> None:
+                super().__init__(instructions="Take reservations.")
+
+            @lk.function_tool
+            async def create_reservation(self, context: lk.RunContext, party_size: int) -> str:
+                """Reserve a table."""
+                await context.update("Still checking availability...")
+                return f"Booked for {party_size}."
+
+        with pytest.raises(CaseRefused, match=r"RunContext\.update\(\)"):
+            run_case(_booking(_book_once(), agent=_UpdaterAgent))
+
+    import inspect
+
+    if "on_duplicate" in inspect.signature(lk.function_tool).parameters:
+
+        class _DedupeAgent(lk.Agent):
+            def __init__(self) -> None:
+                super().__init__(instructions="Take reservations.")
+
+            @lk.function_tool(on_duplicate="dedupe")
+            async def create_reservation(self, party_size: int) -> str:
+                """Reserve a table."""
+                return f"Booked for {party_size}."
+
+        with pytest.raises(CaseRefused, match="on_duplicate='dedupe'"):
+            run_case(_booking(_book_once(), agent=_DedupeAgent))
+
+
+def test_m1_synchronizer_matches_long_words_to_audio_on_interruption():
+    """V1: 20+-letter words interrupted mid-sentence stay aligned with StampedTTS audio."""
+    long_reply = (
+        "Internationalization telecommunications infrastructure characterization "
+        "electroencephalography microarchitectural counterrevolutionaries."
+    )
+    case = Case(
+        "long_words_barge_in",
+        agent=_Booker,
+        scripted_turns=True,
+        speeches=[
+            UserSpeech(0.5, 1.5, "Explain the system."),
+            UserSpeech(4.2, 5.0, "Stop please."),
+        ],
+        policy=lambda items: (
+            Reply(text="Stopped.")
+            if sum(i.get("role") == "user" for i in items) > 1
+            else Reply(text=long_reply)
+        ),
+        contracts={"M1": {"ahead_us": 0}},
+    )
+    report = _report(case)
+    assert report.outcome("M1") == PASS

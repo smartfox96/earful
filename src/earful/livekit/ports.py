@@ -61,7 +61,7 @@ async def build(case: Case, context: RunContext) -> AsyncIterator[RunPorts]:
         backends.uninstall(backend_token)
         tools.uninstall(witness_token)
     if witness.refusal is not None:
-        raise ValueError(witness.refusal)
+        raise CaseRefused(witness.refusal)
     context.warnings = warnings.messages
 
 

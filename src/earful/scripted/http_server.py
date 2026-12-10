@@ -18,7 +18,7 @@ from ..core import case_rules as rules
 from ..core.backend import BackendError, Pending, current_tool
 from ..core.timebase import to_seconds
 from ..core.witnessing import witness
-from .escape_hints import app_callsite, unmatched_http
+from .escape_hints import app_callsite, refused_proxy, unmatched_http, unmatched_websocket
 from .http import HttpRequest, HttpRoute, _pattern, _payload, _request, _response
 
 if TYPE_CHECKING:
@@ -46,6 +46,7 @@ class Received:
     headers: dict[str, str]
     body: bytes
     site: str | None = None
+    raw_target: str = ""
 
 
 class Connection:
@@ -167,7 +168,7 @@ class Connection:
         url = target  # absolute form, as to a proxy, or a CONNECT's authority
         if target.startswith("/"):
             url = f"{self.scheme}://{headers.get('host', '')}{target}"
-        return Received(self.method, url, headers, bytes(self._body), self._site)
+        return Received(self.method, url, headers, bytes(self._body), self._site, target)
 
 
 class Server:
@@ -212,6 +213,30 @@ class Server:
 
     def received(self, connection: Connection, received: Received) -> None:
         """A whole request at its last byte, in the step in which the client wrote it."""
+        if received.method.upper() == "CONNECT" or received.raw_target.startswith(
+            ("http://", "https://")
+        ):
+            target = received.raw_target or received.url
+            message = self.error(
+                refused_proxy(f"HTTP proxy request {received.method} {target}", site=received.site)
+            )
+            connection.answer(
+                407,
+                {"Content-Type": "text/plain; charset=utf-8", "Connection": "close"},
+                message.encode(),
+            )
+            return
+        upgrades = [t.strip().lower() for t in received.headers.get("upgrade", "").split(",")]
+        if "websocket" in upgrades:
+            message = self.error(
+                unmatched_websocket(received.url, tool=current_tool.get(), site=received.site)
+            )
+            connection.answer(
+                426,
+                {"Content-Type": "text/plain; charset=utf-8", "Connection": "close"},
+                message.encode(),
+            )
+            return
         found = self._route(received)
         if found is None:
             message = self.error(
@@ -266,7 +291,11 @@ class Server:
         backend = self.context.backend
         fault, duplicate = backend.upcoming()
         refused = rules.http_refusal("client.duplicate_write" if duplicate else fault or "")
-        return None if refused is None else f"{refused} (backend write {backend.next_request})"
+        if refused is None:
+            return None
+        message = f"{refused} (backend write {backend.next_request})"
+        backend.consume_refused()
+        return message
 
     def _begin(self, route: HttpRoute, request: HttpRequest, nth: int) -> Pending:
         assert route.intent is not None
@@ -275,7 +304,7 @@ class Server:
             key = route.key(request)
         elif route.key_header is not None:
             key = request.headers.get(route.key_header.lower())
-        idempotent = request.method in ("PUT", "DELETE")
+        idempotent = request.method in ("GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE")
         if key is None and idempotent:
             digest = hashlib.sha256(request.body).hexdigest()[:16]
             key = f"{request.method} {urlsplit(request.url).path} {digest}"

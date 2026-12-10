@@ -1181,6 +1181,8 @@ def test_troubleshooting_covers_runtime_diagnostics():
             "loop watched",
             "unmatched HTTP request",
             "declare HttpRoute on Case",
+            "is not answered by HttpRoute",
+            "Earful answers target hosts directly without an HTTP proxy",
         ),
         "pipecat/seams/pipeline.py": ("use Case(entrypoint=...) to virtualize providers in place",),
         "livekit/entrypoint.py": ("entrypoint returned without calling AgentSession.start()",),

@@ -8,6 +8,23 @@ formats have versions of their own
 
 ## [Unreleased]
 
+- Scrub host `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` environment variables
+  inside virtual runs, refuse explicit proxy and WebSocket upgrade requests by name with
+  fix hints, widen idempotent HTTP retry attribution, and render `retry_of` in text, JSON
+  and HTML reports.
+- Unwrap LiveKit `ToolResult` outputs while preserving `reply_required`, refuse
+  `RunContext.update()` and non-default `on_duplicate` tool policies by name, distinguish
+  missing Pipecat tool handlers at dispatch time, and narrow M2 same-instant turn ties to
+  genuinely new user turns.
+- Align LiveKit's `TranscriptSynchronizer` to Earful's `seconds_per_letter` rate so
+  `ahead_us=0` holds without drift, project TTS markup/markdown/emoji surface forms onto
+  spoken words in M1 and M2, and merge parallel/background/HTTP tool waits by interval
+  union in L1.
+- Commit OpenAI Realtime conversation and function-call items on emit rather than at
+  response preparation, mirror server items in LiveKit `RealtimeSession.chat_ctx`, match
+  recorded OpenAI GA Realtime wire event ordering, and model `turnprobe`-calibrated
+  `semantic_vad` wait times across eagerness levels.
+
 ## [1.0.1] - 2026-12-10
 
 - Read plain-English failure labels beside rule IDs in the checker, search, replay,

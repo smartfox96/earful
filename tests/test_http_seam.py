@@ -366,3 +366,49 @@ def test_a_release_without_the_seams_name_is_refused_with_the_name(monkeypatch):
 
     with pytest.raises(ImportError, match="aiohttp.connector.monotonic"):
         run_virtual(scenario)
+
+
+@pytest.mark.parametrize("family", ["aiohttp", "httpx"])
+def test_host_proxy_env_is_scrubbed_and_explicit_proxy_or_websocket_is_refused_by_name(
+    family, monkeypatch
+):
+    mod = _family(family)
+    monkeypatch.setenv("HTTP_PROXY", "http://ambient-proxy.example:8080")
+    monkeypatch.setenv("HTTPS_PROXY", "http://ambient-proxy.example:8443")
+
+    async def scenario():
+        run = _context()
+        with virtual_http([HttpRoute("GET", "/ok", response={"ok": True})], run):
+            if family == "aiohttp":
+                # Ambient env proxy is scrubbed so trust_env=True connects directly.
+                async with mod.ClientSession(trust_env=True) as s:
+                    async with s.get("https://bistro.example/ok") as r:
+                        assert r.status == 200 and await r.json() == {"ok": True}
+                    with pytest.raises(mod.ClientConnectorError):
+                        await s.get("https://bistro.example/ok", proxy="http://explicit.proxy:8080")
+                    with pytest.raises(mod.WSServerHandshakeError) as ws_exc:
+                        await s.ws_connect("wss://bistro.example/stream")
+                    assert ws_exc.value.status == 426
+            else:
+                async with mod.AsyncClient() as c:
+                    r = await c.get("https://bistro.example/ok")
+                    assert r.status_code == 200 and r.json() == {"ok": True}
+                    ws = await c.get(
+                        "https://bistro.example/stream",
+                        headers={"Connection": "Upgrade", "Upgrade": "websocket"},
+                    )
+                    assert ws.status_code == 426
+                async with mod.AsyncClient(proxy="http://explicit.proxy:8080") as proxied:
+                    # http:// through an HTTP proxy sends absolute-URI form; https:// sends CONNECT.
+                    p_http = await proxied.get("http://bistro.example/ok")
+                    assert p_http.status_code == 407
+                    with pytest.raises(mod.ProxyError):
+                        await proxied.get("https://bistro.example/ok")
+        return run.errors
+
+    errors = run_virtual(scenario, inline_default_executor=True)
+    assert any("Earful answers target hosts directly without an HTTP proxy" in e for e in errors)
+    assert any(
+        "WebSocket upgrade to https://bistro.example/stream is not answered by HttpRoute" in e
+        for e in errors
+    )

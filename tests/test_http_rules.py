@@ -85,3 +85,51 @@ def test_a_stored_case_with_a_refused_kind_on_an_http_write_is_refused_on_read()
     old = [e for e in _ledger(http_write=True)]  # a ledger from before the link
     del old[1]["data"]["client"], old[1]["data"]["connection"], old[2]["data"]["http"]
     assert cases.refused_on_http(case, old) is not None
+
+
+@pytest.mark.parametrize(
+    ("of", "seconds"),
+    [("backend.timeout", 0.1), ("client.duplicate_write", None)],
+)
+def test_an_http_only_case_refuses_timeout_and_duplicate_write_at_validation(of, seconds):
+    from earful.core.backend import Effect
+    from earful.scripted import patches
+    from earful.scripted.case import Case, Fault, Intent, check_case
+    from earful.scripted.env import VirtualEnv
+
+    pure_http = Case(
+        "http-only",
+        policy=lambda _ctx: None,
+        http=[HttpRoute("POST", "https://api.example/book", intent="book")],
+        faults=[Fault(of, 1, seconds)],
+    )
+    with pytest.raises(ValueError, match=r"is refused on an HTTP route"):
+        check_case(pure_http)
+
+    # Mixed cases (having an Effect or an extra non-HTTP Intent) defer refusal to runtime.
+    mixed_effect = Case(
+        "mixed",
+        policy=lambda _ctx: None,
+        http=[HttpRoute("POST", "https://api.example/book", intent="book")],
+        effects={"other": Effect("other")},
+        faults=[Fault(of, 1, seconds)],
+    )
+    check_case(mixed_effect)
+
+    mixed_intent = Case(
+        "mixed-intent",
+        policy=lambda _ctx: None,
+        http=[HttpRoute("POST", "https://api.example/book", intent="book")],
+        intents=[Intent("other", tools=("other",))],
+        faults=[Fault(of, 1, seconds)],
+    )
+    check_case(mixed_intent)
+
+    # VirtualEnv scrubs host proxy vars via Patches.delitem and restores them on exit.
+    import os
+
+    with patches.scope() as outer:
+        outer.setitem(os.environ, "HTTPS_PROXY", "http://host-proxy.example:8080")
+        with VirtualEnv():
+            assert "HTTPS_PROXY" not in os.environ
+        assert os.environ["HTTPS_PROXY"] == "http://host-proxy.example:8080"

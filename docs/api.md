@@ -860,6 +860,8 @@ What the checker returns for one ledger.
 | `unheard` | Speeches whose audio reached no active recognizer |
 | `pending` | Application tasks and timers still running when the run ended |
 | `unapplied` | Declared effects, delays and faults the run never reached |
+| `fault_targets` | What each declared fault hit in this run |
+| `http_retries` | Automatic HTTP client retries observed by the byte server (`http.requested` with `retry_of`) |
 | `outcome` | A method: the outcome of one contract |
 | `outcomes` | A method: contract id to outcome |
 | `failures` | Every failed `Verdict`. Empty for an invalid run, which has no verdicts: read `valid` first, or use `assert_contracts`, which fails on an invalid run |

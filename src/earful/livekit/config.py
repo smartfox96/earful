@@ -144,19 +144,28 @@ def _effects(case: Case, tools_found: dict[str, Effect | None]) -> dict[str, Eff
     return {**at_the_tool, **case.effects}
 
 
-def _extra_options(case: Case, session: lk.AgentSession[Any] | None) -> dict[str, Any]:
+def _extra_options(
+    case: Case,
+    session: lk.AgentSession[Any] | None,
+    *,
+    realtime_turn_detection: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """The switches off, and the further options: as the application's session holds them,
     or as the case gives them to the session Earful builds."""
     if session is not None:
         held = _effective_session(session)
-        return {name: held[name] for name in _switches(case) if held[name] is False}
-    return {
-        **{name: off for name, off in _switches(case).items() if not off},
-        **{
-            name: tools.json_value(case.session_kwargs[name])
-            for name in sorted(case.session_kwargs)
-        },
-    }
+        out: dict[str, Any] = {name: held[name] for name in _switches(case) if held[name] is False}
+    else:
+        out = {
+            **{name: off for name, off in _switches(case).items() if not off},
+            **{
+                name: tools.json_value(case.session_kwargs[name])
+                for name in sorted(case.session_kwargs)
+            },
+        }
+    if realtime_turn_detection is not None:
+        out["realtime_turn_detection"] = realtime_turn_detection
+    return out
 
 
 def _header(
@@ -166,6 +175,7 @@ def _header(
     *,
     substituted: dict[str, str] | None = None,
     session: lk.AgentSession[Any] | None = None,
+    realtime_turn_detection: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     effects = _effects(case, tools_found)
     header = declarations(case, tools_found, effects)
@@ -196,7 +206,9 @@ def _header(
             # A turn ends once the VAD's silence and the endpointing delay have both passed.
             "turn_end_delay_us": max(to_us(case.vad_min_silence), min_ep),
             "turn_detection": turn_det,
-            "extra_options": _extra_options(case, session),
+            "extra_options": _extra_options(
+                case, session, realtime_turn_detection=realtime_turn_detection
+            ),
         },
         "providers": {
             "vad": {

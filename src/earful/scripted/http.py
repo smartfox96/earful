@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
@@ -141,6 +142,8 @@ _CLIENTS = (("httpcore", "httpx"), ("httpcore2", "httpx2"))  # each transport an
 def virtual_http(routes: Sequence[HttpRoute], context: RunContext) -> Iterator[Server]:
     """Answer the run's HTTP with its byte server: every installed async client library runs
     whole and connects to it through its seam."""
+    from . import patches
+    from .env import PROXY_ENV_KEYS
     from .http_aiohttp import install_aiohttp
     from .http_httpcore import install_httpcore
     from .http_server import Server
@@ -149,6 +152,9 @@ def virtual_http(routes: Sequence[HttpRoute], context: RunContext) -> Iterator[S
     with ExitStack() as stack:
         stack.callback(server.close)
         if context.virtual or routes:
+            env_scope = stack.enter_context(patches.scope())
+            for key in PROXY_ENV_KEYS:
+                env_scope.delitem(os.environ, key)
             if importlib.util.find_spec("aiohttp") is not None:
                 install_aiohttp(stack, server)
             for transport, client in _CLIENTS:

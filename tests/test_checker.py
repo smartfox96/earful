@@ -678,8 +678,8 @@ def test_m1_a_context_requested_as_the_playout_finishes_judges_it_only_if_it_cam
 
 def test_m1_reports_the_measured_difference_on_every_instance(fixed):
     row = check(fixed).results["M1"].verdicts[0].measures["contexts"][0]
-    assert (row["remembered"], row["drift_us"]) == (8, -360_000)
-    assert (row["remembered_minus_played"], row["remembered_minus_played_and_cut"]) == (-2, -3)
+    assert (row["remembered"], row["drift_us"]) == (11, 0)
+    assert (row["remembered_minus_played"], row["remembered_minus_played_and_cut"]) == (1, 0)
 
 
 def test_m1_fails_when_memory_falls_behind_what_was_played(barge):
@@ -3744,3 +3744,231 @@ def test_more_ast_mutation_killers(fixed, barge):
     vh.playouts = {"k-h": p_aud}
     _t_a, step_a = l1_mod._evaluate_turn(vh, pol, s0, [], list(vh.calls.values()))
     assert step_a[1] == l1_mod.MET and step_a[2] == s0.start
+
+
+def test_m2_same_instant_tie_distinguishes_prior_turn_followup_and_half_drop(fixed):
+    # 1. Half-drop on LiveKit: stripping function_call_output while keeping function_call
+    # fails M2/rule d even when tool.returned ties with a genuinely new user turn's request.
+    half_dropped = _returns_at(copy.deepcopy(fixed), 2, before=True)
+    items2 = context(half_dropped, 2)
+    items2.remove(shown(half_dropped, 2, "function_call_output"))
+    assert _broken(check(half_dropped), "call 2") == ["rule d"]
+
+    # 2. mid_short (W1): if speech 1 was already present in an earlier intermediate request
+    # while the slow tool was still running, a follow-up request at tool.returned's instant
+    # is NOT a new turn and is owed the tool's call + output.
+    mid_short = _returns_at(copy.deepcopy(fixed), 2, before=True)
+    req2 = next(e for e in mid_short if e["kind"] == "llm.request" and e["data"]["call"] == 2)
+    vad_end_idx = next(
+        i
+        for i, e in enumerate(mid_short)
+        if e["kind"] == "user.vad_end" and e["data"]["speech"] == 1
+    )
+    # Insert an intermediate call 99 at 6.3 s (before vad_end at 6.5 s) that already saw speech 1.
+    inter_req = {
+        **copy.deepcopy(req2),
+        "t_us": 6_300_000,
+        "data": {
+            **copy.deepcopy(req2["data"]),
+            "call": 99,
+            "handle": 99,
+            "items": [
+                i
+                for i in copy.deepcopy(req2["data"]["items"])
+                if i.get("type") not in ("function_call", "function_call_output")
+            ],
+        },
+    }
+    inter_resp = {
+        "schema": mid_short[0]["schema"],
+        "t_us": 6_300_000,
+        "source": "llm",
+        "kind": "llm.response",
+        "data": {
+            "call": 99,
+            "text": "Hold on.",
+            "tool_calls": [],
+            "claims": [],
+            "ttft_us": 50_000,
+            "duration_us": 100_000,
+            "usage": {"input_tokens": 10, "output_tokens": 3},
+        },
+    }
+    mid_short[vad_end_idx:vad_end_idx] = [inter_req, inter_resp]
+    seal(mid_short)
+    assert _broken(check(_without_the_call(mid_short, 2)), "call 2") == ["rule d"]
+
+
+def test_l1_interval_union_parallel_writes_background_clip_and_http_waits(fixed):
+    from earful.core.checker import l1_faults
+
+    assert l1_faults.union_us([(3_000_000, 5_000_000), (3_000_000, 5_000_000)]) == 2_000_000
+    assert l1_faults.union_us([(3_000_000, 5_000_000), (5_000_000, 7_000_000)]) == 4_000_000
+    assert l1_faults.union_us([(5_000_000, 3_000_000)]) == 0
+
+    # Parallel writes in one tool: two overlapping 2.0 s writes give 2.0 s union, not 4.0 s sum.
+    par = copy.deepcopy(fixed)
+    req1 = of(par, "effect.requested")
+    com1 = of(par, "effect.committed")
+    ret1 = of(par, "tool.returned")
+    req1["data"]["latency_us"] = 1_500_000
+    com1["t_us"] = req1["t_us"] + 1_500_000
+    req2_ev = {
+        **copy.deepcopy(req1),
+        "data": {**copy.deepcopy(req1["data"]), "request": 2, "latency_us": 1_500_000},
+    }
+    com2_ev = {
+        **copy.deepcopy(com1),
+        "data": {**copy.deepcopy(com1["data"]), "request": 2, "receipt": "R2"},
+    }
+    ret1["t_us"] = req1["t_us"] + 1_500_000
+    par = _by_time([*par, req2_ev, com2_ev])
+    v_par = View(par)
+    assert l1_faults.tool_wait_us(v_par, list(v_par.tools.values())) == 1_500_000
+
+    # Unawaited background write completing AFTER tool.returned gets clipped at tool.returned.
+    bg = copy.deepcopy(fixed)
+    bg_req = of(bg, "effect.requested")
+    bg_com = of(bg, "effect.committed")
+    bg_req["data"]["latency_us"] = 4_000_000
+    bg.remove(bg_com)
+    bg_com["t_us"] = 7_000_000
+    bg = _by_time([*bg, bg_com])
+    v_bg = View(bg)
+    assert l1_faults.tool_wait_us(v_bg, list(v_bg.tools.values())) == 0
+
+    # HTTP-backed effect & standalone HTTP request faults (client_closed, reset, drop, stall)
+    base_http = copy.deepcopy(fixed)
+    ret_ev = of(base_http, "tool.returned")
+    ret_ev["t_us"] = 4_000_000  # 1.0 s tool window (3.0 s -> 4.0 s)
+    eff_req = of(base_http, "effect.requested")
+    eff_req["data"]["http"] = 1
+    eff_req["data"]["latency_us"] = 2_000_000
+    base_http.remove(of(base_http, "effect.committed"))
+    http_req_1 = {
+        "schema": base_http[0]["schema"],
+        "t_us": 3_000_000,
+        "source": "backend",
+        "kind": "http.requested",
+        "data": {
+            "request": 1,
+            "connection": 1,
+            "client": "httpx",
+            "method": "POST",
+            "url": "https://api.example/book",
+            "status": 500,
+            "latency_us": 2_000_000,
+            "tool": 1,
+        },
+    }
+
+    # 1. http.client_closed clips wait at client close instant (3.4 s -> 400 ms)
+    closed_ev = {
+        "schema": base_http[0]["schema"],
+        "t_us": 3_400_000,
+        "source": "backend",
+        "kind": "http.client_closed",
+        "data": {"request": 1, "connection": 1},
+    }
+    v_closed = View(_by_time([*copy.deepcopy(base_http), copy.deepcopy(http_req_1), closed_ev]))
+    assert l1_faults.tool_wait_us(v_closed, list(v_closed.tools.values())) == 400_000
+
+    # 2. http.connection_reset credits wait until reset injection (3.35 s -> 350 ms)
+    reset_ev = {
+        "schema": base_http[0]["schema"],
+        "t_us": 3_350_000,
+        "source": "world",
+        "kind": "provider.fault_injected",
+        "data": {"of": "http.connection_reset", "nth": 1, "us": 350_000},
+    }
+    v_reset = View(_by_time([*copy.deepcopy(base_http), copy.deepcopy(http_req_1), reset_ev]))
+    assert l1_faults.tool_wait_us(v_reset, list(v_reset.tools.values())) == 350_000
+
+    # 3. backend.drop & backend.stall declared faults
+    drop_ev = copy.deepcopy(base_http)
+    drop_ev[0]["data"]["scenario"]["faults"] = [{"of": "backend.drop", "nth": 1, "us": 250_000}]
+    v_drop = View(_by_time([*drop_ev, copy.deepcopy(http_req_1)]))
+    assert l1_faults.tool_wait_us(v_drop, list(v_drop.tools.values())) == 250_000
+
+    stall_ev = copy.deepcopy(base_http)
+    stall_ev[0]["data"]["scenario"]["faults"] = [{"of": "backend.stall", "nth": 1, "us": None}]
+    v_stall = View(_by_time([*stall_ev, copy.deepcopy(http_req_1)]))
+    assert l1_faults.tool_wait_us(v_stall, list(v_stall.tools.values())) == 1_000_000
+
+    # 4. Standalone non-effect HTTP GET request with http.connection_aborted / http.client_closed
+    read_only = copy.deepcopy(fixed)
+    of(read_only, "tool.returned")["t_us"] = 4_000_000
+    read_only.remove(of(read_only, "effect.requested"))
+    read_only.remove(of(read_only, "effect.committed"))
+    abort_inj = {
+        "schema": read_only[0]["schema"],
+        "t_us": 3_300_000,
+        "source": "world",
+        "kind": "provider.fault_injected",
+        "data": {"of": "http.connection_aborted", "nth": 1, "us": 300_000},
+    }
+    v_ro_abort = View(_by_time([*copy.deepcopy(read_only), copy.deepcopy(http_req_1), abort_inj]))
+    assert l1_faults.tool_wait_us(v_ro_abort, list(v_ro_abort.tools.values())) == 300_000
+
+    v_ro_closed = View(_by_time([*copy.deepcopy(read_only), copy.deepcopy(http_req_1), closed_ev]))
+    assert l1_faults.tool_wait_us(v_ro_closed, list(v_ro_closed.tools.values())) == 400_000
+
+    # 5. semantic_vad turn_fault_us credits silence above base end_of_turn_us
+    sem = copy.deepcopy(fixed)
+    sem[0]["data"]["scenario"]["session"]["extra_options"] = {
+        "realtime_turn_detection": {"type": "semantic_vad", "eagerness": "low"}
+    }
+    sem[0]["data"]["scenario"]["speeches"][0]["transcript"] = "Book a table and"
+    of(sem, "user.transcript_final", 0)["data"]["text"] = "Book a table and"
+    v_sem = View(seal(sem))
+    assert l1_faults.turn_fault_us(v_sem, v_sem.speeches[0], []) == 1_450_000
+
+
+def test_m1_and_m2_accept_tts_filtered_markdown_emoji_and_markup_surface_forms(fixed):
+    from earful.core.checker.wording import strip_tts_markup
+
+    # Math inequalities (<12, >65) stay intact while XML/SSML/TTS markup tags strip cleanly.
+    assert (
+        strip_tts_markup("Guests <12 or >65 get a discount.") == "Guests <12 or >65 get a discount."
+    )
+    assert (
+        strip_tts_markup('Wait <break time="500ms"/> one <speed ratio="1.2">moment</speed>.')
+        == "Wait one moment."
+    )
+
+    # Reply 2 in `fixed` is uncut ("Your table is booked."). Replace llm.response.text with
+    # markdown + emoji + TTS markup while TTS synthesizes the 4 clean spoken words.
+    styled = copy.deepcopy(fixed)
+    raw_styled = 'Your 🎉 <break time="200ms"/> **table** is *booked.*'
+    resp2 = next(e for e in styled if e["kind"] == "llm.response" and e["data"]["call"] == 2)
+    resp2["data"]["text"] = raw_styled
+    resp2["data"]["claims"] = []
+
+    # Both raw remembered text and TTS-cleaned remembered text pass M1 (rules 1-5) and M2 (rule c).
+    for remembered_text in (raw_styled, "Your table is booked."):
+        ev = copy.deepcopy(styled)
+        of(ev, "memory.committed", 1)["data"]["item"]["text"] = remembered_text
+        of(ev, "memory.committed", 1)["data"]["item"]["parts"] = [
+            {"call": 2, "from": 0, "to": len(remembered_text), "utterance": None}
+        ]
+        hist_item = [
+            i for i in of(ev, "history.final")["data"]["items"] if i.get("role") == "assistant"
+        ][-1]
+        hist_item["text"] = remembered_text
+        hist_item["parts"] = [{"call": 2, "from": 0, "to": len(remembered_text), "utterance": None}]
+        rep = check(seal(ev))
+        assert rep.valid, rep.invalid
+        assert rep.outcome("M1") == PASS, rep.lines()
+        assert rep.outcome("M2") == PASS, rep.lines()
+        v2 = rep.results["M1"].verdicts[-1]
+        assert v2.measures["words"] == 4 and v2.measures["played"] == 4
+        assert v2.measures["contexts"][0]["drift_us"] == 0
+
+    from earful.core.checker.wording import _align_raw_prefix_to_spoken
+
+    assert _align_raw_prefix_to_spoken(["a", "b"], 0, 0, ["a", "b"]) == (0, 0)
+    assert _align_raw_prefix_to_spoken(["a", "b"], 0, 1, ["a", "b"]) == (0, 1)
+    assert _align_raw_prefix_to_spoken(["a", "b"], 2, 0, ["a", "b"]) == (2, 0)
+    assert _align_raw_prefix_to_spoken(["a", "b"], 2, 1, ["a", "b"]) == (2, 0)
+    assert _align_raw_prefix_to_spoken(["🎉", "**table**", "is"], 2, 1, ["table", "is"]) == (1, 1)
+    assert _align_raw_prefix_to_spoken(["table", "is"], 1, 0, [" bullet", "table", "is"]) == (2, 0)

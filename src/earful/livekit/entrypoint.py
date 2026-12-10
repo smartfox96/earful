@@ -12,6 +12,7 @@ from livekit.agents.utils import is_given
 
 from ..core.backend import Effect
 from ..core.search import CaseRefused
+from ..core.semantic_vad import parse_turn_detection
 from ..core.timebase import to_us
 from ..scripted import patches
 from ..scripted.case import check_intent_tools
@@ -125,7 +126,12 @@ async def _start_entrypoint_body(
         found_tools.update(tools.witness_agent_tools_sync(agent))
         watch_agent(agent, context.raised, kit.handles)
 
-    def _install_realtime() -> tuple[ScriptedRealtimeModel, TranscriptSynchronizer]:
+    def _install_realtime(
+        raw_provider: Any = None,
+    ) -> tuple[ScriptedRealtimeModel, TranscriptSynchronizer]:
+        td_spec = parse_turn_detection(seams.realtime_turn_detection(raw_provider))
+        if td_spec is not None and td_spec.mode == "semantic_vad":
+            captured["realtime_turn_detection"] = td_spec.to_json()
         rt_server = ScriptedRealtimeServer(
             ledger,
             case.policy,
@@ -138,9 +144,16 @@ async def _start_entrypoint_body(
             tts_synthesis_rate=case.tts_synthesis_rate,
             vad_min_speech_us=to_us(case.vad_min_speech),
             vad_min_silence_us=to_us(case.vad_min_silence),
+            turn_detection=td_spec,
         )
         rt_memory = Memory(rt_server.replies, kit.handles, rt_server.delivered)
-        rt_model = ScriptedRealtimeModel(rt_server, world_origin, rt_memory, kit.handles)
+        rt_model = ScriptedRealtimeModel(
+            rt_server,
+            world_origin,
+            rt_memory,
+            kit.handles,
+            turn_detection=td_spec is None or td_spec.mode != "disabled",
+        )
         rt_tts = StampedTTS(
             ledger,
             rt_server.replies,
@@ -152,8 +165,8 @@ async def _start_entrypoint_body(
         )
         rt_sink = case.sink(ledger, rt_server.table, can_pause=case.sink_can_pause)
         seams.set_supplied_finalizer(rt_sink, rt_tts.finalize_supplied)
-        rt_sync = TranscriptSynchronizer(
-            next_in_chain_audio=rt_sink, next_in_chain_text=NullTextOutput()
+        rt_sync = seams.make_synchronizer(
+            rt_sink, NullTextOutput(), seconds_per_letter=case.seconds_per_letter
         )
         captured["rt_server"] = rt_server
         captured["rt_memory"] = rt_memory
@@ -175,7 +188,7 @@ async def _start_entrypoint_body(
             for opt in ("stt", "tts", "vad"):
                 if opt in kwargs and is_given(kwargs[opt]) and kwargs[opt] is not None:
                     substituted[opt] = describe_provider(kwargs[opt])
-            rt_model, rt_sync = _install_realtime()
+            rt_model, rt_sync = _install_realtime(raw_llm)
             kwargs["turn_handling"] = realtime_turn_handling(case, kwargs, substituted)
             kwargs["vad"] = None
             kwargs["stt"] = None
@@ -204,9 +217,16 @@ async def _start_entrypoint_body(
     ) -> Any:
         captured["session"] = session
         captured["agent"] = agent
+        raw_agent_llm: Any = None
+        try:
+            cand = seams.agent_option(agent, "llm")
+            if is_given(cand) and cand is not None and seams.is_realtime_model(cand):
+                raw_agent_llm = cand
+        except ValueError:
+            pass
         saw_realtime = substitute_agent_providers(agent, substituted, turn_detector)
         if captured.get("rt_server") is None and saw_realtime:
-            rt_model, rt_sync = _install_realtime()
+            rt_model, rt_sync = _install_realtime(raw_agent_llm)
             interruption = {**session.options.interruption, "mode": "vad"}
             seams.upgrade_session_to_realtime(session, rt_model, interruption)
             _route(session, None, rt_sync)
@@ -277,6 +297,7 @@ async def _start_entrypoint_body(
             starting_history(agent.chat_ctx.items),
             substituted=substituted,
             session=session,
+            realtime_turn_detection=captured.get("realtime_turn_detection"),
         )
     except BaseException:
         if not entry_task.done():

@@ -164,5 +164,30 @@ class RealtimeHistory:
     def items(self) -> list[dict[str, Any]]:
         return copy.deepcopy(self._items)
 
+    def commit_assistant_item(self, item_id: str, call: int, text: str) -> None:
+        self.upsert_item(
+            {
+                "type": "message",
+                "id": item_id,
+                "role": "assistant",
+                "text": text,
+                "interrupted": False,
+                "parts": [{"call": call, "utterance": None, "from": 0, "to": len(text)}],
+            }
+        )
+
+    def commit_function_call(self, call_id: str | None, name: str, arguments: str) -> str:
+        fc_id = f"rt_fc_{call_id}"
+        self.upsert_item(
+            {
+                "type": "function_call",
+                "id": fc_id,
+                "name": name,
+                "arguments": arguments,
+                "call_id": call_id or "",
+            }
+        )
+        return fc_id
+
 
 __all__ = ["AssistantItem", "RealtimeHistory"]

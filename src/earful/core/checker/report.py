@@ -175,6 +175,7 @@ class Report:
     pending: tuple[str, ...] = ()  # the application's work still running at the end
     unapplied: tuple[str, ...] = ()  # declared effects, delays and faults the run never reached
     fault_targets: tuple[str, ...] = ()  # what each declared fault hit in this run
+    http_retries: tuple[str, ...] = ()  # automatic HTTP client retries seen by the byte server
 
     def outcome(self, contract: str) -> str:
         return self.results[contract].outcome
@@ -197,6 +198,7 @@ class Report:
             "pending",
             "unapplied",
             "fault_targets",
+            "http_retries",
         ):
             if not data[name]:
                 del data[name]
@@ -228,6 +230,7 @@ class Report:
         out += [f"unheard  {line}" for line in self.unheard]
         out += [f"unapplied  {line}" for line in self.unapplied]
         out += [f"fault  {line}" for line in self.fault_targets]
+        out += [f"retry  {line}" for line in self.http_retries]
         out += [f"left running  {name}" for name in self.pending]
         if not self.valid:
             return [*out, *(f"invalid: {reason}" for reason in self.invalid)]

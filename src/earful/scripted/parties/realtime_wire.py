@@ -47,16 +47,26 @@ async def stream_openai_events(
         }
         stalled = False
         if resp.word_chunks:
+            msg_item = {
+                "id": resp.item_id,
+                "object": "realtime.item",
+                "type": "message",
+                "role": "assistant",
+                "status": "in_progress",
+                "content": [],
+            }
+            yield {
+                "event_id": server.next_event_id(),
+                "type": "response.output_item.added",
+                "response_id": resp.response_id,
+                "output_index": 0,
+                "item": msg_item,
+            }
+            server.commit_assistant_item(resp)
             yield {
                 "event_id": server.next_event_id(),
                 "type": "conversation.item.added",
-                "item": {
-                    "id": resp.item_id,
-                    "type": "message",
-                    "role": "assistant",
-                    "status": "in_progress",
-                    "content": [],
-                },
+                "item": msg_item,
             }
             if resp.drop_words and resp.utterance is not None:
                 server.record_fault(
@@ -81,7 +91,23 @@ async def stream_openai_events(
                 word_start_us = prev_end_ms * 1000
                 prev_end_ms = end_ms
                 if "audio" in modalities:
+                    keep_transcript = not resp.drop_words or (
+                        resp.drop_word_cutoff_us is not None
+                        and word_start_us < resp.drop_word_cutoff_us
+                    )
+                    sent_word_transcript = False
                     async for piece in pacer.chunks(pcm, _on_pacing_fault):
+                        if keep_transcript and not sent_word_transcript:
+                            sent_word_transcript = True
+                            yield {
+                                "event_id": server.next_event_id(),
+                                "type": "response.output_audio_transcript.delta",
+                                "response_id": resp.response_id,
+                                "item_id": resp.item_id,
+                                "output_index": 0,
+                                "content_index": 0,
+                                "delta": f"{prefix}{word}",
+                            }
                         b64 = base64.b64encode(piece).decode("ascii")
                         yield {
                             "event_id": server.next_event_id(),
@@ -91,20 +117,6 @@ async def stream_openai_events(
                             "output_index": 0,
                             "content_index": 0,
                             "delta": b64,
-                        }
-                    keep_transcript = not resp.drop_words or (
-                        resp.drop_word_cutoff_us is not None
-                        and word_start_us < resp.drop_word_cutoff_us
-                    )
-                    if keep_transcript:
-                        yield {
-                            "event_id": server.next_event_id(),
-                            "type": "response.output_audio_transcript.delta",
-                            "response_id": resp.response_id,
-                            "item_id": resp.item_id,
-                            "output_index": 0,
-                            "content_index": 0,
-                            "delta": f"{prefix}{word}",
                         }
                 else:
                     yield {
@@ -120,22 +132,39 @@ async def stream_openai_events(
                     server.record_fault("llm.stall", resp.call, resp.stall_us)
                     await sleep_until(now_us(), resp.stall_us)
                     stalled = True
-        if not stalled and resp.stall_us is not None:
-            server.record_fault("llm.stall", resp.call, resp.stall_us)
-            await sleep_until(now_us(), resp.stall_us)
+            yield {
+                "event_id": server.next_event_id(),
+                "type": "response.output_item.done",
+                "response_id": resp.response_id,
+                "output_index": 0,
+                "item": {
+                    **msg_item,
+                    "status": "incomplete" if resp.incomplete else "completed",
+                },
+            }
+        await server.await_tool_calls_due(t0, resp, stalled=stalled)
         for out_idx, tc in enumerate(resp.tool_calls, start=1 if resp.word_chunks else 0):
-            fc_id = f"rt_fc_{tc.call_id}"
+            fc_id = server.commit_function_call(tc)
+            fc_item = {
+                "id": fc_id,
+                "object": "realtime.item",
+                "type": "function_call",
+                "call_id": tc.call_id or "",
+                "name": tc.name,
+                "arguments": "",
+                "status": "in_progress",
+            }
+            yield {
+                "event_id": server.next_event_id(),
+                "type": "response.output_item.added",
+                "response_id": resp.response_id,
+                "output_index": out_idx,
+                "item": fc_item,
+            }
             yield {
                 "event_id": server.next_event_id(),
                 "type": "conversation.item.added",
-                "item": {
-                    "id": fc_id,
-                    "type": "function_call",
-                    "call_id": tc.call_id or "",
-                    "name": tc.name,
-                    "arguments": "",
-                    "status": "in_progress",
-                },
+                "item": fc_item,
             }
             yield {
                 "event_id": server.next_event_id(),
@@ -144,10 +173,16 @@ async def stream_openai_events(
                 "item_id": fc_id,
                 "output_index": out_idx,
                 "call_id": tc.call_id or "",
+                "name": tc.name,
                 "arguments": tc.arguments,
             }
-        if not resp.incomplete and resp.duration_us > 0:
-            await sleep_until(t0, resp.duration_us + (resp.stall_us or 0))
+            yield {
+                "event_id": server.next_event_id(),
+                "type": "response.output_item.done",
+                "response_id": resp.response_id,
+                "output_index": out_idx,
+                "item": {**fc_item, "arguments": tc.arguments, "status": "completed"},
+            }
         yield {
             "event_id": server.next_event_id(),
             "type": "response.done",

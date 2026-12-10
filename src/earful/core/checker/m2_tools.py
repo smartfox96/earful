@@ -162,7 +162,9 @@ def _tool_call(
         and not outputs
     ):
         return False  # evicted cleanly before the active sliding window / fresh handoff boundary
-    if returned and returned["t_us"] == event["t_us"] and later_turn:
+    is_livekit = view.header.get("framework", {}).get("name") == "livekit-agents"
+    lone_livekit_call = is_livekit and bool(calls) and not outputs
+    if returned and returned["t_us"] == event["t_us"] and later_turn and not lone_livekit_call:
         returned = None
     handed_over = bool(returned and returned["data"].get("handoff"))
     if handed_over and not owed and not calls and not outputs:
@@ -245,7 +247,21 @@ def tool_calls(view: View, context: M2Context, by_request: dict[int, M2Context])
             continue
         asked = view.request_of.get(tool.call_id)
         asked_in = by_request.get(asked.request["seq"]) if asked is not None else None
-        later_turn = asked_in is not None and bool(context.present - asked_in.present)
+        prior_speeches: set[int] = set()
+        if asked_in is not None:
+            prior_speeches.update(asked_in.present)
+        for seq, earlier in by_request.items():
+            if seq < context.event["seq"]:
+                prior_speeches.update(earlier.present)
+        same_handle = (
+            asked is not None
+            and context.event["kind"] == "llm.request"
+            and context.event["data"].get("handle") is not None
+            and context.event["data"].get("handle") == asked.request["data"].get("handle")
+        )
+        later_turn = (
+            asked_in is not None and not same_handle and bool(context.present - prior_speeches)
+        )
         owed = _owes_a_handoff(view, context, tool)
         after_close = (
             view.closed_us is not None

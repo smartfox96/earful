@@ -1503,3 +1503,36 @@ def test_pipecat_sink_post_chunk_clear_and_stopped_respect_completed_utterance(m
         (finished,) = [e["data"] for e in evs if e["kind"] == "playout.finished"]
         assert finished["interrupted"] is False, trigger
         assert finished["text_played"] == "done"
+
+
+def test_pipecat_self_unregistering_function_does_not_mark_normal_result_as_error():
+    """PC3: a one-shot tool that unregisters itself before invoking result_callback is recorded
+    as a normal tool return rather than an unknown-function error."""
+
+    def bot(llm):
+        async def verify_otp(params):
+            params.llm.unregister_function("verify_otp")
+            await params.result_callback({"verified": True})
+
+        llm.register_function("verify_otp", verify_otp)
+        return LLMContext()
+
+    model = (
+        pc.ScriptedModel()
+        .when(pc.tool_succeeded("verify_otp"), say="Verified.")
+        .otherwise(call=("verify_otp", {}))
+    )
+    result = pc.run(
+        pc.Case(
+            "self_unregister",
+            bot,
+            [pc.UserSpeech(0.5, 1.5, "My code is 1234.")],
+            model,
+        )
+    )
+    result.assert_contracts(require=["M2"])
+    reqs = events(result, "llm.request")
+    outputs = [
+        item for req in reqs for item in req["items"] if item["type"] == "function_call_output"
+    ]
+    assert len(outputs) == 1 and outputs[0]["is_error"] is False

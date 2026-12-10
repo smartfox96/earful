@@ -84,7 +84,7 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         self._rt_model = realtime_model
         self._server = realtime_model.server
         self._turn_detection_disabled = turn_detection_disabled
-        self._chat_ctx = lk_llm.ChatContext.empty()
+        self._chat_ctx = lk_llm.ChatContext([])
         self._tools = lk_llm.ToolContext([])
         self._tool_list: list[Any] = []
         self._tool_choice: Any = None
@@ -105,6 +105,18 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
 
     async def update_instructions(self, instructions: str) -> None:
         self._instructions = instructions
+
+    def _upsert_remote_item(self, item: Any) -> None:
+        iid = seams.item_id(item)
+        items = list(self._chat_ctx.items)
+        if isinstance(iid, str):
+            for idx, existing in enumerate(items):
+                if seams.item_id(existing) == iid:
+                    items[idx] = item
+                    self._chat_ctx = lk_llm.ChatContext(items)
+                    return
+        items.append(item)
+        self._chat_ctx = lk_llm.ChatContext(items)
 
     async def update_chat_ctx(self, chat_ctx: lk_llm.ChatContext) -> None:
         old_ids = {
@@ -158,7 +170,21 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         audio_transcript: NotGivenOr[str] = NOT_GIVEN,
     ) -> None:
         _ = (modalities, audio_transcript)
-        self._server.truncate(message_id, audio_end_ms)
+        trimmed = self._server.truncate(message_id, audio_end_ms)
+        if trimmed is None:
+            return
+        items = list(self._chat_ctx.items)
+        for idx, existing in enumerate(items):
+            if seams.item_id(existing) == message_id:
+                items[idx] = lk_llm.ChatMessage(
+                    id=message_id,
+                    role="assistant",
+                    content=[trimmed],
+                    interrupted=True,
+                    extra=dict(seams.item_extra(existing) or {}),
+                )
+                self._chat_ctx = lk_llm.ChatContext(items)
+                break
 
     def generate_reply(
         self,
@@ -204,6 +230,7 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
             if self._closed:
                 return
             if ev.kind == "vad_start":
+                self._server.on_vad_start(ev.speech)
                 self._server.record_vad("start", ev.speech)
                 self.emit("input_speech_started", lk_llm.InputSpeechStartedEvent())
             elif ev.kind == "vad_end":
@@ -224,6 +251,7 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
                 )
             elif ev.kind == "final":
                 iid = self._server.record_user_speech(ev.speech, ev.text)
+                self._upsert_remote_item(lk_llm.ChatMessage(id=iid, role="user", content=[ev.text]))
                 self.emit(
                     "input_audio_transcription_completed",
                     seams.input_transcription_completed(
@@ -266,6 +294,30 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
             )
         if resp.word_chunks:
             self._rt_model.memory.bind_realtime_message(resp.item_id, resp.call, resp.utterance)
+        committed_msg = False
+        reconnect_task: asyncio.Task[None] | None = None
+
+        def _commit_msg_once() -> None:
+            nonlocal committed_msg
+            if not committed_msg and resp.word_chunks:
+                committed_msg = True
+                self._server.commit_assistant_item(resp)
+                self._upsert_remote_item(
+                    lk_llm.ChatMessage(
+                        id=resp.item_id,
+                        role="assistant",
+                        content=[resp.text],
+                        extra={EXTRA: resp.call},
+                    )
+                )
+
+        async def _await_reconnect() -> None:
+            nonlocal reconnect_task
+            if reconnect_task is None:
+                if not self._server.has_pending_reconnect():
+                    return
+                reconnect_task = asyncio.ensure_future(self._server.maybe_reconnect())
+            await reconnect_task
 
         async def _message_stream() -> AsyncIterator[lk_llm.MessageGeneration]:
             if not resp.word_chunks:
@@ -276,8 +328,10 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
             modalities_fut.set_result(["audio", "text"])
             yield lk_llm.MessageGeneration(
                 message_id=resp.item_id,
-                text_stream=self._text_stream(resp, cancel_ev),
-                audio_stream=self._audio_stream(resp, cancel_ev),
+                text_stream=self._text_stream(resp, cancel_ev, _commit_msg_once, _await_reconnect),
+                audio_stream=self._audio_stream(
+                    resp, cancel_ev, _commit_msg_once, _await_reconnect
+                ),
                 modalities=modalities_fut,
             )
 
@@ -285,27 +339,29 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
             if not resp.tool_calls:
                 if not resp.word_chunks and resp.stall_us is not None:
                     with self._server.activity.working():
+                        await _await_reconnect()
                         self._server.record_fault("llm.stall", resp.call, resp.stall_us)
                         await sleep_until(now_us(), resp.stall_us)
                 return
-            t0 = now_us()
             with self._server.activity.working():
+                await _await_reconnect()
+                t0 = now_us()
                 if resp.ttft_us > 0:
                     await sleep_until(t0, resp.ttft_us)
-                if resp.stall_us is not None:
-                    self._server.record_fault("llm.stall", resp.call, resp.stall_us)
-                    await sleep_until(now_us(), resp.stall_us)
-                if not resp.incomplete and resp.duration_us > 0:
-                    await sleep_until(t0, resp.duration_us + (resp.stall_us or 0))
+                await self._server.await_tool_calls_due(t0, resp, stalled=False)
                 for tc in resp.tool_calls:
                     if cancel_ev.is_set() or self._closed:
                         return
-                    yield lk_llm.FunctionCall(
+                    fc_id = self._server.commit_function_call(tc)
+                    fc = lk_llm.FunctionCall(
+                        id=fc_id,
                         call_id=tc.call_id or "",
                         name=tc.name,
                         arguments=tc.arguments,
                         extra={EXTRA: resp.call},
                     )
+                    self._upsert_remote_item(fc)
+                    yield fc
 
         return lk_llm.GenerationCreatedEvent(
             message_stream=_message_stream(),
@@ -315,8 +371,13 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         )
 
     async def _text_stream(
-        self, resp: RealtimeResponse, cancel_ev: asyncio.Event
+        self,
+        resp: RealtimeResponse,
+        cancel_ev: asyncio.Event,
+        commit_msg: Any,
+        await_reconnect: Any,
     ) -> AsyncIterator[str]:
+        await await_reconnect()
         t0 = now_us()
         if resp.ttft_us > 0:
             await sleep_until(t0, resp.ttft_us)
@@ -334,13 +395,18 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
                 resp.drop_word_cutoff_us is not None and word_start_us < resp.drop_word_cutoff_us
             )
             if keep:
+                commit_msg()
                 yield word if idx == 0 else f" {word}"
             if idx == 0 and resp.stall_us is not None:
                 self._server.record_fault("llm.stall", resp.call, resp.stall_us)
                 await sleep_until(now_us(), resp.stall_us)
 
     async def _audio_stream(
-        self, resp: RealtimeResponse, cancel_ev: asyncio.Event
+        self,
+        resp: RealtimeResponse,
+        cancel_ev: asyncio.Event,
+        commit_msg: Any,
+        await_reconnect: Any,
     ) -> AsyncIterator[rtc.AudioFrame]:
         rate = self._server.sample_rate
 
@@ -349,7 +415,7 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
                 self._server.record_fault(of, resp.utterance, us)
 
         with self._server.activity.working():
-            await self._server.maybe_reconnect()
+            await await_reconnect()
             t0 = now_us()
             pacer = VoicePacer(
                 t0_us=t0,
@@ -363,6 +429,7 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
                 async for piece in pacer.chunks(pcm, _on_pacing_fault):
                     if cancel_ev.is_set() or self._closed:
                         return
+                    commit_msg()
                     yield rtc.AudioFrame(
                         data=piece,
                         sample_rate=rate,
