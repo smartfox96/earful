@@ -7,6 +7,7 @@ from typing import Any
 
 from ..checker import FAIL, NOT_EXERCISED, PASS, UNOBSERVABLE, Report
 from ..checker.contracts import DECLARED
+from ..checker.labels import label_of
 from .widths import display_cells
 
 Event = dict[str, Any]
@@ -375,9 +376,12 @@ class _Selections:
                     seqs = sorted({s for s in f.seqs if 0 <= s <= last})
                     if not seqs:
                         continue
-                    short = f"<b>{_e(v.contract)} {_e(f.rule)}</b>"
+                    rule = f"{v.contract}/{f.code or f.rule}"
+                    short = f"<b>{_e(rule)}</b>"
+                    label = label_of(rule)
+                    title = f"{short} ({_e(label)})" if label else short
                     group = _Group(
-                        f"f{count}-{at}", short, f"{short}: {_e(f.detail)}", seqs, f"d{count}"
+                        f"f{count}-{at}", short, f"{title}: {_e(f.detail)}", seqs, f"d{count}"
                     )
                     self._add(group)
                     self.of_finding[id(f)] = group

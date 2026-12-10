@@ -39,7 +39,7 @@ on the files it changes (`.pre-commit-config.yaml`).
 | `scripts/lint.sh` | ruff format, ruff, mypy, and that every deliberate break still applies. `--fix` reformats first | 20 s |
 | `scripts/wheel_smoke.sh` | Builds the wheel and the source distribution, installs the wheel alone outside the repository and uses it | 5 s |
 | `scripts/quickstart_check.sh` | Follows the README's quickstart from the wheel, with livekit-agents, outside the repository | 90 s |
-| `scripts/site.sh DIR` | Draws the three example reports the README links to, into `DIR` | 15 s |
+| `scripts/site.sh DIR` | Draws the five example reports the README links to, into `DIR` | 15 s |
 | `.venvs/bare/bin/python scripts/mutate.py --auto-checker` | Checks that framework-free tests catch at least 85% of checker AST mutations | 30 s |
 | `scripts/check_all.sh` | All of the above, then on each supported release: every test, reference ledger repeatability, historical cases and bundle replays | 8 min |
 | `.venvs/lint/bin/python scripts/mutate.py` | The control, then each deliberate break of `tests/mutants.py`: a test it names has to fail. `--since main` runs those a change can affect | 4.5 min |
@@ -240,7 +240,7 @@ failure repeats. The inputs differ between Hypothesis releases, and so between
 environments. The test tools are the `test` dependency group in `pyproject.toml`, which
 every environment script installs.
 
-**The README's picture and its example reports are made from the code.** The three reports
+**The README's picture and its example reports are made from the code.** The five reports
 are drawn by `scripts/site.sh`: on a pull request whose paths select the report job, to see that they still build, and
 from `main` by the `pages` workflow, which publishes them. The picture,
 `docs/img/report-booking.png`, is a screenshot of `booking.html#f1-1` (the A2 finding

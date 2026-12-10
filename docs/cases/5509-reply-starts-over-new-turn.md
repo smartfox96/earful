@@ -1,5 +1,7 @@
 # livekit/agents#5509: a reply starts playing after the user has begun a new turn
 
+[Live timeline](https://smartfox96.github.io/earful/livekit-5509.html)
+
 Upstream issue: [livekit/agents#5509](https://github.com/livekit/agents/issues/5509),
 "Agent transitions `thinking → speaking` after user has already transitioned to
 `speaking` (stale reply plays over new user turn)".

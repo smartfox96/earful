@@ -306,6 +306,7 @@ def test_a_failed_verdict_is_shown_with_its_finding_and_links_to_its_evidence():
     assert "A2, M2 failed." in doc.text
     assert "A2 One logical effect fail" in doc.text
     assert failed.summary in doc.text
+    assert "<b>A2/rule</b> (Duplicate side effect): " in page
     assert (
         "rule (Duplicate side effect): 2 durable effects for 'book-table-1'; "
         "the scenario authorized 1" in doc.text

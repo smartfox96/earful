@@ -448,6 +448,18 @@ def test_each_case_page_quotes_the_hash_its_bundle_records():
         assert quoted == manifest["minimal"]["hash"], page.name
 
 
+def test_each_flagship_case_links_to_its_published_timeline():
+    for issue, framework in (
+        (3702, "livekit"),
+        (5509, "livekit"),
+        (6569, "livekit"),
+        (5823, "pipecat"),
+    ):
+        (page,) = (ROOT / "docs/cases").glob(f"{issue}-*.md")
+        link = f"https://smartfox96.github.io/earful/{framework}-{issue}.html"
+        assert f"[Live timeline]({link})" in page.read_text()
+
+
 def test_the_readme_shows_the_example_as_it_is_in_the_repository():
     for name in ("agent.py", "test_booking.py"):
         source = (ROOT / "examples" / "booking" / name).read_text()
@@ -505,7 +517,16 @@ def test_every_page_and_command_the_readme_names_exists():
     assert targets
     site = (ROOT / "scripts" / "site.sh").read_text()
     published = set(re.findall(r'"\$out/([a-z0-9-]+\.html)"', site))
-    assert {"index.html", "booking.html"} <= published
+    assert published == {
+        "index.html",
+        "booking.html",
+        "livekit-3702.html",
+        "livekit-5509.html",
+        "livekit-6569.html",
+        "pipecat-5823.html",
+    }
+    index_links = set(re.findall(r'href="([a-z0-9-]+\.html)"', site))
+    assert index_links == published - {"index.html"}
     kinds = set()
     for target in targets:
         page = re.fullmatch(r"https://smartfox96\.github\.io/earful/(.+)", target)
