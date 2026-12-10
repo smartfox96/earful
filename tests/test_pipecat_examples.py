@@ -54,9 +54,9 @@ def test_pipecat_as_shipped_the_conversation_passes_and_the_search_finds_a_secon
     result.stdout.fnmatch_lines(
         [
             "*ContractFailure: booking on pipecat-ai *contract rule(s) broken*",
-            "*A2/rule  in *",
+            "*A2/rule  in *  — Duplicate side effect",
             "*2 durable effects for 'book-table'; the scenario authorized 1*",
-            "search 1 (booking) breaks A2/rule: backend.timeout 1*",
+            "search 1 (booking) breaks A2/rule (Duplicate side effect): backend.timeout 1*",
         ]
     )
     kept = example.path / ".earful" / "test_booking.py-test_every_timing_and_fault_near_it"

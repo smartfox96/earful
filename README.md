@@ -166,15 +166,15 @@ E       earful.core.checker.report.ContractFailure: booking on livekit-agents 1.
 E       Earful built the session with scripted speech recognition, model replies, speech synthesis and silence-based turn detection. Application entry code was not run.
 E           1110 run(s): 6 to find where to put things, 1046 for the cases, 58 to measure the failures
 E           by contract: pass, fail, nothing to judge, evidence lost
-E           A1      0     0  1050     0
-E           A2    648   389    13     0
-E           A3    961     0    89     0
-E           M1   1048     0     2     0
-E           M2   1050     0     0     0
-E           L1   1032     0    18     0
-E           L2      0     0  1050     0
+E           A1      0     0  1050     0  Retired intent
+E           A2    648   389    13     0  One logical effect
+E           A3    961     0    89     0  Truthful confirmation
+E           M1   1048     0     2     0  Played vs. remembered
+E           M2   1050     0     0     0  Turn integrity
+E           L1   1032     0    18     0  Progress
+E           L2      0     0  1050     0  Interruption
 E
-E       A2/rule  in 389 case(s)
+E       A2/rule  in 389 case(s)  — Duplicate side effect
 E           2 durable effects for 'book-table'; the scenario authorized 1
 E           changed: backend.timeout 1, commit first
 E           also by changing: backend.timeout 1, commit first + backend.latency 1; backend.timeout 1, commit first + backend.wait 1; backend.timeout 1, commit later; backend.timeout 1, commit later + backend.wait 1
@@ -184,7 +184,7 @@ E           breaks with backend.wait 1 under backend.timeout 1, commit later fro
 
 test_booking.py:57: ContractFailure
 ------------------------------------ earful ------------------------------------
-search 1 (booking) breaks A2/rule: backend.timeout 1, commit first
+search 1 (booking) breaks A2/rule (Duplicate side effect): backend.timeout 1, commit first
     case    .earful/test_booking.py-test_every_timing_and_fault_near_it/search-1.booking.A2-rule.case.json
     ledger  .earful/test_booking.py-test_every_timing_and_fault_near_it/search-1.booking.A2-rule.ledger.jsonl
     report  .earful/test_booking.py-test_every_timing_and_fault_near_it/search-1.booking.A2-rule.html

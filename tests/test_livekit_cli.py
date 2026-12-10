@@ -547,7 +547,7 @@ def test_a_search_in_which_a_case_raised_exits_3_and_says_that_this_is_why(capsy
     assert status == NO_VERDICT
     assert ": 2 cases tried, 1 judged, 0 contract rule(s) broken\n" in out
     assert out.endswith(
-        "    L2      1     0     0     0\n\n"
+        "    L2      1     0     0     0  Interruption\n\n"
         "not judged: 1 of 2 cases; the search fails, since 1 raised\n"
         "    1 error: RuntimeError: the reservation service is down\n"
         "        such as backend.drop 1\n\n"
@@ -592,7 +592,9 @@ def test_replay_of_a_committed_bundle_says_whether_this_release_still_has_the_de
     assert outcome["reproduced"] is HAS_3702
     assert outcome["replayed_on"]["version"] == lk.__version__
     expected, other = ("reproduced", "clean") if HAS_3702 else ("clean", "reproduced")
-    assert earful(capsys, "replay", KEPT_3702, "--expect", expected)[0] == OK
+    status, text, _ = earful(capsys, "replay", KEPT_3702, "--expect", expected)
+    assert status == OK
+    assert text.splitlines()[0] == ("A2/rule (Duplicate side effect), kept on livekit-agents 1.5.6")
     assert earful(capsys, "replay", KEPT_3702, "--expect", other)[0] == BROKEN
 
 

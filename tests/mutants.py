@@ -4277,8 +4277,8 @@ MUTANTS = [
     Mutant(
         "html: a finding does not link to its events",
         "src/earful/core/html/sections.py",
-        '        findings += f"<li><b>{_e(f.rule)}</b>: {_e(f.detail)}{link}</li>"\n',
-        '        findings += f"<li><b>{_e(f.rule)}</b>: {_e(f.detail)}</li>"\n',
+        '        findings += f"<li><b>{_e(f.rule)}</b>{code}{label}: {_e(f.detail)}{link}</li>"\n',
+        '        findings += f"<li><b>{_e(f.rule)}</b>{code}{label}: {_e(f.detail)}</li>"\n',
         first="links_to_its_evidence",
     ),
     Mutant(
@@ -9457,5 +9457,40 @@ MUTANTS = [
         "normalize_tool_list(self.service.settings.session_properties)",
         "self.service.settings.session_properties.tools",
         first="realtime_witnesses_tools_from_session_properties_lists",
+    ),
+    Mutant(
+        "checker labels: the duplicate-side-effect label is missing",
+        "src/earful/core/checker/labels.py",
+        '    "A2/rule": "Duplicate side effect",\n',
+        "",
+        first="every_checker_rule_and_loss_has_a_failure_label",
+    ),
+    Mutant(
+        "checker labels: a contract result has only its ID",
+        "src/earful/core/checker/report.py",
+        'out.append(f"{name}  {result.outcome:<13}  {DECLARED[name].title}")',
+        'out.append(f"{name}  {result.outcome}")',
+        first="check_prints_each_contract",
+    ),
+    Mutant(
+        "checker labels: a kept replay has only the predicate ID",
+        "src/earful/_cli/commands.py",
+        "{labeled(kept.predicate)}, kept on",
+        "{kept.predicate}, kept on",
+        first="replay_of_a_committed_bundle_says",
+    ),
+    Mutant(
+        "checker labels: the HTML report hides the finding label",
+        "src/earful/core/html/sections.py",
+        "</b>{code}{label}: {_e(f.detail)}{link}",
+        "</b>{code}: {_e(f.detail)}{link}",
+        first="both_ledgers_of_each_bundle_render",
+    ),
+    Mutant(
+        "checker labels: a search heading omits the failure label",
+        "src/earful/core/search/describe.py",
+        '            + (f"  — {label}" if label else "")\n',
+        "",
+        first="rule_the_case_breaks_as_given_is_found",
     ),
 ]

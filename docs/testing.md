@@ -247,19 +247,19 @@ verdicts, `result.events` the ledger, and `result.assert_contracts()` raises
 `ContractFailure`, an `AssertionError`, if a rule broke:
 
 ```
-inline_booking (seed 0, livekit-agents 1.9.1) breaks A3/rule
+inline_booking (seed 0, livekit-agents 1.9.1) breaks A3/rule (Uncommitted confirmation)
 
-A1  not_exercised
-A2  pass
-A3  fail
+A1  not_exercised  Retired intent
+A2  pass           One logical effect
+A3  fail           Truthful confirmation
     fail: {"reply": 2, "intent": "book-table-1", "words": [0, 3]} the user heard that 'book-table-1' succeeded before the backend recorded it
-        rule: the claim was heard at 9780000 us; the first effect for 'book-table-1' was never committed
-M1  pass
+        rule (Uncommitted confirmation): the claim was heard at 9780000 us; the first effect for 'book-table-1' was never committed
+M1  pass           Played vs. remembered
     pass: {"reply": 2} 4 of 4 words played; remembered 4
         flags: judged_on_final_history
-M2  pass
-L1  pass
-L2  pass
+M2  pass           Turn integrity
+L1  pass           Progress
+L2  pass           Interruption
 ```
 
 `assert_contracts(allow=["L2/rule b"])` lets a named rule break, for a known defect of a
@@ -313,22 +313,22 @@ inline_booking on livekit-agents 1.9.1: 1145 cases tried, 1145 judged, 2 contrac
 Earful built the session with scripted speech recognition, model replies, speech synthesis and silence-based turn detection. Application entry code was not run.
     1196 run(s): 6 to find where to put things, 1141 for the cases, 48 to measure the failures, 1 to read an example of each
     by contract: pass, fail, nothing to judge, evidence lost
-    A1      0     0  1145     0
-    A2   1132     0    13     0
-    A3    906   117   122     0
-    M1   1141     2     2     0
-    M2   1145     0     0     0
-    L1   1127     0    18     0
-    L2      0     0  1145     0
+    A1      0     0  1145     0  Retired intent
+    A2   1132     0    13     0  One logical effect
+    A3    906   117   122     0  Truthful confirmation
+    M1   1141     2     2     0  Played vs. remembered
+    M2   1145     0     0     0  Turn integrity
+    L1   1127     0    18     0  Progress
+    L2      0     0  1145     0  Interruption
 
-A3/rule  in 117 case(s)
+A3/rule  in 117 case(s)  — Uncommitted confirmation
     the claim was heard at 9780000 us; the first effect for 'book-table-1' was never committed
     changed: backend.error 1
     also by changing: backend.drop 1; backend.drop 1 + backend.wait 1; backend.timeout 1, commit first + backend.latency 1
     breaks with backend.wait 1 under backend.drop 1 from 0.000 s (no case exists beyond it) to 30.000 s (still breaks where the search stopped)
     breaks with backend.latency 1 under backend.timeout 1, commit first from 6.781 s (passes beyond it) to 36.782 s (still breaks where the search stopped)
 
-M1/rule 2  in 2 case(s)
+M1/rule 2  in 2 case(s)  — Heard speech missing from memory
     commit 1: 13 word(s) were played but only 11 are remembered: 1140000 us of played audio is forgotten
     final history: 13 word(s) were played but only 11 are remembered: 1140000 us of played audio is forgotten
     changed: user.hangup 0 at 6.740 s (not declared as written)
@@ -459,10 +459,10 @@ browser (`docs/report.md`). The failure output ends with a section that says whe
 
 ```
 ---------------------------------- earful ----------------------------------
-run 1 (booking) breaks A3/rule
+run 1 (booking) breaks A3/rule (Uncommitted confirmation)
     ledger  .earful/test_booking.py-test_with_a_failed_write/run-1.booking.ledger.jsonl
     report  .earful/test_booking.py-test_with_a_failed_write/run-1.booking.html
-search 1 (booking) breaks A3/rule: backend.error 1
+search 1 (booking) breaks A3/rule (Uncommitted confirmation): backend.error 1
     case    .earful/test_booking.py-test_searched/search-1.booking.A3-rule.case.json
     ledger  .earful/test_booking.py-test_searched/search-1.booking.A3-rule.ledger.jsonl
     report  .earful/test_booking.py-test_searched/search-1.booking.A3-rule.html

@@ -16,6 +16,7 @@ import pytest
 
 from . import _adapters
 from .core import bundle, html
+from .core.checker.labels import labeled
 from .core.ledger import write_jsonl
 
 if TYPE_CHECKING:
@@ -337,12 +338,12 @@ class Earful:
             lines.append(f"    case    {_shown(saved)}")
 
         for number, result in enumerate(self.runs, 1):
-            broke = ", ".join(result.report.broken()) or (
+            broke = ", ".join(map(labeled, result.report.broken())) or (
                 "nothing" if result.report.valid else "not valid evidence"
             )
             line = f"run {number} ({result.case}) breaks {broke}"
             if lost := result.report.lost():
-                line += f", lost evidence for {', '.join(lost)}"
+                line += f", lost evidence for {', '.join(map(labeled, lost))}"
             lines.append(line)
             write(f"run-{number}.{_slug(result.case)}", result.events)
         for number, found in enumerate(self.searches, 1):
@@ -350,7 +351,9 @@ class Earful:
             case = header.get("case", "case")
             for one in found.breaks():
                 name = f"search-{number}.{_slug(case)}.{_slug(str(one.predicate))}"
-                lines.append(f"search {number} ({case}) breaks {one.predicate}: {one.what}")
+                lines.append(
+                    f"search {number} ({case}) breaks {labeled(one.predicate)}: {one.what}"
+                )
                 save_case(name, one.example)
                 ledger = found.runner.ledger(one.example)
                 if ledger is not None:
@@ -362,7 +365,8 @@ class Earful:
                     events = scenario.run(example)
                     case = events[0]["data"].get("case", reference)
                     name = f"metamorphic-{number}.{_slug(case)}.{_slug(finding.relation)}"
-                    lines.append(f"metamorphic {number} ({case}) breaks {finding.relation}")
+                    relation = labeled(f"METAMORPHIC/{finding.relation}")
+                    lines.append(f"metamorphic {number} ({case}) breaks {relation}")
                     save_case(name, example)
                     write(name, events)
         for number, (a, b, compared) in enumerate(self.diffs, 1):

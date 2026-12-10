@@ -11,6 +11,7 @@ from typing import Any
 from .. import __version__, _adapters
 from ..core import bundle, schema, timeline
 from ..core.checker import CONTRACTS, check
+from ..core.checker.labels import labeled
 from ..core.ledger import write_jsonl
 from ..core.predicate import Predicate
 from ..core.search import default_workers
@@ -242,7 +243,7 @@ def _replay(args: argparse.Namespace) -> int:
         else:
             breaks = "in some runs" if result.broke else "no"
         gave = ["not valid evidence" if one is None else one for one in result.outcomes]
-        print(f"{kept.predicate}, kept on {made.get('name')} {made.get('version')}")
+        print(f"{labeled(kept.predicate)}, kept on {made.get('name')} {made.get('version')}")
         if made.get("support") == "untested":
             print("The recorded failure was kept on an untested framework release.")
         print(f"replayed {args.repeats} times on {on.get('name')} {on.get('version')}")

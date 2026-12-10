@@ -98,10 +98,10 @@ def test_a_failing_test_leaves_its_ledgers_and_cases_and_says_where(project):
     result.stdout.fnmatch_lines(
         [
             "*- earful -*",
-            "run 1 (booking) breaks A3/rule",
+            "run 1 (booking) breaks A3/rule (Uncommitted confirmation)",
             f"    ledger  {ledger.relative_to(project.path)}",
             f"    report  {(ran / 'run-1.booking.html').relative_to(project.path)}",
-            "search 1 (booking) breaks A3/rule: backend.error 1",
+            "search 1 (booking) breaks A3/rule (Uncommitted confirmation): backend.error 1",
         ]
     )
     searched = out / "test_booking.py-test_searched"

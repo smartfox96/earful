@@ -44,7 +44,7 @@ output="$(pytest -q 2>&1)" || status=$?
 [ "$status" -eq 1 ] || fail "pytest exited $status, not 1: $output"
 for wanted in "1 failed, 1 passed" "A2/rule  in " \
   "2 durable effects for 'book-table'; the scenario authorized 1" \
-  "changed: backend.timeout 1" "search 1 (booking) breaks A2/rule"; do
+  "changed: backend.timeout 1" "search 1 (booking) breaks A2/rule (Duplicate side effect)"; do
   grep -qF -- "$wanted" <<<"$output" || fail "pytest did not print: $wanted"
 done
 lines="$(wc -l <<<"$output")"

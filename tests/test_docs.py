@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from earful.core.checker.labels import LOST_LABELS, RULE_LABELS, label_of
+from earful.core.checker.report import lost_names, rule_names
 from earful.core.schema import kinds, load_schema
 from earful.scripted.releases import SUPPORT
 
@@ -19,6 +21,14 @@ import render_compatibility  # the cells CI runs
 DOC = (Path(__file__).resolve().parents[1] / "docs" / "ledger.md").read_text()
 MENTIONED = set(re.findall(r"`([^`\s]+)`", DOC))
 _KIND = re.compile(r"^(run|history|user|tts|tool|llm|sink|playout|effect|http)\.[a-z_]+$")
+
+
+def test_every_checker_rule_and_loss_has_a_failure_label():
+    assert set(RULE_LABELS) == set(rule_names())
+    assert set(LOST_LABELS) == set(lost_names())
+    assert all(label_of(name) for name in (*rule_names(), *lost_names()))
+    assert label_of("expect/polite") == "Custom expectation"
+    assert label_of("METAMORPHIC/noise-invariance") == "Metamorphic relation"
 
 
 def _field_names(schema, defs):
@@ -444,10 +454,13 @@ def test_the_readme_shows_the_example_as_it_is_in_the_repository():
         assert f"```python\n{source}```" in README, f"the README does not show {name} as it is"
     assert 'idempotency_key=f"table-for-{party_size}"' in README
     for line in (
-        "A2/rule  in 389 case(s)",
+        "A2/rule  in 389 case(s)  — Duplicate side effect",
         "2 durable effects for 'book-table'; the scenario authorized 1",
         "changed: backend.timeout 1, commit first",
-        "search 1 (booking) breaks A2/rule: backend.timeout 1, commit first",
+        (
+            "search 1 (booking) breaks A2/rule (Duplicate side effect): "
+            "backend.timeout 1, commit first"
+        ),
     ):
         assert line in README, line
 

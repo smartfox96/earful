@@ -468,8 +468,13 @@ def test_a_search_requires_a_contract_of_the_case_as_given():
         found.original.session_scope,
         f"    {read + ran} run(s): {read} to find where to put things, {ran} for the cases",
         "    by contract: pass, fail, nothing to judge, evidence lost",
-        *(f"    {name}  {0:>5} {0:>5} {tried:>5} {0:>5}" for name in ("A1", "A2", "A3")),
-        *(f"    {name}  {tried:>5} {0:>5} {0:>5} {0:>5}" for name in ("M1", "M2", "L1", "L2")),
+        f"    A1  {0:>5} {0:>5} {tried:>5} {0:>5}  Retired intent",
+        f"    A2  {0:>5} {0:>5} {tried:>5} {0:>5}  One logical effect",
+        f"    A3  {0:>5} {0:>5} {tried:>5} {0:>5}  Truthful confirmation",
+        f"    M1  {tried:>5} {0:>5} {0:>5} {0:>5}  Played vs. remembered",
+        f"    M2  {tried:>5} {0:>5} {0:>5} {0:>5}  Turn integrity",
+        f"    L1  {tried:>5} {0:>5} {0:>5} {0:>5}  Progress",
+        f"    L2  {tried:>5} {0:>5} {0:>5} {0:>5}  Interruption",
     ]
     assert found.summary()["by_contract"]["A1"] == {
         "pass": 0,
@@ -616,7 +621,11 @@ def test_a_rule_the_case_breaks_as_given_is_found_where_no_case_tried_breaks_it(
     one = found.breaks()[0]
     assert (one.predicate, one.candidates, one.example) == (A2, 0, case)
     assert one.what == "the original case only" and not one.everywhere
-    with pytest.raises(ContractFailure, match="A2/rule  in the original case only"):
+    with pytest.raises(
+        ContractFailure,
+        match=r"A2/rule  in the original case only \(0 search candidates\)"
+        r"  — Duplicate side effect",
+    ):
         found.assert_contracts()
     alone = explore(case, answers(lambda moved: True), variables=[], faults=[])
     assert alone.tried == [] and alone.nothing_judged

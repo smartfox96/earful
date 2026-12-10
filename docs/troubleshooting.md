@@ -401,7 +401,7 @@ needs a larger `drain_timeout`.
 ### Unobservable
 
 ```text
-unobservable (outside-backend): a tool for the intent was called but nothing reached the backend
+unobservable (outside-backend · Tool wrote outside backend): a tool for the intent was called but nothing reached the backend
 ```
 
 The tool ran and made no write through `effect`, so what it did cannot be known
