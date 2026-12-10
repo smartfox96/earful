@@ -292,7 +292,7 @@ framework releases across the same timing search, use `diff` / `earful diff`
 **How many runs.** The number of cases grows with the handles times the transitions
 times the offsets. A search first makes the few runs that read the boundaries, then
 says what it is about to run. `earful search` prints it on standard error, and
-`explore(..., planned=print)` hands it to a function. For the README's booking example:
+`explore(..., planned=print)` hands it to a function. For the [booking quickstart](quickstart.md):
 
 ```
 earful: 1050 cases (1081 placements of a time, and the faults); 1046 to run, after 6 run(s) to find them. Measuring where each failure starts and ends takes more runs

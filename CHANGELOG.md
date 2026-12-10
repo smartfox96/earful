@@ -10,6 +10,13 @@ formats have versions of their own
 
 ## [1.0.1] - 2026-12-10
 
+- Read plain-English failure labels beside rule IDs in the checker, search, replay,
+  pytest output, and HTML reports.
+- Find the source of blocked HTTP, socket, DNS, thread, and file-descriptor work in
+  the run diagnostic. Each message shows how to model the work in the test.
+- Open all four historical failure timelines and the booking timeline from the
+  README. The Earful skill scaffolds a test from an existing entrypoint, and the
+  full booking walkthrough is in `docs/quickstart.md`.
 - Pipecat observes public tool registrations and advertised tool schemas in cascade
   and realtime entrypoints. Scripted bots use word timestamps by default. Entrypoints
   follow their voice's setting unless the case explicitly overrides it.

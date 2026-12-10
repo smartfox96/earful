@@ -38,7 +38,7 @@ on the files it changes (`.pre-commit-config.yaml`).
 | `.venvs/lk-1.9.1/bin/python -m pytest -m "not slow"` | Every test under a second, on one release | 20 s |
 | `scripts/lint.sh` | ruff format, ruff, mypy, and that every deliberate break still applies. `--fix` reformats first | 20 s |
 | `scripts/wheel_smoke.sh` | Builds the wheel and the source distribution, installs the wheel alone outside the repository and uses it | 5 s |
-| `scripts/quickstart_check.sh` | Follows the README's quickstart from the wheel, with livekit-agents, outside the repository | 90 s |
+| `scripts/quickstart_check.sh` | Follows `docs/quickstart.md` from the wheel, with livekit-agents, outside the repository | 90 s |
 | `scripts/site.sh DIR` | Draws the five example reports the README links to, into `DIR` | 15 s |
 | `.venvs/bare/bin/python scripts/mutate.py --auto-checker` | Checks that framework-free tests catch at least 85% of checker AST mutations | 30 s |
 | `scripts/check_all.sh` | All of the above, then on each supported release: every test, reference ledger repeatability, historical cases and bundle replays | 8 min |
@@ -247,10 +247,10 @@ from `main` by the `pages` workflow, which publishes them. The picture,
 selected) in a window 1280 pixels wide, scrolled to the timeline. Take it again when a
 change alters how a report is drawn.
 
-**The README's quickstart is run.** Its two files are `examples/booking`, a test runs
+**The booking quickstart is run.** Its two files are `examples/booking`, a test runs
 them as shipped and with the fix, and `scripts/quickstart_check.sh` follows the steps from
-a built wheel. A change to the example, to a message the README quotes or to a command it
-uses fails one of them until the README is brought along. The example tests also run
+a built wheel. Update `docs/quickstart.md` when an example file, message or command
+changes. The example tests also run
 `examples/qa` and `examples/pipecat_qa` for each framework.
 
 ## Shapes, conformance and variations

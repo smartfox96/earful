@@ -323,7 +323,7 @@ can also call `earful.effect` itself. Declare that write on the case with
 ## A booking bot, searched
 
 [`examples/pipecat_booking`](https://github.com/smartfox96/earful/tree/main/examples/pipecat_booking)
-is the README's booking example as a Pipecat bot. `bot.py` is the application. It
+is the [booking quickstart](quickstart.md) as a Pipecat bot. `bot.py` is the application. It
 registers one function and is handed the service it books with:
 
 ```python

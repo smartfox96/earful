@@ -711,11 +711,12 @@ http = [HttpRoute("POST", "https://bistro.example/book", intent="book-table", re
 synchronous httpx.Client cannot run on the virtual clock (GET https://bistro.example/health) (agent.py:42 in check_health)
   # use httpx.AsyncClient and await the request, then pass this route to Case.
   http=[HttpRoute("*", "https://bistro.example/*", response={})]
-  # For an existing synchronous helper, pass effects={"tool": Effect("intent", target="myapp.services:Client.write")} to Case.
+  # For a blocking tool write, pass effects={"tool": Effect("intent")} to Case.
 ```
 
-Use an async client in the tested code, or use `Effect(target=...)` to replace the
-service helper for the run.
+Use an async client in the tested code. When the tool uses an async helper around
+the blocking call, `Effect(target=...)` can stand in for that helper. For a tool
+that only performs the write, `Effect("intent")` replaces its body.
 
 ```text
 cassette 'booking.cassette.json' has no recorded reply for context with latest user turn 'Please book it.' and 1 tool result(s); supply fallback=... or run earful record

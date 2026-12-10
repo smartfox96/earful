@@ -100,7 +100,7 @@ def sync_http(message: str, client: str, method: str, url: str) -> str:
         (
             f"# use {client}.AsyncClient and await the request, then pass this route to Case.",
             _http_route(method, url, write=False),
-            f"# For an existing synchronous helper, pass {_EFFECT} to Case.",
+            '# For a blocking tool write, pass effects={"tool": Effect("intent")} to Case.',
         ),
     )
 

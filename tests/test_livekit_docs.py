@@ -13,6 +13,7 @@ import pytest
 pytest.importorskip("livekit.agents")
 
 from test_docs import (
+    QUICKSTART,
     README,
     REPORT_DOC,
     ROOT,
@@ -66,7 +67,7 @@ def test_help_shows_each_public_function_as_a_function_of_the_adapter():
     )
 
 
-def test_the_readme_and_the_search_page_quote_the_cases_the_example_search_plans():
+def test_the_quickstart_and_the_search_page_quote_the_cases_the_example_search_plans():
     import livekit.agents as lk
 
     release = SUPPORT["livekit-agents"].tested[-1]
@@ -83,11 +84,14 @@ def test_the_readme_and_the_search_page_quote_the_cases_the_example_search_plans
     line = re.sub(r"\. The budget of 1 runs covers 0 of them", "", line)
     if lk.__version__ == release:
         assert f"```\n{line}\n```" in (ROOT / "docs" / "search.md").read_text()
-        assert f"booking on livekit-agents {release}: {cases} cases tried, {cases} judged" in README
-        assert f"Earful ran the conversation {cases} times" in README
+        assert (
+            f"booking on livekit-agents {release}: {cases} cases tried, {cases} judged"
+            in QUICKSTART
+        )
+        assert f"Earful ran the conversation {cases} times" in QUICKSTART
     else:
         assert int(cases) > 0
-        assert f"booking on livekit-agents {release}:" in README
+        assert f"booking on livekit-agents {release}:" in QUICKSTART
 
 
 def test_the_testing_page_quotes_the_cases_its_search_plans():

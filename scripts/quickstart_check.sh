@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The README's quickstart as a newcomer runs it: from the wheel, outside the repository.
+# Run the booking quickstart from the wheel, outside the repository.
 #   scripts/quickstart_check.sh               builds the wheel first
 #   scripts/quickstart_check.sh <directory>   uses the wheel already in it
 # EARFUL_LIVEKIT and EARFUL_AS_OF pin the framework release. Needs uv.

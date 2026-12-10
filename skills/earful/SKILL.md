@@ -1,6 +1,6 @@
 ---
 name: earful
-description: Write and debug Earful tests for a voice agent built on LiveKit Agents or Pipecat (Python). Use when asked to test a voice agent's timing, interruptions, tool calls or bookings, to write a test with ScriptedModel, Case or effect(), or to read an Earful failure. Scaffold an existing entrypoint, record its replies, and search for a reproducible failure.
+description: Scaffold, write, and debug Earful tests for Python voice agents using LiveKit Agents or Pipecat. Use for timing, interruptions, durable tool writes, or an Earful report.
 ---
 
 # Earful tests for a voice agent
@@ -11,7 +11,33 @@ backend faults for a run that breaks one. Scripted runs and cassette replay need
 On LiveKit it runs the real `AgentSession`; on Pipecat, the bot's pipeline. A Pipecat bot
 is written as the LiveKit agent is, with the differences in "A Pipecat bot" below.
 
-Install: `pip install "earful[livekit]"`. Add `.earful/` to `.gitignore`.
+Install `pip install "earful[livekit]"` or `pip install "earful[pipecat]"` in the project's
+test environment. Add `.earful/` to `.gitignore`.
+
+## Fastest path for an existing production agent
+
+1. Read the entrypoint and its tools. Scaffold a case that runs the existing
+   entrypoint through Earful's in-memory room or transport.
+
+   ```bash
+   earful init path/to/agent.py:entrypoint -o test_agent.py
+   # For Pipecat, use bot.py:run_bot in place of path/to/agent.py:entrypoint.
+   ```
+
+2. Declare the calls you see in the application. Use `HttpRoute` for async HTTP.
+   A route with `intent=` models a durable write. A read or startup telemetry route
+   can return a fixture with `response=`. Use
+   `Effect("intent", target="myapp.services:Client.write", key=...)` for an async SDK
+   or database method called by a tool. Use `Effect("intent", run_body=True)` to
+   record a write and then exercise a tool that updates local state.
+   Set `allow_daemon_threads=True` only for passive daemon threads whose work the
+   test does not observe. Use `allow_app_errors=(...)` for a specific, understood
+   exception, such as an expected shutdown error.
+3. Write a `ScriptedModel` for an offline run. To use real model replies, configure
+   `RecordedModel` and run `earful record` once to create the cassette. Write the
+   conversation with `Turn` and use `Turn(..., barge_in=0.4)` for an interruption.
+   Run `pytest test_agent.py --earful-preset=quick`. Inspect the HTML report saved
+   under `.earful/` if a failure occurs.
 
 ## The shape of a test
 
@@ -107,10 +133,14 @@ know the application makes. The generated retry test then requires A2, A3 and L1
    `Context`.
 3. **Every durable write must reach Earful's backend**, or contracts A1 to A3 have
    nothing to judge. Pick one way for each tool that writes:
-   - The tool calls its service directly: declare `effects={"tool_name": Effect("intent")}`.
-     In a run the tool's body is replaced by one write. Do this only for tools that
-     write, never for a lookup.
-   - The agent is handed its service: pass a stand-in whose method does
+   - For async HTTP, declare `HttpRoute(..., intent="intent")` in `Case.http`.
+   - For an async service helper, use `Effect("intent", target="module:Client.method")`.
+     The stand-in records the write and the tool body runs as written.
+   - For a tool with local state updates, use `Effect("intent", run_body=True)`.
+     Earful records the write before the body runs. The body must keep its work local.
+   - For a tool whose only job is a durable write, use `Effect("intent")`. Earful
+     replaces the entire body with one write.
+   - If the agent accepts a service argument, pass a stand-in whose method does
      `return await effect("intent", payload)` (`from earful import effect`), declare `intents=[Intent("intent")]` on the case, and build the
      agent with `agent=lambda: SupportAgent(FakeService())`. The tool's own code runs.
 4. **`claims=["intent"]`** goes on a reply that tells the user the write succeeded.
@@ -221,7 +251,7 @@ def test_every_timing_and_fault_near_it(earful):
    virtualizes STT, LLM, TTS, VAD processors, turn analyzers and OpenAIRealtimeLLMService
    in place. In direct `bot=` / `pipeline=` mode, real services/transports, VAD analyzers
    or processors, turn models, non-standard turn strategies and threads are refused in one
-   line before the run.
+   line before the run. Use `Case(entrypoint=...)` to virtualize the providers in place.
 4. **Memory after a hangup.** M2 rule d can show a finished tool whose call and result
    never reached the context. Scripted Pipecat bots emit word timestamps by default.
    A hangup at a word start can leave a word in memory before it was audible (M1 rule 4)
@@ -236,17 +266,23 @@ Guide: https://github.com/smartfox96/earful/blob/main/docs/pipecat.md
 
 ## Reading a failure
 
-`assert_contracts()` raises `ContractFailure` naming the rule, such as `A2/rule`.
+`assert_contracts()` raises `ContractFailure` with the canonical ID and a failure label.
+Use the ID in `allow=` or `--keep`.
 
-| | Fails when |
+| Rule | Failure label |
 | --- | --- |
-| A1 | The user cancels or corrects something and a new write for it starts anyway |
-| A2 | One request leaves more durable effects than it was allowed |
-| A3 | The user hears that something succeeded before the backend recorded it |
-| M1 | What the agent remembers saying is not what was played |
-| M2 | A model call is not shown the conversation that happened |
-| L1 | A turn that is owed a reply does not get one in time, or the run stalls (`L1/stalled`) |
-| L2 | The agent is audible while the user holds the floor |
+| `A1/rule` | Write after cancellation |
+| `A2/rule` | Duplicate side effect |
+| `A3/rule` | Uncommitted confirmation |
+| `M1/rule 2` | Heard speech missing from memory |
+| `M1/rule 4` | Unheard speech in memory |
+| `M2/rule b` | Dropped user turn |
+| `M2/rule d` | Missing or altered tool result in context |
+| `L1/milestone 3` | No reply within time budget |
+| `L1/stalled` | Session stalled before settling |
+| `L2/rule a` | Slow barge-in stop |
+| `L2/rule b` | Spoke over user turn |
+| `A2/outside-backend` | Tool wrote outside backend |
 
 A failing test writes each run's ledger and an HTML report under `.earful/`, and the
 failure output says where. A failed metamorphic relation saves its case and ledger. A divergent diff saves the shared input and a ledger and report for each implementation. Open the report to see the timeline. A search failure also

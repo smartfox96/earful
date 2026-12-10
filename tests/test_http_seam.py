@@ -112,7 +112,7 @@ def test_sync_http_names_the_caller_and_keeps_the_fix_when_the_exception_is_caug
     shown = run_virtual(scenario)
     assert "test_http_seam.py:" in shown and "AsyncClient" in shown
     assert 'HttpRoute("*", "https://bistro.example/*", response={})' in shown
-    assert 'target="myapp.services:Client.write"' in shown
+    assert 'effects={"tool": Effect("intent")}' in shown
 
 
 async def _aiohttp_features(aiohttp, run):
