@@ -39,10 +39,10 @@ def test_as_shipped_the_conversation_passes_and_the_search_finds_a_second_bookin
     result.stdout.fnmatch_lines(
         [
             "*ContractFailure: booking on livekit-agents *contract rule(s) broken*",
-            "*A2/rule  in *",
+            "*A2/rule  in *  — Duplicate side effect",
             "*2 durable effects for 'book-table'; the scenario authorized 1*",
             "*changed: backend.timeout 1*",
-            "search 1 (booking) breaks A2/rule: backend.timeout 1*",
+            "search 1 (booking) breaks A2/rule (Duplicate side effect): backend.timeout 1*",
         ]
     )
     kept = example.path / ".earful" / "test_booking.py-test_every_timing_and_fault_near_it"
@@ -103,3 +103,10 @@ def test_with_an_idempotency_key_sent_the_second_booking_is_gone(example):
     if VERSION >= QUICKSTART_RELEASE:
         result.assert_outcomes(passed=2)
         assert not (example.path / ".earful").exists()
+
+
+def test_the_qa_example_runs_the_conversation_and_search(pytester):
+    qa = EXAMPLE.with_name("qa")
+    for name in ("agent.py", "test_qa.py"):
+        shutil.copy(qa / name, pytester.path / name)
+    run(pytester).assert_outcomes(passed=2)

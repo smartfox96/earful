@@ -11,8 +11,9 @@ from ..case import Variable
 from ..unicode import has_transcript
 from .runner import Event
 
-# One 10 ms audio frame either side: the finest step at which a framework is given audio.
-OFFSETS_US = (-10_000, 0, 10_000)
+# Sample one audio frame out and again inside it.
+OFFSETS_US = (-10_000, -2_000, 0, 2_000, 10_000)
+WORD_OFFSETS_US = (-10_000, 0, 10_000)
 
 # The longest a search will make a provider take.
 DELAY_LIMIT_US = 10_000_000
@@ -344,7 +345,7 @@ def candidates(
     handles: Iterable[Handle],
     targets: list[Transition],
     *,
-    offsets_us: Iterable[int] = OFFSETS_US,
+    offsets_us: Iterable[int] | None = None,
     delay_limit_us: int = DELAY_LIMIT_US,
     base: str = "",
     apart: bool = False,
@@ -356,13 +357,14 @@ def candidates(
     handle's own doing, and no target."""
     found: dict[str, Candidate] = {}
     impossible: list[Placement] = []
-    offsets = tuple(offsets_us)
+    offsets = OFFSETS_US if offsets_us is None else tuple(offsets_us)
     for handle in handles:
         for transition in targets:
             there = transition.t_us == handle.t_us
             if there and not apart:
                 continue
-            for offset in offsets:
+            at_word_end = offsets_us is None and transition.kinds == ("playout.word_end",)
+            for offset in WORD_OFFSETS_US if at_word_end else offsets:
                 if there and offset == 0:
                     continue  # where it already is
                 placement = Placement(handle, transition, offset)

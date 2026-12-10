@@ -100,6 +100,7 @@ async def start_entrypoint(
         pipeline_worker = _find_pipeline_worker(runner, worker)
         vp = virtualize_pipeline(
             pipeline_worker,
+            registrations=registrations,
             user_input=s.user,
             stt=s.stt,
             model=s.model,
@@ -148,17 +149,16 @@ async def start_entrypoint(
                 s.witness,
                 context=vp.context,
             )
-            bridge.install()
-            bridge.witness_tools(seams.advertised_tools(vp.context))
+            bridge.install(registrations)
             s.output.set_table(rt_server.table)
             captured["rt_server"] = rt_server
         else:
-            seams.check_service(s.model)
             s.model.witness_tools(seams.advertised_tools(vp.context))
         header = _header(
             case,
             s.witness.names,
             vp.options,
+            word_timestamps=s.voice.word_timestamps,
             substituted=vp.substituted,
             carried=vp.carried,
             session_override=vp.session_override,
@@ -192,6 +192,7 @@ async def start_entrypoint(
             await runner.add_workers(worker)
         await orig_run(runner, None, auto_end=auto_end)
 
+    registrations = stack.enter_context(seams.tap_llm_registrations(s.model))
     stack.enter_context(VirtualEnv())
     stack.enter_context(seams.patch_runner_run(_on_run))
 

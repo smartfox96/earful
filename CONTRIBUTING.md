@@ -38,8 +38,8 @@ on the files it changes (`.pre-commit-config.yaml`).
 | `.venvs/lk-1.9.1/bin/python -m pytest -m "not slow"` | Every test under a second, on one release | 20 s |
 | `scripts/lint.sh` | ruff format, ruff, mypy, and that every deliberate break still applies. `--fix` reformats first | 20 s |
 | `scripts/wheel_smoke.sh` | Builds the wheel and the source distribution, installs the wheel alone outside the repository and uses it | 5 s |
-| `scripts/quickstart_check.sh` | Follows the README's quickstart from the wheel, with livekit-agents, outside the repository | 90 s |
-| `scripts/site.sh DIR` | Draws the three example reports the README links to, into `DIR` | 15 s |
+| `scripts/quickstart_check.sh` | Follows `docs/quickstart.md` from the wheel, with livekit-agents, outside the repository | 90 s |
+| `scripts/site.sh DIR` | Draws the five example reports the README links to, into `DIR` | 15 s |
 | `.venvs/bare/bin/python scripts/mutate.py --auto-checker` | Checks that framework-free tests catch at least 85% of checker AST mutations | 30 s |
 | `scripts/check_all.sh` | All of the above, then on each supported release: every test, reference ledger repeatability, historical cases and bundle replays | 8 min |
 | `.venvs/lint/bin/python scripts/mutate.py` | The control, then each deliberate break of `tests/mutants.py`: a test it names has to fail. `--since main` runs those a change can affect | 4.5 min |
@@ -106,10 +106,12 @@ macOS and the other Pythons run in the full tier.
 | `compat/pc-*.lock.txt` | pipecat |
 | `src/earful/pipecat/**` | pipecat |
 | `examples/pipecat_booking/**` | pipecat |
+| `examples/pipecat_qa/**` | pipecat |
 | `tests/golden/pc-*` | pipecat |
 | `tests/shapes/pipecat/**` | pipecat |
 | `src/earful/livekit/**` | livekit |
 | `examples/booking/**` | livekit |
+| `examples/qa/**` | livekit |
 | `skills/**` | livekit |
 | `tests/golden/lk-*` | livekit |
 | `tests/bundles/pc-**` | pipecat |
@@ -196,9 +198,9 @@ a framework threshold is decided by the scenario and never by float rounding.
 `backend` and `harness` events. The framework's own `fw.*` events explain a run and
 decide nothing (`docs/contracts.md`, section 2).
 
-**The reference ledgers change only on purpose.** `tests/golden/` holds 62 ledgers that
-every platform must reproduce byte for byte, 48 of LiveKit and 14 of Pipecat, and
-`tests/bundles/` holds the three reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
+**The reference ledgers change only on purpose.** `tests/golden/` holds 76 ledgers that
+every platform must reproduce byte for byte, 48 of LiveKit and 28 of Pipecat, and
+`tests/bundles/` holds the four reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
 run `scripts/check_all.sh --update`, read the diff, and say in the pull request why each
 change is expected. An unexplained diff in a reference ledger is a bug.
 
@@ -238,17 +240,18 @@ failure repeats. The inputs differ between Hypothesis releases, and so between
 environments. The test tools are the `test` dependency group in `pyproject.toml`, which
 every environment script installs.
 
-**The README's picture and its example reports are made from the code.** The three reports
+**The README's picture and its example reports are made from the code.** The five reports
 are drawn by `scripts/site.sh`: on a pull request whose paths select the report job, to see that they still build, and
 from `main` by the `pages` workflow, which publishes them. The picture,
 `docs/img/report-booking.png`, is a screenshot of `booking.html#f1-1` (the A2 finding
 selected) in a window 1280 pixels wide, scrolled to the timeline. Take it again when a
 change alters how a report is drawn.
 
-**The README's quickstart is run.** Its two files are `examples/booking`, a test runs
+**The booking quickstart is run.** Its two files are `examples/booking`, a test runs
 them as shipped and with the fix, and `scripts/quickstart_check.sh` follows the steps from
-a built wheel. A change to the example, to a message the README quotes or to a command it
-uses fails one of them until the README is brought along.
+a built wheel. Update `docs/quickstart.md` when an example file, message or command
+changes. The example tests also run
+`examples/qa` and `examples/pipecat_qa` for each framework.
 
 ## Shapes, conformance and variations
 

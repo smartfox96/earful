@@ -151,6 +151,7 @@ def fingerprint(scenario: str) -> str:
 
 _DEFAULT_OMITTED: dict[str, Any] = {
     "tts_synthesis_rate": 2.0,
+    "tts_word_timestamps": None,
     "allow_daemon_threads": False,
     "allow_app_errors": (),
 }
@@ -284,7 +285,8 @@ def build(
         )
         for f in data["faults"]
     ]
-    settings = {**_DEFAULT_OMITTED, **data["settings"]}
+    settings = {k: v for k, v in _DEFAULT_OMITTED.items() if k in (*times, *plain)}
+    settings.update(data["settings"])
     for name, value in settings.items():
         if name in times:
             setattr(case, times[name], to_seconds(value))

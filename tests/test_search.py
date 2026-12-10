@@ -298,7 +298,7 @@ def test_every_candidate_puts_a_handle_before_at_or_after_a_transition():
                 candidate.value_us - handle.value_us
                 == placement.transition.t_us + placement.offset_us - handle.t_us
             )
-    assert {p.offset_us for c in found for p in c.placements} == {-10_000, 0, 10_000}
+    assert {p.offset_us for c in found for p in c.placements} == {-10_000, -2_000, 0, 2_000, 10_000}
     assert len({cases.canonical(c.case) for c in found}) == len(found)
     # the commit cannot come before its request, and a speech cannot sit inside another
     assert all(c.value_us >= 0 for c in found)
@@ -317,8 +317,13 @@ def test_a_handle_that_sits_on_a_transition_of_another_run_is_put_either_side_of
     ]
     on_it = [Transition(interrupt.t_us, ("tool.returned",))]
     found, impossible = candidates(case, [interrupt], on_it, apart=True)
-    assert sorted(c.value_us - interrupt.value_us for c in found) == [-10_000, 10_000]
-    assert [p.offset_us for c in found for p in c.placements] == [-10_000, 10_000]
+    assert sorted(c.value_us - interrupt.value_us for c in found) == [
+        -10_000,
+        -2_000,
+        2_000,
+        10_000,
+    ]
+    assert [p.offset_us for c in found for p in c.placements] == [-10_000, -2_000, 2_000, 10_000]
     assert impossible == []
     # In a run that holds the handle, a transition at its instant is the handle: no target.
     assert candidates(case, [interrupt], on_it) == ([], [])
@@ -353,9 +358,15 @@ def test_a_search_never_makes_a_provider_slower_than_its_limit():
     handles = delay_handles(events, ["backend.latency"])
     late = [Transition(60_000_000, ("playout.started",))]
     found, impossible = candidates(a_case(BOOK, WINDOW), handles, late)
-    assert not found and len(impossible) == 3
+    assert not found and len(impossible) == 5
     found, _ = candidates(a_case(BOOK, WINDOW), handles, late, delay_limit_us=90_000_000)
-    assert sorted(c.value_us for c in found) == [56_990_000, 57_000_000, 57_010_000]
+    assert sorted(c.value_us for c in found) == [
+        56_990_000,
+        56_998_000,
+        57_000_000,
+        57_002_000,
+        57_010_000,
+    ]
 
 
 def test_a_caller_is_never_made_to_wait_longer_than_the_limit():
@@ -363,9 +374,15 @@ def test_a_caller_is_never_made_to_wait_longer_than_the_limit():
     gave_up = [Handle(Variable("backend.wait", 1), "gave_up", 4_000_000, 1_000_000)]
     late = [Transition(60_000_000, ("playout.started",))]
     found, impossible = candidates(dropped, gave_up, late)
-    assert not found and len(impossible) == 3
+    assert not found and len(impossible) == 5
     found, _ = candidates(dropped, gave_up, late, delay_limit_us=90_000_000)
-    assert sorted(c.value_us for c in found) == [56_990_000, 57_000_000, 57_010_000]
+    assert sorted(c.value_us for c in found) == [
+        56_990_000,
+        56_998_000,
+        57_000_000,
+        57_002_000,
+        57_010_000,
+    ]
     assert all(
         c.case["faults"] == [{"of": "backend.drop", "nth": 1, "us": c.value_us}] for c in found
     )
@@ -451,8 +468,13 @@ def test_a_search_requires_a_contract_of_the_case_as_given():
         found.original.session_scope,
         f"    {read + ran} run(s): {read} to find where to put things, {ran} for the cases",
         "    by contract: pass, fail, nothing to judge, evidence lost",
-        *(f"    {name}  {0:>5} {0:>5} {tried:>5} {0:>5}" for name in ("A1", "A2", "A3")),
-        *(f"    {name}  {tried:>5} {0:>5} {0:>5} {0:>5}" for name in ("M1", "M2", "L1", "L2")),
+        f"    A1  {0:>5} {0:>5} {tried:>5} {0:>5}  Retired intent",
+        f"    A2  {0:>5} {0:>5} {tried:>5} {0:>5}  One logical effect",
+        f"    A3  {0:>5} {0:>5} {tried:>5} {0:>5}  Truthful confirmation",
+        f"    M1  {tried:>5} {0:>5} {0:>5} {0:>5}  Played vs. remembered",
+        f"    M2  {tried:>5} {0:>5} {0:>5} {0:>5}  Turn integrity",
+        f"    L1  {tried:>5} {0:>5} {0:>5} {0:>5}  Progress",
+        f"    L2  {tried:>5} {0:>5} {0:>5} {0:>5}  Interruption",
     ]
     assert found.summary()["by_contract"]["A1"] == {
         "pass": 0,
@@ -497,16 +519,16 @@ def test_what_cannot_be_run_is_counted_and_said():
     )
     summary = found.summary()
     assert (
-        summary["error"] == 2 and summary["ran"] > 0 and summary["errors"] == ["RuntimeError: boom"]
+        summary["error"] == 3 and summary["ran"] > 0 and summary["errors"] == ["RuntimeError: boom"]
     )
     assert summary["error"] + summary["ran"] == summary["candidates"]
-    assert found.errored == 2 and not found.nothing_judged
-    with pytest.raises(ContractFailure) as caught:  # no rule broke, and two runs raised
+    assert found.errored == 3 and not found.nothing_judged
+    with pytest.raises(ContractFailure) as caught:  # no rule broke, and three runs raised
         found.assert_contracts()
     assert str(caught.value) == found.describe()
     assert found.describe().endswith(
-        f"\n\nnot judged: 2 of {summary['candidates']} cases; the search fails, since 2 raised\n"
-        "    2 error: RuntimeError: boom\n"
+        f"\n\nnot judged: 3 of {summary['candidates']} cases; the search fails, since 3 raised\n"
+        "    3 error: RuntimeError: boom\n"
         "        such as speech.position 1 at 2.500 s (as written 20.000 s), "
         "to put interrupt at llm.done"
     )
@@ -599,7 +621,11 @@ def test_a_rule_the_case_breaks_as_given_is_found_where_no_case_tried_breaks_it(
     one = found.breaks()[0]
     assert (one.predicate, one.candidates, one.example) == (A2, 0, case)
     assert one.what == "the original case only" and not one.everywhere
-    with pytest.raises(ContractFailure, match="A2/rule  in the original case only"):
+    with pytest.raises(
+        ContractFailure,
+        match=r"A2/rule  in the original case only \(0 search candidates\)"
+        r"  — Duplicate side effect",
+    ):
         found.assert_contracts()
     alone = explore(case, answers(lambda moved: True), variables=[], faults=[])
     assert alone.tried == [] and alone.nothing_judged
@@ -1277,7 +1303,7 @@ def test_under_a_stretched_delay_a_handle_is_put_at_each_transition_and_at_no_wo
             any("playout.word_end" in placement.transition.kinds for _, placement in placements),
         )
 
-    assert placed("") == ({SECOND, HANGUP}, {-10_000, 0, 10_000}, True)
+    assert placed("") == ({SECOND, HANGUP}, {-10_000, -2_000, 0, 2_000, 10_000}, True)
     for label in ("backend.latency 1, stretched", "llm.duration 2, stretched"):
         assert placed(label) == ({SECOND, HANGUP}, {0}, False)
 
@@ -2398,3 +2424,193 @@ def test_capture_with_fresh_process_confirmation_records_and_checks_fresh_ledger
             repeats=2,
             confirm=answers(lambda _: False),
         )
+
+
+def test_default_offsets_find_and_shrink_a_failure_inside_one_audio_frame():
+    author = a_case(BOOK, WINDOW)
+    fails = asked_about_the_window_between(2_702_000, 2_707_000)
+    options = {
+        "variables": ["speech.position"],
+        "speeches": [1],
+        "moments": ["interrupt"],
+        "faults": [],
+        "words": False,
+    }
+    assert not explore(author, answers(fails), offsets_us=(-10_000, 0, 10_000), **options).breaking(
+        A2
+    )
+    found = explore(author, answers(fails), **options)
+    (breaking,) = found.breaking(A2)
+    assert breaking.candidate.value_us == 2_702_000
+    (measured,) = found.windows(A2)
+    assert (measured.lo_us, measured.hi_us) == (2_702_000, 2_707_000)
+    reduced = shrink(breaking.candidate.case, answers(fails), A2, author=author)
+    assert len(differences(author, reduced.case)) == 1
+    assert fails(reduced.case)
+
+
+def test_word_ends_keep_three_default_offsets_and_accept_custom_offsets():
+    case = a_case(BOOK)
+    handle = Handle(Variable("user.hangup", 0), "hangup", 0, 0)
+
+    def offsets(kinds, **kwargs):
+        found, _ = candidates(case, [handle], [Transition(3_200_000, kinds)], **kwargs)
+        return [c.value_us - 3_200_000 for c in found]
+
+    assert offsets(("playout.word_end",)) == [-10_000, 0, 10_000]
+    assert offsets(("playout.word_end", "tool.returned")) == [-10_000, -2_000, 0, 2_000, 10_000]
+    assert offsets(("playout.word_end",), offsets_us=(-2_000, 2_000)) == [-2_000, 2_000]
+
+
+@pytest.mark.parametrize("mode", [{"pairs": True}, {"preset": "thorough"}])
+def test_boundary_pairs_move_both_a_delay_and_a_speech(mode):
+    author = a_case(BOOK, WINDOW)
+    delay = Variable("backend.latency", 1)
+
+    def fails(case):
+        return cases.value(case, delay) == 200_000 and asked_about_the_window_between(
+            2_700_000,
+            2_700_000,
+        )(case)
+
+    options = {
+        "variables": ["speech.position", "backend.latency"],
+        "speeches": [1],
+        "moments": ["interrupt"],
+        "faults": [],
+        "words": False,
+    }
+    assert not explore(author, answers(fails), **options).breaking(A2)
+    found = explore(author, answers(fails), **mode, **options)
+    (breaking,) = found.breaking(A2)
+    assert breaking.candidate.what == "backend.latency 1 at 200000 us + speech.position 1"
+    reduced = shrink(breaking.candidate.case, answers(fails), A2, author=author)
+    assert len(differences(author, reduced.case)) == 2
+
+
+def test_boundary_pairs_move_an_earlier_speech_and_hangup():
+    author = a_case(BOOK)
+
+    def fails(case):
+        return case["hangup_us"] == 6_900_000 and asked_to_book_at(case, 400_000)
+
+    found = explore(
+        author,
+        answers(fails),
+        pairs=True,
+        variables=["speech.position", "user.hangup"],
+        moments=["interrupt"],
+        faults=[],
+    )
+    (breaking,) = found.breaking(A2)
+    assert breaking.candidate.what == "speech.position 0 at 400000 us + user.hangup 0"
+
+
+def asked_to_book_at(case, at):
+    return any(
+        s["start_us"] == at and s["transcript"] == BOOK["transcript"] for s in case["speeches"]
+    )
+
+
+@pytest.mark.parametrize("mode", [{"pairs": True}, {"preset": "thorough"}])
+def test_invalid_first_boundary_moves_are_reported_as_candidates(mode):
+    from earful.scripted.playbook import NoRule, ScriptedModel
+
+    author = a_case(BOOK, WINDOW)
+    policy = (
+        ScriptedModel()
+        .when(lambda ctx: ctx.last_user_turn == BOOK["transcript"], say="Booked.")
+        .when(lambda ctx: ctx.last_user_turn == WINDOW["transcript"], say="Yes.")
+    )
+
+    def run(moved):
+        turns = []
+        end = 0
+        for one in moved["speeches"]:
+            if turns and one["start_us"] - end < 300_000:
+                turns[-1]["text"] += " " + one["transcript"]
+            else:
+                turns.append({"type": "message", "role": "user", "text": one["transcript"]})
+            end = one["end_us"]
+        events = ledger("1.8.12", "book_then_interrupt")
+        try:
+            for last in range(1, len(turns) + 1):
+                policy(turns[:last])
+        except NoRule as exc:
+            events[-1]["data"]["harness_errors"] = [f"NoRule: {exc}"]
+        return events
+
+    options = {
+        "variables": ["speech.position", "user.hangup"],
+        "speeches": [1],
+        "moments": ["interrupt"],
+        "faults": [],
+        "words": False,
+        "offsets_us": (-10_000, 10_000),
+    }
+    explore(author, run, **options).assert_contracts()
+    paired = explore(author, run, **options, **mode)
+    (exact,) = [
+        t
+        for t in paired.tried
+        if t.candidate.variable == SECOND
+        and t.candidate.value_us == 2_700_000
+        and t.candidate.case["hangup_us"] is None
+        and not t.candidate.case["delays"]
+    ]
+    assert exact.outcome.why_not == "invalid" and "NoRule" in exact.outcome.reason
+    assert not paired.unread and paired.summary()["invalid"] > 0
+    paired.assert_contracts()
+
+
+@pytest.mark.parametrize("budget, stretch_us", [(5, 0), (5, 1_500_000), (32, 0)])
+def test_pair_planning_counts_its_reads_against_the_budget(budget, stretch_us):
+    author = a_case(BOOK, WINDOW)
+    run = answers(lambda case: False)
+    plans = []
+    found = explore(
+        author,
+        run,
+        pairs=True,
+        variables=["speech.position", "backend.latency", "user.hangup"],
+        faults=[],
+        words=False,
+        max_runs=budget,
+        stretch_us=stretch_us,
+        planned=plans.append,
+    )
+    assert run.runs == found.runs == budget
+    assert plans[0].runs <= budget
+    assert not found.complete and found.not_run > 0
+    assert not found.unread
+
+
+@pytest.mark.parametrize("raises", [CaseRefused, RuntimeError])
+def test_pair_counterfactual_reads_only_fail_on_application_errors(raises):
+    author = a_case(BOOK, WINDOW)
+
+    def run(moved):
+        if (
+            len(moved["speeches"]) == 1
+            and cases.value(moved, Variable("backend.latency", 1)) == 200_000
+        ):
+            raise raises("second turn is unavailable")
+        return ledger("1.8.12", "book_then_interrupt")
+
+    found = explore(
+        author,
+        run,
+        pairs=True,
+        variables=["speech.position", "backend.latency"],
+        speeches=[1],
+        moments=["interrupt"],
+        faults=[],
+        words=False,
+    )
+    if raises is CaseRefused:
+        assert not found.unread
+        found.assert_contracts()
+    else:
+        (lost,) = found.unread
+        assert lost.outcome.error == "RuntimeError: second turn is unavailable"
+        assert found.no_verdict

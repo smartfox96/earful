@@ -120,6 +120,18 @@ def test_reference_ledgers_get_the_documented_outcomes(path):
         expected.update(A2=PASS)
     if case == "cough_during_tool_call":
         expected.update(A2=PASS, M1=NOT_EXERCISED, L1=FAIL, L2=NOT_EXERCISED)
+    if case == "entrypoint_greeting":
+        expected.update(L2=NOT_EXERCISED)
+    if case == "http_keyed_retry":
+        expected.update(A2=PASS, L2=NOT_EXERCISED)
+    if case == "realtime_book_then_interrupt":
+        expected.update(A2=PASS, A3=PASS)
+    if case == "async_tool_interrupted":
+        expected.update(A2=PASS, A3=PASS, L2=NOT_EXERCISED)
+    if case == "cut_without_word_times":
+        expected.update(A2=PASS, M1=FAIL, L2=NOT_EXERCISED)
+    if case == "retires_intent":
+        expected.update(A1=PASS, A2=PASS)
     assert check(read_jsonl(path)).outcomes() == expected
 
 
@@ -193,7 +205,7 @@ def test_a_required_contract_that_was_not_exercised_fails_the_assertion_and_says
     said = str(caught.value).split("\n\n")
     assert said[0] == "the booking has no pass or fail for the required A1"
     assert said[1].startswith(f"A1 {why}") and said[2].startswith(
-        f"{report.session_scope}\nA1  not_exercised\nA2  pass"
+        f"{report.session_scope}\nA1  not_exercised  Retired intent\nA2  pass"
     )
 
 
@@ -206,11 +218,15 @@ def test_a_required_contract_that_is_unobservable_fails_the_assertion_and_says_w
     hidden.assert_contracts(allow=["M2/rule d", *lost])
     with pytest.raises(ContractFailure) as caught:
         hidden.assert_contracts(allow=["M2/rule d"])
-    assert str(caught.value).startswith(f"the run lost the evidence for {', '.join(lost)}\n\n")
+    names = ", ".join(f"{name} (Tool wrote outside backend)" for name in lost)
+    assert str(caught.value).startswith(f"the run lost the evidence for {names}\n\n")
     with pytest.raises(ContractFailure) as caught:
         hidden.assert_contracts(allow=lost, require=["A2", "M2"])
     head, why, _ = str(caught.value).split("\n\n", 2)
-    assert head == "the run breaks M2/rule d and has no pass or fail for the required A2"
+    assert head == (
+        "the run breaks M2/rule d (Missing or altered tool result in context)"
+        " and has no pass or fail for the required A2"
+    )
     assert why == (
         "A2 lost its evidence: a tool for the intent was called but nothing reached the "
         "backend (outside-backend)"

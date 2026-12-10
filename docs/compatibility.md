@@ -65,10 +65,9 @@ there the extra installs Earful alone. `earful.pipecat` warns once when it is im
 a release inside the range that is absent from the table, and refuses to import on a release outside the range.
 
 The adapter uses Pipecat's VAD turn-start and speech-timeout turn-stop strategies.
-The scripted model reads `LLMService._functions` and `_sync_registered_tool_handlers`.
-It excludes framework-owned functions through `_cancel_tool_names` on 1.16 and
-`_extension_tool_names` on 1.17. The run, report and kept bundle identify an untested
-installed release.
+The scripted model observes public tool registrations and the handlers advertised in
+`ToolsSchema`. It excludes framework-owned functions through the model adapter’s
+`builtin_tools`. The run, report and kept bundle identify an untested installed release.
 [Writing a Pipecat scenario](pipecat.md)
 
 ## The options Earful models on LiveKit
@@ -164,7 +163,7 @@ oldest jsonschema the package accepts, 4.18.0 (`scripts/make_bare_env.sh`).
 The full tier runs every row below. A release runs them on its commit, macOS only for
 the newest release. A row builds the pinned environment without livekit-agents and runs
 every test that does not need it: the Pipecat tests and the tests of the core. It fails if
-any of those is skipped (`scripts/ran_every_test.sh --without livekit`). Each row also runs the 7 Pipecat
+any of those is skipped (`scripts/ran_every_test.sh --without livekit`). Each row also runs the 14 Pipecat
 reference cases 120 times and compares them with the committed ledgers
 (`scripts/repeat.py`), runs the historical case, and replays the 1 kept failure. A pull request that changes the Pipecat adapter runs both
 releases on Linux with Python 3.13 from the checkout, and one that changes the core runs

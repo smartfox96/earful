@@ -37,6 +37,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies, UserTurnStrat
 from ..core.ledger import json_value
 from ..core.timebase import to_us
 from . import seams
+from .seams.pipeline import USE_ENTRYPOINT
 
 
 @dataclass(frozen=True)
@@ -189,7 +190,7 @@ def turns(
         raise ValueError(
             "TurnAnalyzerUserTurnStopStrategy, Pipecat's default, runs a turn model on the "
             "user's audio, and Earful sends none: give UserTurnStrategies "
-            "stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=...)]"
+            f"stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=...)]. {USE_ENTRYPOINT}"
         )
     if [type(s) for s in stop] != [SpeechTimeoutUserTurnStopStrategy]:
         raise ValueError(
@@ -199,7 +200,7 @@ def turns(
     if not stop[0].wait_for_transcript:
         raise ValueError(
             "SpeechTimeoutUserTurnStopStrategy(wait_for_transcript=False) is for a realtime "
-            "model, which Earful does not script"
+            f"model, which Earful does not script in bot mode. {USE_ENTRYPOINT}"
         )
     for name, held, declared in (
         ("user_speech_timeout", seams.speech_timeout(stop[0]), user_speech_timeout),
@@ -253,14 +254,14 @@ def inspect(
         if seams.is_realtime_llm(processor):
             raise ValueError(
                 f"{type(processor).__name__} is a speech-to-speech model; "
-                "Earful scripts separate recognition, model and voice services"
+                f"Earful scripts separate recognition, model and voice services. {USE_ENTRYPOINT}"
             )
     places = []
     for name, end in ours.items():
         if sum(p is end for p in top) != 1 or any(p is end for p in nested):
             raise ValueError(
                 f"the pipeline has to hold ends.{name} once, at its top level: Earful "
-                f"scripts and witnesses the run there. In order: {_ORDER}"
+                f"scripts and witnesses the run there. In order: {_ORDER}. {USE_ENTRYPOINT}"
             )
         places.append(next(i for i, p in enumerate(top) if p is end))
     users = [p for p in top if isinstance(p, LLMUserAggregator)]
@@ -281,7 +282,7 @@ def inspect(
     for processor in (*top, *nested):
         for kinds, why in _UNRUNNABLE:
             if isinstance(processor, kinds) and not any(processor is p for p in run_as_they_are):
-                raise ValueError(f"{type(processor).__name__} {why}")
+                raise ValueError(f"{type(processor).__name__} {why}. {USE_ENTRYPOINT}")
     if user.context is not ends.context or assistant.context is not ends.context:
         raise ValueError(
             "the context aggregators have to be built on ends.context, the context bot returned"

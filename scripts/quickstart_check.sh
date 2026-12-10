@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The README's quickstart as a newcomer runs it: from the wheel, outside the repository.
+# Run the booking quickstart from the wheel, outside the repository.
 #   scripts/quickstart_check.sh               builds the wheel first
 #   scripts/quickstart_check.sh <directory>   uses the wheel already in it
 # EARFUL_LIVEKIT and EARFUL_AS_OF pin the framework release. Needs uv.
@@ -44,7 +44,7 @@ output="$(pytest -q 2>&1)" || status=$?
 [ "$status" -eq 1 ] || fail "pytest exited $status, not 1: $output"
 for wanted in "1 failed, 1 passed" "A2/rule  in " \
   "2 durable effects for 'book-table'; the scenario authorized 1" \
-  "changed: backend.timeout 1" "search 1 (booking) breaks A2/rule"; do
+  "changed: backend.timeout 1" "search 1 (booking) breaks A2/rule (Duplicate side effect)"; do
   grep -qF -- "$wanted" <<<"$output" || fail "pytest did not print: $wanted"
 done
 lines="$(wc -l <<<"$output")"

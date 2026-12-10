@@ -10,7 +10,9 @@ from pipecat.frames.frames import (
     Frame,
     FunctionCallCancelFrame,
     FunctionCallResultFrame,
+    LLMContextFrame,
     LLMFullResponseStartFrame,
+    LLMSetToolsFrame,
     StartFrame,
     TranscriptionFrame,
 )
@@ -32,7 +34,7 @@ from ..scripted.parties.realtime_wire import (
 from ..scripted.timing import WorldOrigin
 from . import seams
 from .memory import CALL, SPEECH
-from .tools import ToolWitness, witness_service_tools
+from .tools import ToolWitness, normalize_tool_list
 
 
 def _wire_tool_specs(raw_tools: Any) -> dict[str, ToolSpec] | None:
@@ -282,7 +284,8 @@ class PipecatRealtimeBridge:
         self._context = context
         self._ws: _InMemoryRealtimeWebSocket | None = None
         self._timeline_task: asyncio.Task[None] | None = None
-        self._witnessed: list[object] = []
+        self._advertised: set[str] = set()
+        self._registrations: seams.Registrations
         self._last_call: int | None = None
         self._last_speech: int | None = None
         self.server_vad = not seams.realtime_turn_detection_disabled(service)
@@ -299,23 +302,43 @@ class PipecatRealtimeBridge:
         """Server WebSocket JSON messages pushed to the realtime service."""
         return list(self._received_messages)
 
-    def install(self) -> None:
+    def install(self, registrations: seams.Registrations) -> None:
         seams.keep_state(self.service)
-        self.witness_tools()
-        self._wrap_dynamic_tools()
+        self._registrations = registrations
+        advertised = seams.advertised_tools(self._context)
+        self._registrations.witness(
+            self.service, advertised, self._witness.wrap, self._publish_tools
+        )
+        self._prepare_tools(advertised)
+        self._publish_tools()
         seams.attach_realtime_transport(self.service, self._connect, self._disconnect)
         self._wrap_frames()
 
-    def witness_tools(self, advertised: Any = None) -> None:
-        witness_service_tools(self.service, self._witness, self._witnessed, advertised=advertised)
+    def _publish_tools(self) -> None:
+        self._witness.publish(
+            self._registrations.names(self.service) | self._advertised,
+            seams.advertised_tools(self._context),
+        )
 
-    def _wrap_dynamic_tools(self) -> None:
-        seams.wrap_tool_registration(self.service, self.witness_tools)
+    def _prepare_tools(self, advertised: Any) -> None:
+        if not advertised:
+            advertised = normalize_tool_list(self.service.settings.session_properties)
+        self._advertised = set(self._witness.advertised(advertised))
+        self._advertised.difference_update(seams.builtin_tool_names(self.service))
 
     def _wrap_frames(self) -> None:
         def _make_process(orig_process: Any) -> Any:
             async def process_frame(frame: Frame, direction: FrameDirection) -> None:
+                if isinstance(frame, LLMContextFrame):
+                    self._prepare_tools(frame.context.tools)
+                elif isinstance(frame, LLMSetToolsFrame):
+                    self._prepare_tools(normalize_tool_list(frame))
                 await orig_process(frame, direction)
+                if isinstance(frame, (LLMContextFrame, LLMSetToolsFrame)):
+                    self._advertised = {
+                        name for name in self._advertised if self.service.has_function(name)
+                    }
+                    self._publish_tools()
                 if (
                     isinstance(frame, StartFrame)
                     and self.server_vad

@@ -8,6 +8,31 @@ formats have versions of their own
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-10
+
+- Read plain-English failure labels beside rule IDs in the checker, search, replay,
+  pytest output, and HTML reports.
+- Find the source of blocked HTTP, socket, DNS, thread, and file-descriptor work in
+  the run diagnostic. Each message shows how to model the work in the test.
+- Open all four historical failure timelines and the booking timeline from the
+  README. The Earful skill scaffolds a test from an existing entrypoint, and the
+  full booking walkthrough is in `docs/quickstart.md`.
+- Pipecat observes public tool registrations and advertised tool schemas in cascade
+  and realtime entrypoints. Scripted bots use word timestamps by default. Entrypoints
+  follow their voice's setting unless the case explicitly overrides it.
+- Use `Effect(target=...)` to run a real tool with an async service stand-in. Use
+  `Effect(run_body=True)` to make a backend write before the real tool runs.
+- Standard searches try 2 ms and 10 ms offsets at control transitions. Pair searches
+  combine two boundary moves. Use `--thorough` or `preset="thorough"` to enable pairs
+  and sample all five offsets at word ends.
+- The Pipecat corpus has 28 reference ledgers and 18 more application shapes. The
+  LiveKit and Pipecat Q&A examples test retrieval, interruption and a follow-up write.
+- Confirm search failures and bundle replays in fresh processes. Fix clock and entropy
+  determinism, turn placement, and several verdict and adapter edge cases.
+- Serve virtual HTTP at the transport layer, including streamed or multipart bodies,
+  connection faults and client-owned timeouts. Report uncaught application errors with
+  a dedicated exit status.
+
 ## [1.0.0] - 2026-12-04
 
 - Write sequential user turns with `Turn` or `UserSpeech.after_reply`. Set `barge_in`
@@ -465,7 +490,8 @@ The first release.
 - The formats `earful.ledger/1`, `earful.case/1` and `earful.bundle/1`, each with a
   JSON Schema.
 
-[Unreleased]: https://github.com/smartfox96/earful/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/smartfox96/earful/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/smartfox96/earful/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/smartfox96/earful/compare/v0.9.1...v1.0.0
 [0.9.1]: https://github.com/smartfox96/earful/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/smartfox96/earful/compare/v0.3.3...v0.9.0

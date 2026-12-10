@@ -4,9 +4,12 @@ import ast
 import importlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
+from earful.core.checker.labels import LOST_LABELS, RULE_LABELS, label_of
+from earful.core.checker.report import lost_names, rule_names
 from earful.core.schema import kinds, load_schema
 from earful.scripted.releases import SUPPORT
 
@@ -18,6 +21,14 @@ import render_compatibility  # the cells CI runs
 DOC = (Path(__file__).resolve().parents[1] / "docs" / "ledger.md").read_text()
 MENTIONED = set(re.findall(r"`([^`\s]+)`", DOC))
 _KIND = re.compile(r"^(run|history|user|tts|tool|llm|sink|playout|effect|http)\.[a-z_]+$")
+
+
+def test_every_checker_rule_and_loss_has_a_failure_label():
+    assert set(RULE_LABELS) == set(rule_names())
+    assert set(LOST_LABELS) == set(lost_names())
+    assert all(label_of(name) for name in (*rule_names(), *lost_names()))
+    assert label_of("expect/polite") == "Custom expectation"
+    assert label_of("METAMORPHIC/noise-invariance") == "Metamorphic relation"
 
 
 def _field_names(schema, defs):
@@ -388,6 +399,7 @@ def test_the_page_names_the_oldest_jsonschema_the_package_accepts():
 
 
 README = (ROOT / "README.md").read_text()
+QUICKSTART = (ROOT / "docs/quickstart.md").read_text()
 
 
 def test_the_releases_with_each_known_defect_are_the_same_everywhere_they_are_listed():
@@ -437,26 +449,43 @@ def test_each_case_page_quotes_the_hash_its_bundle_records():
         assert quoted == manifest["minimal"]["hash"], page.name
 
 
-def test_the_readme_shows_the_example_as_it_is_in_the_repository():
+def test_each_flagship_case_links_to_its_published_timeline():
+    for issue, framework in (
+        (3702, "livekit"),
+        (5509, "livekit"),
+        (6569, "livekit"),
+        (5823, "pipecat"),
+    ):
+        (page,) = (ROOT / "docs/cases").glob(f"{issue}-*.md")
+        link = f"https://smartfox96.github.io/earful/{framework}-{issue}.html"
+        assert f"[Live timeline]({link})" in page.read_text()
+
+
+def test_the_quickstart_shows_the_example_as_it_is_in_the_repository():
     for name in ("agent.py", "test_booking.py"):
         source = (ROOT / "examples" / "booking" / name).read_text()
-        assert f"```python\n{source}```" in README, f"the README does not show {name} as it is"
-    assert 'idempotency_key=f"table-for-{party_size}"' in README
+        assert f"```python\n{source}```" in QUICKSTART, (
+            f"the quickstart does not show {name} as it is"
+        )
+    assert 'idempotency_key=f"table-for-{party_size}"' in QUICKSTART
     for line in (
-        "A2/rule  in 287 case(s)",
+        "A2/rule  in 389 case(s)  — Duplicate side effect",
         "2 durable effects for 'book-table'; the scenario authorized 1",
         "changed: backend.timeout 1, commit first",
-        "search 1 (booking) breaks A2/rule: backend.timeout 1, commit first",
+        (
+            "search 1 (booking) breaks A2/rule (Duplicate side effect): "
+            "backend.timeout 1, commit first"
+        ),
     ):
-        assert line in README, line
+        assert line in QUICKSTART, line
 
 
 def test_the_readme_says_before_the_quickstart_that_a_test_shows_only_what_its_script_models():
-    before, _, quickstart = README.partition("\n## Quickstart\n")
+    before, _, _ = README.partition("\n## Quickstart\n")
     assert "a test shows a failure only in\nbehaviour its script models" in before
     # What the limit is explained with is in the example: its model tries a failed call again.
     assert "tries a failed tool call again" in before
-    assert '.when(tool_failed(), say="One moment, let me try that again.", call=BOOK)' in quickstart
+    assert '.when(tool_failed(), say="One moment, let me try that again.", call=BOOK)' in QUICKSTART
 
 
 def test_the_changelog_has_a_section_for_the_version_under_one_for_what_is_unreleased():
@@ -487,12 +516,22 @@ def test_every_page_and_command_the_readme_names_exists():
     from earful.cli import _parser
 
     # Links are absolute so that they also work on the package index page.
-    targets = re.findall(r"\]\(([^)#]+)\)", README)
+    targets = re.findall(r"\]\(([^)#\s]+)(?:#[^)\s]*)?\)", README + QUICKSTART)
     assert targets
     site = (ROOT / "scripts" / "site.sh").read_text()
     published = set(re.findall(r'"\$out/([a-z0-9-]+\.html)"', site))
-    assert {"index.html", "booking.html"} <= published
+    assert published == {
+        "index.html",
+        "booking.html",
+        "livekit-3702.html",
+        "livekit-5509.html",
+        "livekit-6569.html",
+        "pipecat-5823.html",
+    }
+    index_links = set(re.findall(r'href="([a-z0-9-]+\.html)"', site))
+    assert index_links == published - {"index.html"}
     kinds = set()
+    linked_pages = set()
     for target in targets:
         page = re.fullmatch(r"https://smartfox96\.github\.io/earful/(.+)", target)
         picture = re.fullmatch(
@@ -501,6 +540,7 @@ def test_every_page_and_command_the_readme_names_exists():
         found = re.fullmatch(r"https://github\.com/smartfox96/earful/(blob|tree)/main/(.+)", target)
         if page:
             assert page.group(1) in published, f"scripts/site.sh builds no {page.group(1)}"
+            linked_pages.add(page.group(1))
         elif picture:
             assert (ROOT / picture.group(1)).is_file(), target
         else:
@@ -509,8 +549,9 @@ def test_every_page_and_command_the_readme_names_exists():
             assert path.is_dir() if found.group(1) == "tree" else path.is_file(), target
         kinds.add("page" if page else "picture" if picture else "file")
     assert kinds == {"page", "picture", "file"}
+    assert linked_pages == published - {"index.html"}
     commands = _parser()._subparsers._group_actions[0].choices
-    named = set(re.findall(r"^earful ([a-z]+) ", README, re.MULTILINE))
+    named = set(re.findall(r"^ *earful ([a-z]+) ", README + QUICKSTART, re.MULTILINE))
     assert named and named <= set(commands), named - set(commands)
     releases = list(dict(re.findall(_PINNED, _section("livekit-agents"), re.MULTILINE)))
     assert f"livekit-agents {', '.join(releases[:-1])} and {releases[-1]}" in README
@@ -782,6 +823,20 @@ def test_kept_bundle_and_golden_counts_match_repository_files():
     contracts_doc = (ROOT / "docs/contracts.md").read_text()
     assert f"The {len(lk_golden)} LiveKit reference" in contracts_doc
     assert f"The {len(pc_golden)} Pipecat reference" in contracts_doc
+    contributing = (ROOT / "CONTRIBUTING.md").read_text()
+    assert f"holds {len(lk_golden) + len(pc_golden)} ledgers" in contributing
+    assert f"{len(lk_golden)} of LiveKit and {len(pc_golden)} of Pipecat" in contributing
+    words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+    count = words[len(bundles)] if len(bundles) < len(words) else str(len(bundles))
+    assert f"{count} reduced historical failures" in contributing
+
+
+def test_contributing_lists_the_generated_ci_scope_tables():
+    generated = subprocess.check_output(
+        [sys.executable, str(ROOT / "scripts/ci_scope.py"), "--table"],
+        text=True,
+    ).strip()
+    assert generated in (ROOT / "CONTRIBUTING.md").read_text()
 
 
 def test_every_name_the_api_and_troubleshooting_pages_import_exists():
@@ -861,9 +916,23 @@ def _links(text):
 
 
 def test_the_readme_lists_every_page_of_the_documentation():
-    readme = (ROOT / "README.md").read_text()
-    listed = set(re.findall(r"\| \[`docs/([a-z_]+\.md)`\]", readme))
-    assert listed == {page.name for page in (ROOT / "docs").glob("*.md")}
+    _, _, documentation = README.partition("\n## Documentation\n")
+    practical, _, formal = documentation.partition("\n### Formal specification & internals\n")
+    listed = r"\| \[`docs/([a-z_]+\.md)`\]"
+    guides = set(re.findall(listed, practical))
+    reference = set(re.findall(listed, formal))
+    assert "### Practical guides" in practical
+    assert guides == {
+        "quickstart.md",
+        "testing.md",
+        "pipecat.md",
+        "scripting.md",
+        "report.md",
+        "troubleshooting.md",
+        "api.md",
+    }
+    assert not guides & reference
+    assert guides | reference == {page.name for page in (ROOT / "docs").glob("*.md")}
 
 
 def test_every_link_between_the_pages_leads_to_a_heading_that_exists():
@@ -921,9 +990,16 @@ def test_the_limits_page_quotes_the_numbers_the_code_has():
     assert f"| pipecat-ai | {', '.join(SUPPORT['pipecat-ai'].tested)} |" in LIMITS
     for text in (page, " ".join(TROUBLESHOOTING.split())):
         assert f"ended after {STALL_SECONDS:g} real seconds" in text
-    step = max(OFFSETS_US) // 1000
-    assert sorted(OFFSETS_US) == [-step * 1000, 0, step * 1000]
-    assert f"put {step} ms before a transition, at it and {step} ms after it" in page
+    from earful.core.search.space import WORD_OFFSETS_US
+
+    far, near = max(OFFSETS_US) // 1000, min(n for n in OFFSETS_US if n > 0) // 1000
+    assert OFFSETS_US == (-far * 1000, -near * 1000, 0, near * 1000, far * 1000)
+    assert (
+        f"put {far} ms and {near} ms before a transition, at it, "
+        f"and {near} ms and {far} ms after it" in page
+    )
+    assert WORD_OFFSETS_US == (-far * 1000, 0, far * 1000)
+    assert f"{far} ms before, at, and {far} ms after a pure word end" in page
     assert f"No delay is made longer than {DELAY_LIMIT_US // 1_000_000} s" in page
     project = (ROOT / "pyproject.toml").read_text()
     pythons = re.findall(r'"Programming Language :: Python :: (3\.\d+)"', project)
@@ -1028,7 +1104,7 @@ def test_command_blocks_use_the_installed_cli_and_declared_environments():
     pages = [*ROOT.glob("*.md"), *(ROOT / "docs").rglob("*.md"), *(ROOT / "skills").rglob("*.md")]
     for page in pages:
         for program, *args in commands(str(page)):
-            if Path(program).name == "earful":
+            if program == "earful" or program.endswith("/bin/earful"):
                 parser.parse_args(args)
                 for prefix, releases in (("lk", ci_scope.LIVEKIT), ("pc", ci_scope.PIPECAT)):
                     if program.startswith(f".venvs/{prefix}-"):
@@ -1042,7 +1118,19 @@ def test_command_blocks_use_the_installed_cli_and_declared_environments():
                     as_of = releases[args[0]]
                     assert len(args) == 1 or as_of == args[1]
             elif program == "pip":
-                assert args in (["install", "earful[livekit]"], ["install", "earful[pipecat]"])
+                assert args[:2] in (["install", "earful[livekit]"], ["install", "earful[pipecat]"])
+                assert args[2:] in ([], ["pytest"])
+            elif page == ROOT / "README.md" and program == "skill_dir=.claude/skills/earful":
+                assert not args
+            elif page == ROOT / "README.md" and program == "mkdir":
+                assert args == ["-p", "$skill_dir"]
+            elif page == ROOT / "README.md" and program == "curl":
+                assert args == [
+                    "-fsSL",
+                    "https://raw.githubusercontent.com/smartfox96/earful/main/skills/earful/SKILL.md",
+                    "-o",
+                    "$skill_dir/SKILL.md",
+                ]
             else:
                 assert program in {"pytest", "git", "cd", "open"} or program.endswith(
                     "/bin/python"
@@ -1087,7 +1175,14 @@ def test_troubleshooting_covers_runtime_diagnostics():
             "prewarm requires Case(entrypoint=...)",
         ),
         "pipecat/container.py": ("entrypoint pipeline contains a second LLMService",),
-        "scripted/socket_guard.py": ("blocked on the virtual clock",),
+        "scripted/escape_hints.py": (
+            "blocked on the virtual clock",
+            "Case(..., allow_daemon_threads=True)",
+            "loop watched",
+            "unmatched HTTP request",
+            "declare HttpRoute on Case",
+        ),
+        "pipecat/seams/pipeline.py": ("use Case(entrypoint=...) to virtualize providers in place",),
         "livekit/entrypoint.py": ("entrypoint returned without calling AgentSession.start()",),
         "pipecat/entrypoint.py": (
             "entrypoint returned without calling PipelineRunner.run() or WorkerRunner.run()",
@@ -1097,7 +1192,6 @@ def test_troubleshooting_covers_runtime_diagnostics():
             "the scripted input did not complete within",
             ("backend write {pending} had no outcome", "backend write 1 had no outcome"),
         ),
-        "scripted/http_server.py": ("unmatched HTTP request",),
         "scripted/http_httpcore.py": (
             ("synchronous {client}.Client cannot run", "synchronous httpx.Client cannot run"),
         ),

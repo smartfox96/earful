@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from . import patches
+from .escape_hints import thread_escape
 
 # The kind of work a VirtualTimeLoop counts for a thread started from it.
 STARTED = "threads started"
@@ -46,12 +47,12 @@ def alone() -> Iterator[None]:
         _RUNNING.release()
 
 
-def _leaves() -> Callable[[str], None] | None:
+def _leaves() -> Callable[[str, str], None] | None:
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return None
-    leaves: Callable[[str], None] | None = getattr(loop, "leaves", None)
+    leaves: Callable[[str, str], None] | None = getattr(loop, "leaves", None)
     return leaves
 
 
@@ -63,14 +64,16 @@ def threads_counted(*, ignore_daemon: bool = False) -> Iterator[None]:
     def start(thread: threading.Thread) -> None:
         leaves = _leaves()
         if leaves is not None and not (ignore_daemon and thread.daemon):
-            leaves(STARTED)
+            target = getattr(thread, "_target", None) or thread.run
+            leaves(STARTED, thread_escape(thread.name, target, daemon=thread.daemon))
         real(thread)
 
     def counted(raw: Callable[..., Any]) -> Callable[..., Any]:
         def start_raw(*args: Any, **kwargs: Any) -> Any:
             leaves = _leaves()
             if leaves is not None:
-                leaves(STARTED)
+                target = args[0] if args else kwargs.get("function")
+                leaves(STARTED, thread_escape(raw.__name__, target, daemon=kwargs.get("daemon")))
             return raw(*args, **kwargs)
 
         return start_raw

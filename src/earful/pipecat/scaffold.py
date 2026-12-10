@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import jsonschema
+from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.services.llm_service import LLMService
@@ -33,6 +34,28 @@ _REFERENCE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$")
 
 class _Reader(LLMService):
     """A model service that only collects what a bot registers on it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.declared_names: dict[str, None] = {}
+
+    def register_function(self, function_name: str | None, handler: Any, **kwargs: Any) -> None:
+        super().register_function(function_name, handler, **kwargs)
+        if function_name is not None:
+            self.declared_names[function_name] = None
+
+    def register_direct_function(self, handler: Any, **kwargs: Any) -> None:
+        super().register_direct_function(handler, **kwargs)
+        self.declared_names[DirectFunctionWrapper(handler).name] = None
+
+    def unregister_function(self, function_name: str | None) -> None:
+        super().unregister_function(function_name)
+        if function_name is not None:
+            self.declared_names.pop(function_name, None)
+
+    def unregister_direct_function(self, handler: Any) -> None:
+        super().unregister_direct_function(handler)
+        self.declared_names.pop(DirectFunctionWrapper(handler).name, None)
 
 
 def _resolve(reference: str) -> tuple[str, str, Any]:
@@ -88,7 +111,7 @@ def _functions(bot: Any, needs: list[inspect.Parameter]) -> dict[str, dict[str, 
     found: dict[str, dict[str, Any] | None] = {}
     tools = seams.advertised_tools(context)
     _schemas(found, tools)
-    for name in seams.declared_functions(reader):
+    for name in reader.declared_names:
         found.setdefault(name, None)
     return dict(sorted(found.items()))
 

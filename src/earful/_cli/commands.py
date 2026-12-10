@@ -11,6 +11,7 @@ from typing import Any
 from .. import __version__, _adapters
 from ..core import bundle, schema, timeline
 from ..core.checker import CONTRACTS, check
+from ..core.checker.labels import labeled
 from ..core.ledger import write_jsonl
 from ..core.predicate import Predicate
 from ..core.search import default_workers
@@ -93,8 +94,8 @@ def _search(args: argparse.Namespace) -> int:
         raise Refused("--out needs --keep to name the bundles to write")
     if args.out is not None and args.out.exists() and not args.out.is_dir():
         raise Refused(f"--out needs a directory, got {args.out}")
-    if args.stretch_ms is not None and not args.pairs:
-        raise Refused("--stretch-ms needs --pairs")
+    if args.stretch_ms is not None and not (args.pairs or args.preset == "thorough"):
+        raise Refused("--stretch-ms needs --pairs or --thorough")
     if keep and args.out is None:
         raise Refused("--keep needs --out, the directory to write bundles to")
     faults = (
@@ -124,7 +125,7 @@ def _search(args: argparse.Namespace) -> int:
             max_runs=args.max_runs,
             planned=lambda plan: print(f"earful: {plan}", file=sys.stderr),
             metamorphic=args.metamorphic,
-            preset="quick" if args.quick else None,
+            preset=args.preset,
             **_in_us(
                 delay_limit_us=args.delay_limit_ms, wait_us=args.wait_ms, stretch_us=args.stretch_ms
             ),
@@ -242,7 +243,7 @@ def _replay(args: argparse.Namespace) -> int:
         else:
             breaks = "in some runs" if result.broke else "no"
         gave = ["not valid evidence" if one is None else one for one in result.outcomes]
-        print(f"{kept.predicate}, kept on {made.get('name')} {made.get('version')}")
+        print(f"{labeled(kept.predicate)}, kept on {made.get('name')} {made.get('version')}")
         if made.get("support") == "untested":
             print("The recorded failure was kept on an untested framework release.")
         print(f"replayed {args.repeats} times on {on.get('name')} {on.get('version')}")

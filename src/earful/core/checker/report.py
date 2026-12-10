@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..outcome import decide
 from .contracts import DECLARED
+from .labels import contract_title, label_of, labeled
 
 if TYPE_CHECKING:
     from ..predicate import Predicate
@@ -231,14 +232,14 @@ class Report:
         if not self.valid:
             return [*out, *(f"invalid: {reason}" for reason in self.invalid)]
         for name, result in self.results.items():
-            out.append(f"{name}  {result.outcome}")
+            out.append(f"{name}  {result.outcome:<13}  {contract_title(name)}".rstrip())
             for v in result.verdicts:
                 if v.outcome != PASS or v.flags or passes or measures:
                     out.append(f"    {v.outcome}: {json.dumps(v.instance)} {v.summary}")
-                out += [
-                    f"        {f.rule}{f' ({f.code})' if f.code else ''}: {f.detail}"
-                    for f in v.findings
-                ]
+                for f in v.findings:
+                    label = label_of(f"{name}/{f.code or f.rule}")
+                    note = " · ".join(part for part in (f.code, label) if part)
+                    out.append(f"        {f.rule}{f' ({note})' if note else ''}: {f.detail}")
                 if measures and v.measures:
                     out.append(f"        {json.dumps(v.measures)}")
                 if v.flags:
@@ -291,9 +292,9 @@ class Report:
         decision = decide(self.broken(), self.lost(), bool(unjudged), allowing)
         broken, lost = decision.broken, decision.lost
         if broken or lost or unjudged:
-            said = [f"breaks {', '.join(broken)}"] if broken else []
+            said = [f"breaks {', '.join(map(labeled, broken))}"] if broken else []
             if lost:
-                said.append(f"lost the evidence for {', '.join(lost)}")
+                said.append(f"lost the evidence for {', '.join(map(labeled, lost))}")
             if unjudged:
                 said.append(f"has no pass or fail for the required {', '.join(unjudged)}")
             parts = [

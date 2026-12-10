@@ -156,7 +156,7 @@ The checker reads these from the ledger header; it never imports the scenario.
 | `backchannel` on a speech | The user is acknowledging and does not take the floor | L1, L2, M2 |
 | `retires` on a speech | This turn corrects or cancels the named intent | A1 |
 | Intent | A logical action the user wants done once, with its authorized effect count (default 1) and the tools that carry it out | A1, A2, A3 |
-| Effect on a tool | A call of the named tool is one durable write for an intent, made in place of the tool's body. The tool then counts among the tools that carry out the intent | A1, A2, A3 |
+| Effect on a tool | The named tool is associated with a durable write. By default it replaces the body. With a target the write happens where the tool calls the service, and with `run_body=True` it precedes the body | A1, A2, A3 |
 | Claim on a scripted reply | The reply, or a span of its words, tells the user an intent succeeded | A3 |
 | Hangup | When the user leaves. The session is closed at that time | A3, M1, L1 |
 | Starting history | What the agent's context holds before the run, such as an earlier call's turns. The adapter reads it from the agent and records it as the header's `history`; the checker leaves those items out of every context and of the final history, so an earlier turn is neither a stray user text nor an unscripted reply. Each of its items takes out the first item that is the same, in order | M1, M2, L1 |
@@ -633,7 +633,7 @@ Each is a choice with a reasonable alternative, recorded with its reason.
 ## 10. What the reference ledgers measure
 
 `earful check tests/golden/lk-*.jsonl --measures` prints these. The 48 LiveKit reference
-ledgers are six cases on eight releases. The 14 Pipecat reference ledgers, seven cases
+ledgers are six cases on eight releases. The 28 Pipecat reference ledgers, fourteen cases
 on two releases (`tests/golden/pc-*`), pass every contract they exercise.
 
 | Measure | Observed | Default it supports |

@@ -161,15 +161,23 @@ def test_pipecat_fixture_accepts_a_prepared_scenario(earful):
 
 
 def test_pipecat_case_settings_and_delays_survive_serialization():
-    built = greeting()
+    built = replace(greeting(), tts_word_timestamps=None)
     built.delays = [pc.Delay("llm.ttft", 1, 0.7), pc.Delay("tts.ttfb", 1, 0.4)]
     data = scenario.describe(built, "test_pipecat:greeting", seed=21)
     assert case.validate(data) == []
-    assert data["settings"]["tts_word_timestamps"] is True
+    assert "tts_word_timestamps" not in data["settings"]
+    assert scenario.build(data).tts_word_timestamps is None
+    for explicit in (True, False):
+        described = scenario.describe(
+            replace(built, tts_word_timestamps=explicit), data["scenario"]
+        )
+        assert described["settings"]["tts_word_timestamps"] is explicit
+        assert scenario.build(described).tts_word_timestamps is explicit
     assert data["settings"]["vad_start_us"] == 200_000
     assert scenario.describe(scenario.build(data), data["scenario"], 21) == data
     result = pc.run(greeting, data=data)
     assert result.hash == pc.run(built, seed=21).hash
+    assert result.events[0]["data"]["scenario"]["providers"]["tts"]["word_timestamps"] is True
     assert events(result, "llm.response")[0]["ttft_us"] == 700_000
     assert events(result, "tts.synthesized")[0]["ttfb_us"] == 400_000
     data["settings"]["tts_word_timestamps"] = 1
@@ -512,19 +520,29 @@ def test_pipecat_documented_example_runs_from_pytest_and_the_installed_cli(tmp_p
                 assert (tmp_path / "test_booking_bot.py").is_file()
         elif program == "pytest" and "test_greeting.py" in args:
             assert "1 passed" in command(program, *args)
-    searched = command(
-        "earful",
-        "search",
-        "test_greeting:greeting",
-        "--workers",
-        "0",
-        "--variables",
-        "user.hangup",
-        "--faults",
-        "none",
-        "--no-words",
+    searched = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "earful",
+            "search",
+            "test_greeting:greeting",
+            "--workers",
+            "0",
+            "--variables",
+            "user.hangup",
+            "--faults",
+            "none",
+            "--no-words",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    assert " judged, 0 contract rule(s) broken" in searched  # a search of no case would fail
+    assert searched.returncode == 1, searched.stdout + searched.stderr
+    assert " judged, 1 contract rule(s) broken" in searched.stdout
+    assert "M1/rule 5  in " in searched.stdout  # a hangup during the last word
 
 
 def test_pipecat_the_skill_for_coding_agents_uses_only_what_the_pipecat_adapter_has():
@@ -890,6 +908,101 @@ def test_pipecat_a_scripted_call_no_registered_function_can_take_makes_the_run_i
     assert refused.value.reasons == [f"harness error: call 1: the scripted model called {why}"]
 
 
+def test_pipecat_scripted_model_forwards_non_context_frames(monkeypatch):
+    from pipecat.services.llm_service import LLMService
+
+    from earful.pipecat.providers import ScriptedLLM
+
+    ledger = Ledger(lambda: 0)
+    model = ScriptedLLM(
+        ledger, pc.ScriptedModel(), [], ToolWitness(ledger, {}), ttft_us={}, duration_us={}
+    )
+    frame, direction = StartFrame(), FrameDirection.DOWNSTREAM
+    processed, forwarded = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(LLMService, "process_frame", processed)
+    monkeypatch.setattr(model, "push_frame", forwarded)
+    asyncio.run(model.process_frame(frame, direction))
+    processed.assert_awaited_once_with(frame, direction)
+    forwarded.assert_awaited_once_with(frame, direction)
+
+
+def test_pipecat_scripted_model_records_the_request_before_the_reply(monkeypatch):
+    from earful.pipecat.providers import ScriptedLLM
+
+    async def generate():
+        ledger = Ledger(now_us)
+        ledger.append("harness", "run.start")
+        witness = ToolWitness(ledger, {})
+        model = ScriptedLLM(
+            ledger,
+            pc.ScriptedModel().otherwise(say="Hello."),
+            [],
+            witness,
+            ttft_us={},
+            duration_us={},
+        )
+        monkeypatch.setattr(model, "push_frame", AsyncMock())
+        context = LLMContext([{"role": "user", "content": "Good morning."}])
+        await model._generate(context, 1)
+        return ledger.events
+
+    recorded = run_virtual(generate)
+    request, response = [
+        event for event in recorded if event["kind"] in {"llm.request", "llm.response"}
+    ]
+    assert (request["kind"], response["kind"]) == ("llm.request", "llm.response")
+    assert request["data"]["call"] == response["data"]["call"] == 1
+    assert request["data"]["items"][0]["text"] == "Good morning."
+
+
+def test_pipecat_scripted_user_forwards_pipeline_frames(monkeypatch):
+    from earful.pipecat.user import ScriptedUser
+    from earful.scripted.world import WorldOrigin
+
+    async def forward():
+        ledger = Ledger(now_us)
+        user = ScriptedUser(
+            ledger, [], WorldOrigin(ledger), asyncio.Event(), start_secs=0.2, stop_secs=0.3
+        )
+        frame = EndWorkerFrame()
+        direction = FrameDirection.DOWNSTREAM
+        processed, forwarded = AsyncMock(), AsyncMock()
+        monkeypatch.setattr(FrameProcessor, "process_frame", processed)
+        monkeypatch.setattr(user, "push_frame", forwarded)
+        await user.process_frame(frame, direction)
+        processed.assert_awaited_once_with(frame, direction)
+        forwarded.assert_awaited_once_with(frame, direction)
+
+    asyncio.run(forward())
+
+
+def test_pipecat_scripted_user_pushes_vad_start_and_stop_frames(monkeypatch):
+    from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+
+    from earful.pipecat.user import ScriptedUser
+    from earful.scripted.world import WorldOrigin
+
+    async def speak():
+        ledger = Ledger(now_us)
+        ledger.append("harness", "run.start")
+        user = ScriptedUser(
+            ledger,
+            [pc.UserSpeech(0.25, 0.75, "Hello")],
+            WorldOrigin(ledger),
+            asyncio.Event(),
+            start_secs=0.2,
+            stop_secs=0.3,
+        )
+        pushed = AsyncMock()
+        monkeypatch.setattr(user, "push_frame", pushed)
+        await user._script()
+        return [call.args[0] for call in pushed.await_args_list]
+
+    started, stopped = run_virtual(speak)
+    assert isinstance(started, VADUserStartedSpeakingFrame) and started.start_secs == 0.2
+    assert isinstance(stopped, VADUserStoppedSpeakingFrame) and stopped.stop_secs == 0.3
+
+
 def test_pipecat_a_function_registered_after_bot_returns_is_refused():
     """The header is written before the run, so it could not name the function."""
 
@@ -916,26 +1029,32 @@ def test_pipecat_a_function_registered_after_bot_returns_is_refused():
         pc.run(case)
 
 
-@pytest.mark.parametrize("field", ["_cancel_tool_names", "_extension_tool_names"])
-def test_pipecat_framework_owned_functions_are_excluded_on_both_supported_minors(field):
+def test_pipecat_witnesses_registered_tools_through_a_public_service_view():
     from types import SimpleNamespace
 
+    from pipecat.services.llm_service import LLMService
+
     from earful.pipecat import seams
+    from earful.scripted import patches
 
-    service = SimpleNamespace(_functions={"book": object(), "cancel": object()})
-    setattr(service, field, {"cancel"})
-    assert seams.declared_functions(service) == ["book"]
+    class PublicService:
+        def get_llm_adapter(self):
+            return SimpleNamespace(builtin_tools={"managed": object()})
 
+        def register_function(self, name, handler, **kwargs):
+            handlers[name] = handler
 
-def test_pipecat_a_release_that_keeps_a_private_name_elsewhere_is_refused_before_the_run(
-    monkeypatch,
-):
-    from earful.pipecat import seams
-
-    monkeypatch.setattr(seams, "PRIVATE", (*seams.PRIVATE, "_renamed_later"))
-    keeps = r"keeps LLMService._renamed_later where Earful cannot read it, so the functions"
-    with pytest.raises(ValueError, match=keeps):
-        pc.run(greeting())
+    handlers = {}
+    service = PublicService()
+    with patches.scope(), seams.tap_llm_registrations() as tap:
+        src = LLMService()
+        src.register_function("book", _book)
+        src.register_function("managed", _book)
+        assert seams.builtin_tool_names(service) == {"managed"}
+        tap.records[service] = tap.records[src]
+        target = PublicService()
+        tap.copy(service, target)
+        assert handlers == {"book": _book}
 
 
 def test_pipecat_a_function_registered_by_name_alone_takes_whatever_arguments_the_script_gives():
@@ -1074,7 +1193,7 @@ def test_pipecat_a_reply_waits_for_its_first_audio_once_whatever_audio_contexts_
 def test_pipecat_a_voice_slower_than_pipecat_waits_is_judged():
     """Pipecat reports an audio context that got no audio within 3 s. The run is still
     evidence: what Pipecat said of itself is an event, without the context's random id."""
-    built = greeting()
+    built = replace(greeting(), tts_word_timestamps=None)
     built.delays = [pc.Delay("tts.ttfb", 1, 3.3)]
     result = pc.run(built)
     assert result.report.valid and result.hash == pc.run(built).hash

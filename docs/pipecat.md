@@ -323,7 +323,7 @@ can also call `earful.effect` itself. Declare that write on the case with
 ## A booking bot, searched
 
 [`examples/pipecat_booking`](https://github.com/smartfox96/earful/tree/main/examples/pipecat_booking)
-is the README's booking example as a Pipecat bot. `bot.py` is the application. It
+is the [booking quickstart](quickstart.md) as a Pipecat bot. `bot.py` is the application. It
 registers one function and is handed the service it books with:
 
 ```python
@@ -432,22 +432,22 @@ cd examples/pipecat_booking
 pytest -q
 ```
 
-The conversation as written passes. On Pipecat 1.17.0, the search reports three broken rules.
+The conversation as written passes. On Pipecat 1.17.0, the search reports five rules, including two same-instant cases for M1 rule 4.
 
 ```text
-ContractFailure: booking on pipecat-ai 1.17.0: 775 cases tried, 775 judged, 3 contract rule(s) broken
+ContractFailure: booking on pipecat-ai 1.17.0: 1102 cases tried, 1102 judged, 4 contract rule(s) broken
 Earful ran the case's bot with Earful's standard pipeline, scripted recognition, model replies and voice. Application entry code was not run.
-    880 run(s): 6 to find where to put things, 771 for the cases, 101 to measure the failures, 2 to read an example of each
+    1254 run(s): 6 to find where to put things, 1098 for the cases, 146 to measure the failures, 4 to read an example of each
     by contract: pass, fail, nothing to judge, evidence lost
-    A1      0     0   775     0
-    A2    479   286    10     0
-    A3    708     0    67     0
-    M1    771     3     1     0
-    M2    750    25     0     0
-    L1    761     0    14     0
-    L2      0     0   775     0
+    A1      0     0  1102     0  Retired intent
+    A2    679   406    17     0  One logical effect
+    A3   1004     0    98     0  Truthful confirmation
+    M1   1083    17     2     0  Played vs. remembered
+    M2   1067    35     0     0  Turn integrity
+    L1   1079     0    23     0  Progress
+    L2      0     0  1102     0  Interruption
 
-A2/rule  in 286 case(s)
+A2/rule  in 406 case(s)  — Duplicate side effect
     2 durable effects for 'book-table'; the scenario authorized 1
     changed: backend.timeout 1, commit first
     also by changing: backend.timeout 1, commit first + backend.latency 1; backend.timeout 1, commit first + backend.wait 1; backend.timeout 1, commit later; backend.timeout 1, commit later + backend.wait 1
@@ -455,12 +455,25 @@ A2/rule  in 286 case(s)
     breaks with backend.wait 1 under backend.timeout 1, commit first from 0.000 s (no case exists beyond it) to 30.000 s (still breaks where the search stopped)
     breaks with backend.wait 1 under backend.timeout 1, commit later from 0.000 s (no case exists beyond it) to 30.000 s (still breaks where the search stopped)
 
-M1/rule 2  in 3 case(s)
-    final history: 5 word(s) were played but only 0 are remembered: 1080000 us of played audio is forgotten
-    changed: user.hangup 0 at 6.520 s (not declared as written)
+M1/rule 2  in 5 case(s)  — Heard speech missing from memory
+    call 2: all 6 word(s) were played to the end and none is remembered
+    changed: tts.ttfb 1 at 3.270 s (not declared as written)
+    breaks with tts.ttfb 1 from 3.001 s (a run beyond it could not be judged, invalid: 1 audio samples reached the sink altered) to 33.270 s (still breaks where the search stopped)
+
+M1/rule 4  in 2 case(s)  (at single instants only: same-instant order, not counted)  — Unheard speech in memory
+    commit 1: it never became audible, yet 1 word(s) of it are remembered
+    final history: it never became audible, yet 1 word(s) of it are remembered
+    changed: user.hangup 0 at 3.800 s (not declared as written)
+    breaks with user.hangup 0 from 3.800 s (passes beyond it) to 3.800 s (passes beyond it)
+    breaks with user.hangup 0 from 5.440 s (passes beyond it) to 5.440 s (passes beyond it)
+
+M1/rule 5  in 10 case(s)
+    final history: the message is marked complete, but 5 of 6 words were played and the playout was cut short
+    changed: user.hangup 0 at 4.760 s (not declared as written)
+    breaks with user.hangup 0 from 4.760 s (passes beyond it) to 4.939 s (passes beyond it)
     breaks with user.hangup 0 from 6.520 s (passes beyond it) to 6.879 s (passes beyond it)
 
-M2/rule d  in 25 case(s)
+M2/rule d  in 35 case(s)  — Missing or altered tool result in context
     create_reservation (call-1-1) finished before this context, which holds 0 call item(s) and 0 result item(s) for it
     changed: user.hangup 0 at 3.600 s (not declared as written)
     breaks with user.hangup 0 from 3.600 s (passes beyond it) to 4.939 s (passes beyond it)
@@ -474,8 +487,8 @@ booked a second table. Send the key in `bot.py`:
         confirmation = await reservations.create(party_size, idempotency_key=f"table-for-{party_size}")
 ```
 
-A2 is gone, and the two other rules remain. Both need the user to hang up, which the
-scenario does not declare: the search tried it.
+The key eliminates the duplicate booking. The remaining findings concern how Pipecat
+updates the conversation context after a cut or a delayed reply.
 
 **M2 rule d: a booking with no trace in the context.** Pipecat adds a function call and
 its result to the context once the speech before them has played. The user hangs up
@@ -483,32 +496,37 @@ while "Let me book that for you." plays, between 3.6 and 4.94 s. The hangup canc
 pipeline, as an application does when its client disconnects, and the context it leaves
 has neither the call nor its result. The booking was made.
 
-**M1 rule 2: a reply that was heard and is not remembered.** The scripted voice sends no
-word times unless the case sets `tts_word_timestamps=True`. Without them Pipecat cannot
-tell how much of a reply that was cut short had played, and keeps none of it. The user
-hangs up five words into "Your table for four is booked.", and the context does not say
-the bot told them so.
+**M1 rules 4 and 5: a word starts as the caller hangs up.** The scripted voice sends word
+times by default. Pipecat can commit a word just before it becomes audible, or mark the
+reply complete when its final word starts. A hangup at either boundary can leave the
+context ahead of playout. With `tts_word_timestamps=False`, a sentence-only voice can
+forget an entire interrupted sentence (M1 rule 2). In this search rule 2 also appears
+when a slow voice causes Pipecat to forget a reply that eventually played.
 
-Whether either matters depends on what your application does with the context after a
-call ends. If it stores the context as the record of the call, both are real: the record
-leaves out a booking, or a confirmation the user heard. Write the record from the
-function handler in that case. If the context is discarded at a hangup, say so in the
-test, by rule:
+If your application stores the context as the record of the call, inspect these findings
+before using it to audit what the bot said and did. The walkthrough discards that context
+when the call ends and allows its memory findings by rule:
 
 ```python
-    earful.explore(booking).assert_contracts(allow=["M2/rule d", "M1/rule 2"])
+    earful.explore(booking).assert_contracts(
+        allow=["M2/rule d", "M1/rule 2", "M1/rule 4", "M1/rule 5"],
+    )
 ```
 
-With the key sent and the two rules allowed, both tests pass. A rule that is allowed
-still appears in the report, and any other rule still fails the test.
+With the key sent and those rules allowed, both tests pass. Allowed rules still appear
+in the report.
 
-Two more results of this kind can appear in a search of your own bot. With
-`tts_word_timestamps=True`, Pipecat marks a reply complete once its last word starts, so
-a cut inside that word leaves it marked complete (M1 rule 5). A function call that is
-still running when the user speaks is cancelled, which is Pipecat's default
+A function call still running when the user speaks is cancelled, which is Pipecat's default
 (`cancel_on_interruption`). A write it had started still commits, the model is shown no
 result, and a model that books again makes a second booking unless the write carries an
 idempotency key (A2).
+
+## Q&A with an interruption
+
+The [Pipecat Q&A example](https://github.com/smartfox96/earful/tree/main/examples/pipecat_qa) retrieves an article, interrupts a
+three-sentence answer with a follow-up, and files a review ticket. The test checks the
+spoken prefix with M1 and the stop with L2. A targeted `Effect` stands in for the
+ticket service while the real tool validates the article and computes its key.
 
 ## Logs, settings and hangups
 
@@ -524,8 +542,10 @@ All case times are in seconds. `vad_start_secs` and `vad_stop_secs` set the scri
 VAD timing. `user_speech_timeout` and `user_turn_stop_timeout` configure Pipecat's
 turn-stop strategy and aggregator. `tts_ttfb` is the voice's time to first audio, and a
 reply waits it once: a reply is one utterance, also where Pipecat ends an audio context
-between two of its sentences because the model was slow. Set `tts_word_timestamps=True`
-to send word times alongside the stamped audio. A hangup cancels the pipeline. For a
+between two of its sentences because the model was slow. With `bot=`, the scripted voice
+sends word timestamps by default. With `entrypoint=`, it follows the application voice,
+or sends timestamps if Earful inserts the voice itself. Set `tts_word_timestamps=True`
+or `False` to override either mode. A hangup cancels the pipeline. For a
 real-clock control run, use `cross_check` with the same scenario.
 
 ## Unmodified entrypoints, realtime and context policy

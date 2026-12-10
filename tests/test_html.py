@@ -153,8 +153,14 @@ def test_both_ledgers_of_each_bundle_render_with_what_the_bundle_froze(directory
     kept = bundle.load(directory)
     framework = kept.manifest["framework"]
     assert "From a failure bundle" in doc.text
-    frozen = f"{kept.predicate} on {framework['name']} {framework['version']}"
+    label = {
+        "A2/rule": "Duplicate side effect",
+        "L2/rule b": "Spoke over user turn",
+        "L1/milestone 3": "No reply within time budget",
+    }[str(kept.predicate)]
+    frozen = f"{kept.predicate} ({label}) on {framework['name']} {framework['version']}"
     assert f"The bundle froze {frozen}" in doc.text
+    assert f"</b> ({label}): " in page
     assert "Reduction." in doc.text and "Windows." in doc.text
     assert "speech.position 0" in doc.text
     assert f"({which}): its hash matches the manifest" in doc.text
@@ -300,7 +306,11 @@ def test_a_failed_verdict_is_shown_with_its_finding_and_links_to_its_evidence():
     assert "A2, M2 failed." in doc.text
     assert "A2 One logical effect fail" in doc.text
     assert failed.summary in doc.text
-    assert "rule : 2 durable effects for 'book-table-1'; the scenario authorized 1" in doc.text
+    assert "<b>A2/rule</b> (Duplicate side effect): " in page
+    assert (
+        "rule (Duplicate side effect): 2 durable effects for 'book-table-1'; "
+        "the scenario authorized 1" in doc.text
+    )
     inside = doc.within[f"d{number}"]
     assert f"#v{number}" in inside and f"#f{number}-1" in inside
     assert failed.evidence == (20, 21, 51, 52)

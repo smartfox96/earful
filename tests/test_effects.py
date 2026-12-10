@@ -810,3 +810,69 @@ def test_a_tool_of_the_agent_handed_over_to_is_offered_only_after_the_handoff():
     result = run_case(case, require_valid=False)
     (why,) = result.invalid
     assert why.endswith("called 'book', which the agent does not offer; it offers ['transfer']")
+
+
+class _Tickets:
+    async def file(self, article: str, *, idempotency_key: str) -> str:
+        raise AssertionError("the real service was called")
+
+
+def test_effect_target_runs_livekit_tool_and_restores_the_service():
+    original = _Tickets.file
+
+    class Help(lk.Agent):
+        @lk.function_tool
+        async def flag(self, article: str) -> str:
+            """Flag an article."""
+            article = article.strip()
+            receipt = await _Tickets().file(article, idempotency_key=f"flag-{article}")
+            return f"Filed {receipt}."
+
+    built = Case(
+        "flag article",
+        lambda: Help(instructions="Help with articles."),
+        [UserSpeech(0.5, 1.5, "Flag the page please.")],
+        ScriptedModel()
+        .when(tool_returned(), say="Done.")
+        .otherwise(call=("flag", {"article": " a1 "})),
+        effects={
+            "flag": Effect(
+                "flag-doc", target=(_Tickets, "file"), key=lambda args: args["idempotency_key"]
+            )
+        },
+    )
+    result = run_case(built)
+    (requested,) = _of(result.ledger.events, "effect.requested")
+    (returned,) = _of(result.ledger.events, "tool.returned")
+    assert (requested["key"], requested["tool"], returned["output"]) == ("flag-a1", 1, "Filed R1.")
+    assert _Tickets.file is original
+
+
+@pytest.mark.parametrize("override", [None, lambda receipt, _: f"Overrode {receipt}"])
+def test_effect_run_body_mutates_livekit_state_after_the_write(override):
+    saved = []
+
+    class Help(lk.Agent):
+        @lk.function_tool
+        async def flag(self) -> str:
+            """Flag an article."""
+            saved.append("a1")
+            return "Flagged locally"
+
+    built = Case(
+        "flag locally",
+        lambda: Help(instructions="Help with articles."),
+        [UserSpeech(0.5, 1.5, "Flag the page please.")],
+        ScriptedModel().when(tool_returned(), say="Done.").otherwise(call="flag"),
+        effects={"flag": Effect("flag-doc", run_body=True, result=override)},
+    )
+    result = run_case(built)
+    assert saved == ["a1"]
+    assert _kinds(result.ledger.events, "tool.", "effect.") == [
+        "tool.called",
+        "effect.requested",
+        "effect.committed",
+        "tool.returned",
+    ]
+    (returned,) = _of(result.ledger.events, "tool.returned")
+    assert returned["output"] == ("Flagged locally" if override is None else "Overrode R1")

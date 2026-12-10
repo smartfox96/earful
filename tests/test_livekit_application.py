@@ -106,11 +106,12 @@ def test_a_case_that_declines_scripted_turns_is_refused(application):
 
 
 def test_a_realtime_provider_on_the_agent_or_case_is_refused_by_name(application, capsys):
-    with pytest.raises(ValueError, match="VoiceModel is a speech-to-speech model"):
+    refusal = r"VoiceModel is a speech-to-speech model.*use Case\(entrypoint="
+    with pytest.raises(ValueError, match=refusal):
         run(application.scenario(application.OwnModel, scripted_turns=True))
     case = application.scripted()
     case.session_kwargs["llm"] = application.VoiceModel()
-    with pytest.raises(ValueError, match="VoiceModel is a speech-to-speech model"):
+    with pytest.raises(ValueError, match=refusal):
         run(case)
     assert main(["init", "session_app:OwnModel"]) == OK
     generated = importlib.import_module("test_own_model")

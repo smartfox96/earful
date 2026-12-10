@@ -782,3 +782,163 @@ def test_pipecat_case_clock_allowances_round_trip_and_default_to_strict():
     from earful.pipecat.cases import reserve_table
 
     assert_case_clock_settings(scenario, reserve_table)
+
+
+class _Tickets:
+    @classmethod
+    async def file(cls, article: str, *, idempotency_key: str) -> str:
+        raise AssertionError("the real service was called")
+
+
+@pytest.mark.parametrize("run_body", [False, True])
+def test_effect_runs_the_pipecat_entrypoint_tool_body(run_body):
+    original = _Tickets.file
+    saved = []
+
+    async def entry(transport):
+        llm = OpenAILLMService(api_key="sk-test")
+
+        async def flag(params):
+            article = params.arguments["article"].strip()
+            saved.append(article)
+            receipt = (
+                "local"
+                if run_body
+                else await _Tickets.file(
+                    article,
+                    idempotency_key=f"flag-{article}",
+                )
+            )
+            await params.result_callback(f"Filed {receipt}.")
+
+        llm.register_function("flag", flag)
+        user, assistant = LLMContextAggregatorPair(LLMContext())
+        worker = PipelineWorker(
+            Pipeline([transport.input(), user, llm, transport.output(), assistant])
+        )
+        await WorkerRunner(handle_sigint=False).run(worker)
+
+    declared = (
+        pc.Effect("flag-doc", run_body=True, result=lambda receipt, _: f"Overrode {receipt}")
+        if run_body
+        else pc.Effect(
+            "flag-doc",
+            target=f"{__name__}:_Tickets.file",
+            key=lambda args: args["idempotency_key"],
+        )
+    )
+    result = pc.run(
+        pc.Case(
+            "flag article",
+            entrypoint=entry,
+            speeches=[pc.UserSpeech(0.5, 1.5, "Flag the page please.")],
+            policy=pc.ScriptedModel()
+            .when(pc.tool_returned(), say="Done.")
+            .otherwise(
+                call=("flag", {"article": " a1 "}),
+            ),
+            effects={"flag": declared},
+        )
+    )
+    assert saved == ["a1"]
+    (requested,) = [e["data"] for e in result.events if e["kind"] == "effect.requested"]
+    (returned,) = [e["data"] for e in result.events if e["kind"] == "tool.returned"]
+    assert requested["tool"] == returned["tool"] == 1
+    assert requested["key"] == (None if run_body else "flag-a1")
+    assert returned["output"] == ("Overrode R1" if run_body else "Filed R1.")
+    assert _Tickets.file == original
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_realtime_registration_tap_restores_prebuilt_tools(tracked):
+    from functools import wraps
+
+    from pipecat.services.llm_service import LLMService
+
+    from earful.pipecat import seams
+    from earful.scripted import patches
+
+    service = OpenAIRealtimeLLMService(api_key="sk-test")
+
+    async def original(params):
+        await params.result_callback("original")
+
+    async def introduced(params):
+        await params.result_callback("temporary")
+
+    def witness(handler, *, direct):
+        @wraps(handler)
+        async def wrapped(*args, **kwargs):
+            await handler(*args, **kwargs)
+
+        return wrapped
+
+    service.register_function("original", original, timeout_secs=7)
+    service.register_function("replaced", original)
+    with seams.tap_llm_registrations() as tap:
+        if tracked:
+            service.register_function("replaced", original)
+        with patches.scope():
+            tap.witness(service, None, witness, lambda: None)
+            service.unregister_function("original")
+            service.register_function("replaced", introduced)
+            service.register_function("temporary", introduced)
+            service.register_direct_function(introduced)
+            assert tap.names(service) == {"replaced", "temporary", "introduced"}
+            assert not service.has_function("original")
+        assert service.has_function("original") and service.has_function("replaced")
+        assert not service.has_function("temporary") and not service.has_function("introduced")
+        if tracked:
+            copied = LLMService()
+            tap.copy(service, copied)
+            assert copied.has_function("original") and not copied.has_function("temporary")
+
+    # The compatibility read sees the original handlers and options after the tap closes.
+    restored = tap.tools(service, None)
+    assert set(restored) == {"original", "replaced"}
+    assert restored["original"].options["timeout_secs"] == 7
+    assert restored["replaced"].handler is original
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_realtime_witnesses_tools_from_session_properties_lists(direct):
+    from pipecat.services.openai.realtime.events import SessionProperties
+
+    async def lookup(params):
+        """Look up the closing time."""
+        await params.result_callback("Nine.")
+
+    raw_tools = (
+        [lookup] if direct else [FunctionSchema("lookup", "Look up hours.", {}, [], handler=lookup)]
+    )
+    session = SessionProperties()
+    session.tools = raw_tools
+    held = []
+
+    async def run_bot(transport):
+        llm = OpenAIRealtimeLLMService(
+            api_key="sk-test",
+            settings=OpenAIRealtimeLLMService.Settings(session_properties=session),
+        )
+        held.append(llm.settings.session_properties)
+        assert isinstance(held[-1].tools, list)
+        user, assistant = LLMContextAggregatorPair(LLMContext())
+        worker = PipelineWorker(
+            Pipeline([transport.input(), user, llm, transport.output(), assistant])
+        )
+        await WorkerRunner(handle_sigint=False).run(worker)
+
+    result = pc.run(
+        pc.Case(
+            "realtime session tools",
+            entrypoint=run_bot,
+            speeches=[pc.UserSpeech(0.5, 1.5, "When do you close?")],
+            policy=pc.ScriptedModel()
+            .when(pc.tool_returned("lookup"), say="We close at nine.")
+            .otherwise(call="lookup"),
+        )
+    )
+    assert result.events[0]["data"]["scenario"]["witnessed_tools"] == ["lookup"]
+    assert [e["data"]["name"] for e in result.events if e["kind"] == "tool.called"] == ["lookup"]
+    assert [e["data"]["output"] for e in result.events if e["kind"] == "tool.returned"] == ["Nine."]
+    assert held[0].tools == raw_tools

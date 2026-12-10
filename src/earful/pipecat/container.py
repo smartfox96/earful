@@ -191,7 +191,6 @@ class _PassThrough(FrameProcessor):
 
 
 def describe_service(service: object) -> str:
-    """Short human-readable description of a substituted Pipecat service or analyzer."""
     cls_name = type(service).__name__
     model = seams.service_model(service)
     return f"{cls_name}({model})" if model else cls_name
@@ -199,10 +198,9 @@ def describe_service(service: object) -> str:
 
 def _walk_processors(root: FrameProcessor) -> Iterator[FrameProcessor]:
     for proc in root.processors:
-        if isinstance(proc, (PipelineSource, PipelineSink)):
-            continue
-        yield proc
-        yield from _walk_processors(proc)
+        if not isinstance(proc, (PipelineSource, PipelineSink)):
+            yield proc
+            yield from _walk_processors(proc)
 
 
 def _holder(root: FrameProcessor, member: FrameProcessor) -> FrameProcessor | None:
@@ -217,8 +215,7 @@ def _holder(root: FrameProcessor, member: FrameProcessor) -> FrameProcessor | No
 
 
 class _Substitution:
-    """Stands Earful's parties in for the application's services in its pipeline. Each
-    change either happens and is recorded for the header, or refuses the case."""
+    """Replace application services and record each substitution in the header."""
 
     def __init__(self, outer: Pipeline) -> None:
         self._outer = outer
@@ -233,53 +230,52 @@ class _Substitution:
             "where a Pipeline lists it, so it would run in place of Earful's"
         )
 
-    def replace(self, where: str, old: FrameProcessor, new: FrameProcessor) -> Replaced:
+    def replace(self, where: str, old: FrameProcessor, new: FrameProcessor) -> None:
         if not seams.replace_in_pipeline(self._outer, old, new):
             raise self._refuse(old)
-        return self.override(where, describe_service(old))
+        self.override(where, describe_service(old))
 
     def insert_after(self, anchor: FrameProcessor, new: FrameProcessor) -> None:
         if not seams.insert_after_in_pipeline(self._outer, anchor, new):
             raise self._refuse(anchor)
 
-    def override(self, where: str, what: str) -> Replaced:
-        done = Replaced(where, what)
-        self.replaced.append(done)
-        return done
+    def override(self, where: str, what: str) -> None:
+        self.replaced.append(Replaced(where, what))
 
 
 def _unique_services(services: Iterator[Any]) -> list[Any]:
-    seen_ids: set[int] = set()
-    unique = []
-    for service in services:
-        if id(service) not in seen_ids:
-            seen_ids.add(id(service))
-            unique.append(service)
-    return unique
+    return list({id(service): service for service in services}.values())
 
 
-def _stand_in_llm(subs: _Substitution, app_llm: LLMService, model: ScriptedLLM) -> None:
-    """The scripted model takes the application's place, functions, handlers and settings."""
-    seams.copy_llm_functions(app_llm, model)
+def _stand_in_llm(
+    subs: _Substitution,
+    app_llm: LLMService,
+    model: ScriptedLLM,
+    registrations: seams.Registrations,
+    context: LLMContext,
+) -> None:
+    registrations.copy(app_llm, model, context.tools)
     seams.copy_event_handlers(app_llm, model)
     subs.carried.update(seams.carry_llm_settings(app_llm, model))
     subs.replace("llm", app_llm, model)
     seams.forward_llm_methods(app_llm, model)
 
 
-def _stand_in_tts(subs: _Substitution, app_tts: TTSService, voice: StampedTTS, asked: bool) -> None:
-    """The scripted voice takes the application's place, and gives word times when the
-    application's voice does. ``asked``: the case asks for word times whatever it does."""
+def _stand_in_tts(
+    subs: _Substitution, app_tts: TTSService, voice: StampedTTS, asked: bool | None
+) -> None:
     for text_type, transform in seams.tts_text_transforms(app_tts):
         voice.add_text_transformer(transform, text_type)
     seams.copy_event_handlers(app_tts, voice)
     subs.replace("tts", app_tts, voice)
     seams.forward_tts_methods(app_tts, voice)
-    if seams.gives_word_times(app_tts):
+    app_gives = seams.gives_word_times(app_tts)
+    if app_gives and asked is not False:
         voice.give_word_times()
         subs.carried["tts.word_timestamps"] = True
-    elif asked:
-        subs.override("tts.word_timestamps", f"{describe_service(app_tts)} gives none")
+    elif asked is not None and asked != app_gives:
+        gives = "word times" if app_gives else "none"
+        subs.override("tts.word_timestamps", f"{describe_service(app_tts)} gives {gives}")
 
 
 @dataclass(frozen=True)
@@ -301,6 +297,7 @@ class VirtualizedPipeline:
 def virtualize_pipeline(
     worker: PipelineWorker,
     *,
+    registrations: seams.Registrations,
     user_input: ScriptedUser,
     stt: ScriptedSTT,
     model: ScriptedLLM,
@@ -309,12 +306,11 @@ def virtualize_pipeline(
     default_vad_start: float,
     default_vad_stop: float,
     default_speech_timeout: float = 0.6,
-    word_timestamps: bool = False,
+    word_timestamps: bool | None = None,
     ledger: Ledger | None = None,
     early_eou: dict[int, int] | None = None,
     late_eou: dict[int, int] | None = None,
 ) -> VirtualizedPipeline:
-    """Inspect ``worker``'s pipeline graph and substitute provider services in place."""
     outer = seams.worker_pipeline(worker)
     all_procs = list(_walk_processors(outer))
 
@@ -387,16 +383,18 @@ def virtualize_pipeline(
             subs.insert_after(user_input, stt)
 
         if app_llms:
-            _stand_in_llm(subs, app_llms[0], model)
+            _stand_in_llm(subs, app_llms[0], model, registrations, context)
         elif not any(p is model for p in all_procs):
             raise CaseRefused("entrypoint pipeline does not include an LLMService")
 
         if app_ttss:
             _stand_in_tts(subs, app_ttss[0], voice, word_timestamps)
-        elif not any(p is voice for p in all_procs):
-            subs.insert_after(model, voice)
+        else:
+            if word_timestamps is None:
+                voice.give_word_times()
+            if voice not in all_procs:
+                subs.insert_after(model, voice)
 
-    # The VAD timing the application set, on a VADProcessor or on the user aggregator.
     vad_start, vad_stop = default_vad_start, default_vad_stop
     found: list[tuple[Any, Any, Any]] = []
     for vad_proc in vad_procs:

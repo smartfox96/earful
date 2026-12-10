@@ -151,7 +151,9 @@ def test_a_socket_the_loop_waits_on_is_counted():
 
     line, left = run_virtual(main)
     assert line == b"found\n"
-    assert left == ["work left the virtual clock (file descriptors watched: 1)"]
+    count, detail = left
+    assert count == "work left the virtual clock (file descriptors watched: 1)"
+    assert "loop watched" in detail and 'target="myapp.services:Client.write"' in detail
 
 
 def test_a_descriptor_the_loop_waits_to_write_to_is_counted():
@@ -166,7 +168,10 @@ def test_a_descriptor_the_loop_waits_to_write_to_is_counted():
         far.close()
         return left_the_clock(loop)
 
-    assert run_virtual(main) == ["work left the virtual clock (file descriptors watched: 1)"]
+    count, detail = run_virtual(main)
+    assert count == "work left the virtual clock (file descriptors watched: 1)"
+    assert "loop watched" in detail and "test_clock.py:" in detail
+    assert 'target="myapp.services:Client.write"' in detail
 
 
 def test_a_child_process_started_through_a_shell_is_counted():
@@ -175,8 +180,8 @@ def test_a_child_process_started_through_a_shell_is_counted():
         code = await child.wait()  # nothing else is scheduled, so the loop waits for it
         return code, left_the_clock(asyncio.get_running_loop())
 
-    code, (left,) = run_virtual(main)
-    assert code == 0 and "child processes started: 1" in left
+    code, left = run_virtual(main)
+    assert code == 0 and "child processes started: 1" in left[0]
 
 
 def test_a_thread_started_without_threading_is_counted_once_and_a_thread_once():
@@ -189,7 +194,27 @@ def test_a_thread_started_without_threading_is_counted_once_and_a_thread_once():
         worker.join()
         return ran, left_the_clock(asyncio.get_running_loop())
 
-    assert run_virtual(main) == (True, ["work left the virtual clock (threads started: 2)"])
+    ran, (count, raw, thread) = run_virtual(main)
+    assert ran and count == "work left the virtual clock (threads started: 2)"
+    assert "Event.set" in raw
+    assert "<lambda>" in thread and "daemon=False" in thread
+
+
+def test_thread_guard_names_daemon_and_fix_when_it_is_not_ignored():
+    async def main():
+        def exporter():
+            return None
+
+        worker = threading.Thread(target=exporter, name="telemetry", daemon=True)
+        worker.start()
+        worker.join()
+        return left_the_clock(asyncio.get_running_loop())
+
+    count, detail = run_virtual(main)
+    assert count == "work left the virtual clock (threads started: 1)"
+    assert "thread 'telemetry'" in detail and "exporter (daemon=True)" in detail
+    assert "test_clock.py:" in detail and "Case(..., allow_daemon_threads=True)" in detail
+    assert run_virtual(main, ignore_daemon_threads=True) == []
 
 
 def test_work_handed_to_a_thread_pool_is_counted_as_before():
@@ -487,10 +512,31 @@ def test_caught_synchronous_socket_errors_still_leave_the_clock(monkeypatch):
         assert caught_url.value.reason.errno == errno.ENETUNREACH
         return left_the_clock(asyncio.get_running_loop())
 
-    assert run_virtual(main) == [
-        f"work left the virtual clock (synchronous socket connect to {host}:{p})"
-        for p in (port, port + 1)
-    ]
+    details = run_virtual(main)
+    assert len(details) == 2
+    for detail, target in zip(details, (port, port + 1)):
+        assert f"synchronous socket connect to {host}:{target}" in detail
+        assert "test_clock.py:" in detail and 'target="myapp.services:Client.write"' in detail
+
+
+def test_swallowed_telemetry_dns_reports_its_app_callsite_and_fix():
+    def export():
+        try:
+            socket.getaddrinfo("telemetry.example", 443)
+        except socket.gaierror as error:
+            return str(error)
+
+    async def main():
+        raised = export()
+        (recorded,) = left_the_clock(asyncio.get_running_loop())
+        assert raised is not None
+        assert raised.endswith(recorded.removeprefix("work left the virtual clock: "))
+        return recorded
+
+    shown = run_virtual(main)
+    assert "name lookup of telemetry.example (HTTPS)" in shown
+    assert "test_clock.py:" in shown and " in export)" in shown
+    assert "declare HttpRoute on Case" in shown and "disable the SDK's telemetry" in shown
 
 
 def test_inline_default_executor_preserves_time_entropy_context_and_socket_guard():

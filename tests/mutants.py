@@ -18,13 +18,6 @@ class Mutant:
 
 MUTANTS = [
     Mutant(
-        "pipecat: extension tools are exposed as application functions on newer releases",
-        "src/earful/pipecat/seams/services.py",
-        'return service_member(service, "_extension_tool_names")',
-        "return set()",
-        first="framework_owned_functions_are_excluded",
-    ),
-    Mutant(
         "init: an unsupported application class is diagnosed as a missing framework",
         "src/earful/_cli/ops.py",
         "        if named is not None:\n",
@@ -153,8 +146,8 @@ MUTANTS = [
     Mutant(
         "pipecat: a placeholder takes precedence over the advertised handler",
         "src/earful/pipecat/providers.py",
-        "and handler != self._explicit[tool.name]",
-        "and False",
+        "if name in self._explicit and handler != self._explicit[name]:",
+        "if False:",
         first="another_handler_is_refused",
     ),
     Mutant(
@@ -1908,8 +1901,8 @@ MUTANTS = [
     Mutant(
         "cli: a crash under the scenario's code is placed in the library that raised",
         "src/earful/_cli/common.py",
-        "        if not ours and not any(path.is_relative_to(home) for home in _INSTALLED):\n",
-        "        if not ours:\n",
+        '        if not frame.filename.startswith("<") and is_application_path(path):\n',
+        '        if not frame.filename.startswith("<"):\n',
         first="own_code_raises_during_a_run",
     ),
     Mutant(
@@ -2059,50 +2052,44 @@ MUTANTS = [
     ),
     Mutant(
         "search: a second fault takes the place of the first",
-        "src/earful/core/search/placer.py",
-        "            for two in faulted_versions(\n                one.case,\n                with_first,\n                fault_kinds,\n                wait_us,\n                after=one.nth,\n                delay_limit_us=self.delay_limit_us,\n                not_built=self.not_built,\n            ):\n",
-        "            for two in faulted_versions(\n                self.case,\n                with_first,\n                fault_kinds,\n                wait_us,\n                after=one.nth,\n                delay_limit_us=self.delay_limit_us,\n                not_built=self.not_built,\n            ):\n",
+        "src/earful/core/search/pairs.py",
+        "        for two in faulted_versions(\n            one.case,\n            with_first,\n            fault_kinds,\n            wait_us,\n            after=one.nth,\n            delay_limit_us=placer.delay_limit_us,\n            not_built=placer.not_built,\n        ):\n",
+        "        for two in faulted_versions(\n            placer.case,\n            with_first,\n            fault_kinds,\n            wait_us,\n            after=one.nth,\n            delay_limit_us=placer.delay_limit_us,\n            not_built=placer.not_built,\n        ):\n",
         first="test_pairs_put_faults_on_two_writes_and_move_speeches_under_each_fault",
     ),
     Mutant(
         "search: a second fault goes only on a write the case makes as given",
-        "src/earful/core/search/placer.py",
-        "            with_first = under.get(one.label, [])\n",
-        "            with_first = events\n",
+        "src/earful/core/search/pairs.py",
+        "        with_first = under.get(one.label, [])\n",
+        "        with_first = events\n",
         first="second_fault_goes_on_a_write_made_only_under_the_first",
     ),
     Mutant(
         "search: pairs do not move speeches under a fault",
-        "src/earful/core/search/placer.py",
-        (
-            "            if one.label in under:\n"
-            "                self.move_speeches(one.case, under[one.label], one.label)\n"
-        ),
-        (
-            "            if False:\n"
-            "                self.move_speeches(one.case, under[one.label], one.label)\n"
-        ),
+        "src/earful/core/search/pairs.py",
+        '        if one.label in under:\n            placer.move_speeches(one.case, under[one.label], one.label, mode="paired")\n',
+        '        if False:\n            placer.move_speeches(one.case, under[one.label], one.label, mode="paired")\n',
         first="test_pairs_put_faults_on_two_writes_and_move_speeches_under_each_fault",
     ),
     Mutant(
         "search: profiles are not seeded",
-        "src/earful/core/search/placer.py",
-        "        rng = Random(f\"{case['seed']}:{number}\")\n",
-        "        rng = Random()\n",
+        "src/earful/core/search/pairs.py",
+        "    rng = Random(f\"{case['seed']}:{number}\")\n",
+        "    rng = Random()\n",
         first="test_profiles_redraw_every_delay_from_the_seed_and_move_speeches_under_each",
     ),
     Mutant(
         "search: profiles ignore the case's seed",
-        "src/earful/core/search/placer.py",
-        "        rng = Random(f\"{case['seed']}:{number}\")\n",
-        '        rng = Random(f"{number}")\n',
+        "src/earful/core/search/pairs.py",
+        "    rng = Random(f\"{case['seed']}:{number}\")\n",
+        '    rng = Random(f"{number}")\n',
         first="test_profiles_redraw_every_delay_from_the_seed_and_move_speeches_under_each",
     ),
     Mutant(
         "search: speeches are not moved under a profile",
-        "src/earful/core/search/placer.py",
-        '                self.move_speeches(profile, produced, f"profile {number}")\n',
-        "                pass\n",
+        "src/earful/core/search/pairs.py",
+        '            placer.move_speeches(profile, produced, f"profile {number}")\n',
+        "            pass\n",
         first="test_profiles_redraw_every_delay_from_the_seed_and_move_speeches_under_each",
     ),
     Mutant(
@@ -2541,12 +2528,9 @@ MUTANTS = [
     ),
     Mutant(
         "search: the hangup is not moved under a fault",
-        "src/earful/core/search/placer.py",
-        (
-            "                self.move_speeches(one.case, under[one.label], one.label)\n"
-            "                self.move_hangup(one.case, under[one.label], one.label)\n"
-        ),
-        "                self.move_speeches(one.case, under[one.label], one.label)\n",
+        "src/earful/core/search/pairs.py",
+        '            placer.move_speeches(one.case, under[one.label], one.label, mode="paired")\n            placer.move_hangup(one.case, under[one.label], one.label, mode="paired")\n',
+        '            placer.move_speeches(one.case, under[one.label], one.label, mode="paired")\n',
         first="test_pairs_move_the_hangup_with_each_fault_in_place",
     ),
     Mutant(
@@ -2647,7 +2631,7 @@ MUTANTS = [
     Mutant(
         "clock: a thread started from the run is not counted",
         "src/earful/scripted/guards.py",
-        "            leaves(STARTED)\n        real(thread)\n",
+        "            leaves(STARTED, thread_escape(thread.name, target, daemon=thread.daemon))\n        real(thread)\n",
         "            pass\n        real(thread)\n",
         first="waits_on_work_in_real_time",
     ),
@@ -2682,7 +2666,7 @@ MUTANTS = [
     Mutant(
         "clock: a descriptor the loop writes to is not counted",
         "src/earful/scripted/clock.py",
-        "        self.leaves(_WATCHED)\n        return super()._add_writer",
+        "        self.leaves(_WATCHED, descriptor_escape(fd, callback))\n        return super()._add_writer",
         "        return super()._add_writer",
         first="waits_to_write_to",
     ),
@@ -3139,23 +3123,23 @@ MUTANTS = [
     # A stretched delay, paired with a speech or the hangup.
     Mutant(
         "search: speeches are not moved under a stretched delay",
-        "src/earful/core/search/placer.py",
-        "                self.move_speeches(longer, produced, label, coarse=True)\n",
-        "                pass\n",
+        "src/earful/core/search/pairs.py",
+        '            placer.move_speeches(longer, produced, label, coarse=True, mode="paired")\n',
+        "            pass\n",
         first="slow_write_and_a_speech",
     ),
     Mutant(
         "search: the hangup is not moved under a stretched delay",
-        "src/earful/core/search/placer.py",
-        "                self.move_hangup(longer, produced, label, coarse=True)\n",
-        "                pass\n",
+        "src/earful/core/search/pairs.py",
+        '            placer.move_hangup(longer, produced, label, coarse=True, mode="paired")\n',
+        "            pass\n",
         first="slow_write_and_a_hangup",
     ),
     Mutant(
         "search: a delay already as long as the stretch is paired",
-        "src/earful/core/search/placer.py",
-        "            if delay.value_us < to and longer is not None:\n",
-        "            if longer is not None:\n",
+        "src/earful/core/search/pairs.py",
+        "        if delay.value_us < to and longer is not None:\n",
+        "        if longer is not None:\n",
         first="shorter_than_the_stretch",
     ),
     Mutant(
@@ -3190,15 +3174,15 @@ MUTANTS = [
     Mutant(
         "witness: a tool with an effect runs its own body",
         "src/earful/livekit/tools.py",
-        "            if write is None or arguments is None:\n",
+        "            if write is None or arguments is None or write.target is not None:\n",
         "            if True:\n",
         first="nothing_of_earful or declares_its_own_effect",
     ),
     Mutant(
         "witness: the write is made for a call the tool cannot take",
         "src/earful/livekit/tools.py",
-        "            if write is None or arguments is None:\n",
-        "            if write is None:\n",
+        "            if write is None or arguments is None or write.target is not None:\n",
+        "            if write is None or write.target is not None:\n",
         first="cannot_take",
     ),
     Mutant(
@@ -3267,8 +3251,8 @@ MUTANTS = [
     Mutant(
         "effect: its latency is not the write's",
         "src/earful/core/backend.py",
-        "        receipt = await effect(self.intent, payload, key=key, latency=self.latency)\n",
-        "        receipt = await effect(self.intent, payload, key=key)\n",
+        "        return await effect(self.intent, payload, key=key, latency=self.latency)\n",
+        "        return await effect(self.intent, payload, key=key)\n",
         first="declared_latency",
     ),
     Mutant(
@@ -3724,8 +3708,8 @@ MUTANTS = [
     Mutant(
         "search: a search runs every case whatever its budget",
         "src/earful/core/search/placer.py",
-        "    dropped = {id(c) for c in fresh[plan.covered :]}\n",
-        "    dropped: set[int] = set()\n",
+        "    dropped = set(fresh[plan.covered :])\n",
+        "    dropped: set[str] = set()\n",
         first="stops_at_its_budget",
     ),
     Mutant(
@@ -3794,8 +3778,8 @@ MUTANTS = [
     Mutant(
         "search: what a search is about to run is said once it has run",
         "src/earful/core/search/placer.py",
-        '    if planned is not None:\n        planned(plan)\n    # The runs that read the boundaries are made whatever the budget: there is no search without.\n    dropped = {id(c) for c in fresh[plan.covered :]}\n    todo = [c for c in todo if id(c) not in dropped]\n    with runner.counting("cases"):\n        outcomes = runner.many([c.case for c in todo], placer.each)\n',
-        '    dropped = {id(c) for c in fresh[plan.covered :]}\n    todo = [c for c in todo if id(c) not in dropped]\n    with runner.counting("cases"):\n        outcomes = runner.many([c.case for c in todo], placer.each)\n    if planned is not None:\n        planned(plan)\n',
+        '    if planned is not None:\n        planned(plan)\n    dropped = set(fresh[plan.covered :])\n    todo = [c for key, c in candidates.items() if key not in dropped]\n    with runner.counting("cases"):\n        outcomes = runner.many([c.case for c in todo], placer.each)\n',
+        '    dropped = set(fresh[plan.covered :])\n    todo = [c for key, c in candidates.items() if key not in dropped]\n    with runner.counting("cases"):\n        outcomes = runner.many([c.case for c in todo], placer.each)\n    if planned is not None:\n        planned(plan)\n',
         first="says_what_it_is_about_to_run",
     ),
     Mutant(
@@ -4293,8 +4277,8 @@ MUTANTS = [
     Mutant(
         "html: a finding does not link to its events",
         "src/earful/core/html/sections.py",
-        '        findings += f"<li><b>{_e(f.rule)}</b>: {_e(f.detail)}{link}</li>"\n',
-        '        findings += f"<li><b>{_e(f.rule)}</b>: {_e(f.detail)}</li>"\n',
+        '        findings += f"<li><b>{_e(f.rule)}</b>{code}{label}: {_e(f.detail)}{link}</li>"\n',
+        '        findings += f"<li><b>{_e(f.rule)}</b>{code}{label}: {_e(f.detail)}</li>"\n',
         first="links_to_its_evidence",
     ),
     Mutant(
@@ -4730,15 +4714,15 @@ MUTANTS = [
     Mutant(
         "pipecat: a tool the context advertises is not witnessed",
         "src/earful/pipecat/tools.py",
-        "        seams.sync_handlers(service, advertised)\n",
-        "        pass\n",
+        "        for schema in seams.schema_handlers(tools):\n",
+        "        for schema in ():\n",
         first="witnesses_a_tool_however_it_is_registered",
     ),
     Mutant(
         "pipecat: a direct function is not witnessed",
         "src/earful/pipecat/tools.py",
-        '            patches.wrap(item.handler, "function", lambda fn: witness.wrap(fn, direct=True))\n',
-        "            pass\n",
+        "        for wrapper in tools.direct_functions:\n",
+        "        for wrapper in ():\n",
         first="witnesses_a_tool_however_it_is_registered",
     ),
     Mutant(
@@ -5157,8 +5141,8 @@ MUTANTS = [
     Mutant(
         "pipecat: the bot runs the function body despite its declared effect",
         "src/earful/pipecat/tools.py",
-        "            declared = self._effects.get(params.function_name)\n",
-        "            declared = None\n",
+        "        declared = self._effects.get(params.function_name)\n",
+        "        declared = None\n",
         first="pipecat_booking_effect_is_linked",
     ),
     Mutant(
@@ -5622,7 +5606,7 @@ MUTANTS = [
     Mutant(
         "search: a run made to find where to put things that cannot be judged is not noted",
         "src/earful/core/search/placer.py",
-        "            if ledger is None:\n                self.unread.setdefault(",
+        '            if mode != "speculative" or outcome.error is not None:\n                self.unread.setdefault(',
         "            if False:\n                self.unread.setdefault(",
         first="find_where_to_put",
     ),
@@ -5884,13 +5868,6 @@ MUTANTS = [
         "        if self.listed is not None and not self._allow_dynamic_tools:\n",
         "        if False:\n",
         first="registered_after_bot",
-    ),
-    Mutant(
-        "pipecat: a private name is read only when it is used",
-        "src/earful/pipecat/worker.py",
-        "    seams.check_service(model)\n",
-        "",
-        first="private_name_elsewhere",
     ),
     Mutant(
         "view: the starting history is left in a model's context",
@@ -7685,8 +7662,8 @@ MUTANTS = [
     Mutant(
         "pipecat/container: _walk_processors reverse isinstance(proc, (PipelineSource, PipelineSink))",
         "src/earful/pipecat/container.py",
+        "        if not isinstance(proc, (PipelineSource, PipelineSink)):\n",
         "        if isinstance(proc, (PipelineSource, PipelineSink)):\n",
-        "        if not (isinstance(proc, (PipelineSource, PipelineSink))):\n",
         first="realtime_llm_service_runs_in_memory_and_records_substitution",
     ),
     Mutant(
@@ -7862,7 +7839,7 @@ MUTANTS = [
         "src/earful/pipecat/providers.py",
         "            await self.push_frame(frame, direction)\n",
         "            pass\n",
-        first="pipecat_a_function_registered_after_bot_returns_is_refused",
+        first="pipecat_scripted_model_forwards_non_context_frames",
     ),
     Mutant(
         "pipecat/providers: ScriptedLLM.process_frame omit self.push_frame(start)",
@@ -7897,7 +7874,7 @@ MUTANTS = [
         "src/earful/pipecat/providers.py",
         '        self._ledger.append(\n            "llm",\n            "llm.request",\n            call=call,\n            handle=None,\n            step=None,\n            agent=None,\n            items=items,\n            **extra,\n        )\n',
         "        pass\n",
-        first="pipecat_a_function_registered_after_bot_returns_is_refused",
+        first="pipecat_scripted_model_records_the_request",
     ),
     Mutant(
         "pipecat/providers: ScriptedLLM._generate omit self._errors.append(f'call {call}: {wrong}')",
@@ -7918,7 +7895,7 @@ MUTANTS = [
         "src/earful/pipecat/providers.py",
         "        if self.listed is not None and not self._allow_dynamic_tools:\n",
         "        if not (self.listed is not None and (not self._allow_dynamic_tools)):\n",
-        first="pipecat_a_function_registered_after_bot_returns_is_refused",
+        first="pipecat_a_function_registered_after_bot_returns",
     ),
     Mutant(
         "pipecat/realtime: _InMemoryRealtimeWebSocket.push_server_event omit self.received_messages.append(payload)",
@@ -8089,20 +8066,6 @@ MUTANTS = [
         first="tool_expects_reply_and_cancelled_async_payload_seams",
     ),
     Mutant(
-        "pipecat/seams/services: copy_llm_functions reverse name in src_cancel",
-        "src/earful/pipecat/seams/services.py",
-        "        if name not in cancel:\n",
-        "        if name in cancel:\n",
-        first="llm_service_private_function_registry_and_extensions",
-    ),
-    Mutant(
-        "pipecat/seams/services: wrap_tool_registration reverse callable(orig_unreg)",
-        "src/earful/pipecat/seams/services.py",
-        "        if callable(getattr(service, name, None)):\n",
-        "        if not callable(getattr(service, name, None)):\n",
-        first="service_forwarding_and_tool_registration",
-    ),
-    Mutant(
         "pipecat/seams/services: teardown_realtime_websocket reverse ws is not None",
         "src/earful/pipecat/seams/services.py",
         "    if ws is not None:\n",
@@ -8124,18 +8087,11 @@ MUTANTS = [
         first="service_schema_and_frame_members",
     ),
     Mutant(
-        "pipecat/seams/services: cancel_tools reverse hasattr(service, '_extension_tool_names')",
-        "src/earful/pipecat/seams/services.py",
-        '    if hasattr(service, "_extension_tool_names"):  # 1.17 moved cancellation into extensions\n',
-        "    if not (hasattr(service, '_extension_tool_names')):  # 1.17 moved cancellation into extensions\n",
-        first="pipecat_framework_owned_functions_are_excluded_on_both_supported_minors",
-    ),
-    Mutant(
         "pipecat/user: ScriptedUser.process_frame omit self.push_frame(frame, direction)",
         "src/earful/pipecat/user.py",
         "        await self.push_frame(frame, direction)\n",
         "        pass\n",
-        first="pipecat_a_function_registered_after_bot_returns_is_refused",
+        first="pipecat_scripted_user_forwards_pipeline_frames",
     ),
     Mutant(
         "pipecat/user: ScriptedUser._script omit self._ledger.append('world', 'provider.fault_injected', of=of, nth=nth, us=us)",
@@ -8156,14 +8112,14 @@ MUTANTS = [
         "src/earful/pipecat/user.py",
         "                    await self.push_frame(\n                        VADUserStartedSpeakingFrame(\n                            start_secs=self._start_secs, timestamp=time.time()\n                        )\n                    )\n",
         "                    pass\n",
-        first="pipecat_a_function_registered_after_bot_returns_is_refused",
+        first="pipecat_scripted_user_pushes_vad_start_and_stop",
     ),
     Mutant(
         "pipecat/user: ScriptedUser._script omit self.push_frame(VADUserStoppedSpeakingFrame(stop_secs=self._stop_secs,…",
         "src/earful/pipecat/user.py",
         "                    await self.push_frame(\n                        VADUserStoppedSpeakingFrame(\n                            stop_secs=self._stop_secs, timestamp=time.time()\n                        )\n                    )\n",
         "                    pass\n",
-        first="pipecat_a_function_registered_after_bot_returns_is_refused",
+        first="pipecat_scripted_user_pushes_vad_start_and_stop",
     ),
     Mutant(
         "pipecat/user: ScriptedSTT.process_frame omit self._mutes.append((now_us(), frame.mute))",
@@ -9090,13 +9046,6 @@ MUTANTS = [
         first="every_exported_seam_function_is_exercised_here",
     ),
     Mutant(
-        "pipecat seams: wrap_tool_registration is omitted from the exported surface",
-        "src/earful/pipecat/seams/__init__.py",
-        '    "wrap_tool_registration",\n',
-        "",
-        first="every_exported_seam_function_is_exercised_here",
-    ),
-    Mutant(
         "livekit harness: the requested seed is discarded",
         "src/earful/livekit/harness.py",
         "        seed,\n        drain=case,",
@@ -9183,8 +9132,8 @@ MUTANTS = [
     Mutant(
         "caught socket errors lose the destination",
         "src/earful/scripted/socket_guard.py",
-        '        detail = f"synchronous socket connect to {target}"\n        on_violation(detail)\n',
-        '        detail = f"synchronous socket connect to {target}"\n',
+        '        detail = socket_escape(f"synchronous socket connect to {target}", port)\n        on_violation(detail)\n',
+        '        detail = socket_escape(f"synchronous socket connect to {target}", port)\n',
         first="caught_synchronous_socket_errors",
     ),
     Mutant(
@@ -9382,5 +9331,215 @@ MUTANTS = [
         'write(name + ".b", b.run({**example, "scenario": b.name}))',
         "pass",
         first="failed_comparisons_save",
+    ),
+    Mutant(
+        "pipecat: the public registration tap drops new handlers",
+        "src/earful/pipecat/seams/registrations.py",
+        "                tools[name] = _Registration(name, original, direct, kwargs)\n",
+        "",
+        first="llm_service_registration_tap_and_extensions",
+    ),
+    Mutant(
+        "pipecat: the adapter's built-in tools are exposed to Earful",
+        "src/earful/pipecat/seams/registrations.py",
+        "            if item.name not in builtin_tool_names(source):\n",
+        "            if True:\n",
+        first="witnesses_registered_tools_through_a_public_service_view",
+    ),
+    Mutant(
+        "pipecat: a default bot voice has no word times",
+        "src/earful/pipecat/case.py",
+        "        return case.entrypoint is None\n",
+        "        return False\n",
+        first="case_settings_and_delays_survive_serialization",
+    ),
+    Mutant(
+        "pipecat: entrypoint voices never carry word times",
+        "src/earful/pipecat/container.py",
+        "    if app_gives and asked is not False:\n",
+        "    if app_gives and asked is True:\n",
+        first="voice_that_gives_word_times_is_followed",
+    ),
+    Mutant(
+        "pipecat: disabling word times is ignored",
+        "src/earful/pipecat/container.py",
+        "    if app_gives and asked is not False:\n",
+        "    if app_gives:\n",
+        first="disabling_word_times_over_a_voice_with_them_is_named",
+    ),
+    Mutant(
+        "effect: the run does not install declared targets",
+        "src/earful/scripted/kernel/run.py",
+        "            install_effect_targets(case.effects)\n",
+        "",
+        first="effect_target_runs_livekit_tool or effect_runs_the_pipecat_entrypoint",
+    ),
+    Mutant(
+        "livekit: effect run_body still skips the body",
+        "src/earful/livekit/tools.py",
+        "            elif write.run_body:\n",
+        "            elif False:\n",
+        first="effect_run_body_mutates_livekit_state",
+    ),
+    Mutant(
+        "pipecat: effect run_body still skips the body",
+        "src/earful/pipecat/tools.py",
+        "            elif declared.run_body:\n",
+        "            elif False:\n",
+        first="effect_runs_the_pipecat_entrypoint_tool_body",
+    ),
+    Mutant(
+        "search: control transitions skip the sub-frame offsets",
+        "src/earful/core/search/space.py",
+        "OFFSETS_US = (-10_000, -2_000, 0, 2_000, 10_000)\n",
+        "OFFSETS_US = (-10_000, 0, 10_000)\n",
+        first="default_offsets_find_and_shrink or every_candidate_puts_a_handle",
+    ),
+    Mutant(
+        "search: standard word ends use all five offsets",
+        "src/earful/core/search/space.py",
+        "            for offset in WORD_OFFSETS_US if at_word_end else offsets:\n",
+        "            for offset in offsets:\n",
+        first="word_ends_keep_three_default_offsets",
+    ),
+    Mutant(
+        "search: pairs skip two boundary moves",
+        "src/earful/core/search/pairs.py",
+        "        _boundary_pairs(placer, clean_events, base_clean)\n",
+        "        pass\n",
+        first="boundary_pairs_move",
+    ),
+    Mutant(
+        "search: thorough does not enable pairs",
+        "src/earful/core/search/placer.py",
+        '    if pairs or preset == "thorough":\n',
+        "    if pairs:\n",
+        first="boundary_pairs_move_both",
+    ),
+    Mutant(
+        "search: invalid speculative boundary moves count as unreadable",
+        "src/earful/core/search/placer.py",
+        '            if mode != "speculative" or outcome.error is not None:\n',
+        "            if True:\n",
+        first="invalid_first_boundary_moves",
+    ),
+    Mutant(
+        "search: first boundary moves are read but never judged",
+        "src/earful/core/search/pairs.py",
+        "    for move in moves:\n        placer.keep(move)\n",
+        "",
+        first="invalid_first_boundary_moves",
+    ),
+    Mutant(
+        "search: pair planning ignores the run budget",
+        "src/earful/core/search/placer.py",
+        '        if mode != "required" and self.max_runs is not None:\n',
+        "        if False:\n",
+        first="pair_planning_counts_its_reads",
+    ),
+    Mutant(
+        "pipecat: the live registration map doubles as the restore snapshot",
+        "src/earful/pipecat/seams/registrations.py",
+        "        self.records[service] = initial.copy()\n        self.listeners[service] = (wrap, changed)\n",
+        "        self.records[service] = initial\n        self.listeners[service] = (wrap, changed)\n",
+        first="registration_tap_restores_prebuilt_tools",
+    ),
+    Mutant(
+        "cli: stretch is refused when thorough enables pairs",
+        "src/earful/_cli/commands.py",
+        '    if args.stretch_ms is not None and not (args.pairs or args.preset == "thorough"):\n',
+        "    if args.stretch_ms is not None and not args.pairs:\n",
+        first="thorough_search_accepts_stretch_ms",
+    ),
+    Mutant(
+        "pipecat: realtime session properties bypass tool list normalization",
+        "src/earful/pipecat/realtime.py",
+        "normalize_tool_list(self.service.settings.session_properties)",
+        "self.service.settings.session_properties.tools",
+        first="realtime_witnesses_tools_from_session_properties_lists",
+    ),
+    Mutant(
+        "checker labels: the duplicate-side-effect label is missing",
+        "src/earful/core/checker/labels.py",
+        '    "A2/rule": "Duplicate side effect",\n',
+        "",
+        first="every_checker_rule_and_loss_has_a_failure_label",
+    ),
+    Mutant(
+        "checker labels: a contract result has only its ID",
+        "src/earful/core/checker/report.py",
+        'out.append(f"{name}  {result.outcome:<13}  {contract_title(name)}".rstrip())',
+        'out.append(f"{name}  {result.outcome}")',
+        first="check_prints_each_contract",
+    ),
+    Mutant(
+        "checker labels: a kept replay has only the predicate ID",
+        "src/earful/_cli/commands.py",
+        "{labeled(kept.predicate)}, kept on",
+        "{kept.predicate}, kept on",
+        first="replay_of_a_committed_bundle_says",
+    ),
+    Mutant(
+        "checker labels: the HTML report hides the finding label",
+        "src/earful/core/html/sections.py",
+        "</b>{code}{label}: {_e(f.detail)}{link}",
+        "</b>{code}: {_e(f.detail)}{link}",
+        first="both_ledgers_of_each_bundle_render",
+    ),
+    Mutant(
+        "checker labels: a search heading omits the failure label",
+        "src/earful/core/search/describe.py",
+        '            + (f"  — {label}" if label else "")\n',
+        "",
+        first="rule_the_case_breaks_as_given_is_found",
+    ),
+    Mutant(
+        "escape hints: swallowed DNS errors lose the saved diagnosis",
+        "src/earful/scripted/socket_guard.py",
+        '        detail = socket_escape(f"name lookup of {host}", port)\n        on_violation(detail)\n',
+        '        detail = socket_escape(f"name lookup of {host}", port)\n',
+        first="swallowed_telemetry_dns",
+    ),
+    Mutant(
+        "escape hints: a durable unmatched request gets a read-only route",
+        "src/earful/scripted/escape_hints.py",
+        "    if telemetry or not (write or method in _WRITE_METHODS):\n",
+        "    if True:\n",
+        first="unmatched_http_names_the_caller",
+    ),
+    Mutant(
+        "escape hints: the caller source location is omitted",
+        "src/earful/scripted/escape_hints.py",
+        "    where = site or app_callsite()\n",
+        "    where = None\n",
+        first="thread_guard_names_daemon",
+    ),
+    Mutant(
+        "escape hints: sync HTTP drops its route and effect suggestions",
+        "src/earful/scripted/http_httpcore.py",
+        "sync_http(detail, client, request.method, str(request.url))",
+        "detail",
+        first="sync_http_names_the_caller",
+    ),
+    Mutant(
+        "checker labels: only built-in contracts have titles",
+        "src/earful/core/checker/labels.py",
+        '    return {"expect": "Custom expectations", "METAMORPHIC": "Metamorphic relations"}.get(name, "")\n',
+        '    return ""\n',
+        first="report_lines_label_custom or search_labels_custom",
+    ),
+    Mutant(
+        "search labels: long contract names touch a five-digit count",
+        "src/earful/core/search/describe.py",
+        "            column = max(4, len(contract) + 1)\n",
+        "            column = 4\n",
+        first="search_labels_custom",
+    ),
+    Mutant(
+        "livekit: an MCP server refusal recommends the entrypoint",
+        "src/earful/livekit/options.py",
+        '_PROVIDERS = {"stt", "vad", "llm", "tts", "turn_detection"}\n',
+        '_PROVIDERS = {"stt", "vad", "llm", "tts", "mcp_servers", "turn_detection"}\n',
+        first="mcp_servers_session_option",
     ),
 ]

@@ -339,7 +339,7 @@ def _realtime_without_recognizer(ends):
 REFUSED = {
     "a speech-to-speech pipeline": (
         _realtime_without_recognizer,
-        "AppVoice is a speech-to-speech model",
+        r"AppVoice is a speech-to-speech model.*use Case\(entrypoint=",
     ),
     "an end left out": (lambda ends: around()(ends)[1:], "hold ends.input once"),
     "an end inside another processor": (_outside_the_top_level, "hold ends.tts once"),

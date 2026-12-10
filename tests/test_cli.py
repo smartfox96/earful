@@ -37,13 +37,17 @@ def test_check_prints_each_contract_and_exits_0_when_nothing_broke(capsys):
     assert status == OK
     title, scope, *verdicts = out.splitlines()
     assert title == f"== {CLEAN.name}" and "silence-based turn detection" in scope
-    assert verdicts[:2] == ["   A1  not_exercised", "   A2  pass"]
+    assert verdicts[:2] == [
+        "   A1  not_exercised  Retired intent",
+        "   A2  pass           One logical effect",
+    ]
 
 
 def test_check_exits_1_when_a_rule_broke_and_says_which(capsys):
     status, out, _ = earful(capsys, "check", CLEAN, BOOKED_TWICE)
     assert status == BROKEN
-    assert "A2  fail" in out and "the scenario authorized 1" in out
+    assert "A2  fail           One logical effect" in out
+    assert "rule (Duplicate side effect):" in out and "the scenario authorized 1" in out
     assert out.count("== ") == 2
 
 
@@ -268,3 +272,34 @@ def test_a_ledger_written_in_utf_8_is_read(capsys, tmp_path, mark):
     written.write_text(mark + text, encoding="utf-8")
     status, _, err = earful(capsys, "check", written)
     assert status != REFUSED, err
+
+
+def test_thorough_search_accepts_stretch_ms(capsys, monkeypatch):
+    from types import SimpleNamespace
+
+    from test_search import BOOK, WINDOW, a_case, answers
+
+    from earful._cli import commands
+    from earful.core.search import explore
+
+    author = a_case(BOOK, WINDOW)
+    seen = []
+
+    def search(source, **options):
+        seen.append((source, options["preset"], options["stretch_us"]))
+        return explore(
+            source,
+            answers(lambda case: False),
+            preset=options["preset"],
+            stretch_us=options["stretch_us"],
+            variables=(),
+            faults=[],
+        )
+
+    monkeypatch.setattr(commands, "_scenario", lambda _: (SimpleNamespace(explore=search), author))
+    flags = ("search", "test:booking", "--stretch-ms", 2000, "--workers", 0)
+    status, _, err = earful(capsys, *flags)
+    assert status == REFUSED and "--stretch-ms needs --pairs or --thorough" in err
+    status, _, _ = earful(capsys, *flags, "--thorough")
+    assert status == OK
+    assert seen == [(author, "thorough", 2_000_000)]

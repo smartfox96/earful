@@ -1,5 +1,7 @@
 # A cough silences the reply to a tool call
 
+[Live timeline](https://smartfox96.github.io/earful/pipecat-5823.html)
+
 A caller asks for a table, then coughs while the reservation is in progress. The
 backend commits the booking once. The caller never hears whether it succeeded.
 A tool result can arrive while Pipecat is tracking user speech and leave the model

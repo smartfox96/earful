@@ -22,7 +22,11 @@ PAGE = (ROOT / "docs" / "pipecat.md").read_text()
 AS_SHIPPED = "await reservations.create(party_size)"
 FIXED = 'await reservations.create(party_size, idempotency_key=f"table-for-{party_size}")'
 SEARCHED = "earful.explore(booking).assert_contracts()"
-ALLOWED = 'earful.explore(booking).assert_contracts(allow=["M2/rule d", "M1/rule 2"])'
+ALLOWED = (
+    "earful.explore(booking).assert_contracts(\n"
+    '        allow=["M2/rule d", "M1/rule 2", "M1/rule 4", "M1/rule 5"],\n'
+    "    )"
+)
 
 pytestmark = pytest.mark.slow
 
@@ -50,9 +54,9 @@ def test_pipecat_as_shipped_the_conversation_passes_and_the_search_finds_a_secon
     result.stdout.fnmatch_lines(
         [
             "*ContractFailure: booking on pipecat-ai *contract rule(s) broken*",
-            "*A2/rule  in *",
+            "*A2/rule  in *  — Duplicate side effect",
             "*2 durable effects for 'book-table'; the scenario authorized 1*",
-            "search 1 (booking) breaks A2/rule: backend.timeout 1*",
+            "search 1 (booking) breaks A2/rule (Duplicate side effect): backend.timeout 1*",
         ]
     )
     kept = example.path / ".earful" / "test_booking.py-test_every_timing_and_fault_near_it"
@@ -79,6 +83,8 @@ def test_pipecat_with_a_key_sent_the_second_booking_is_gone_and_the_page_ends_gr
     assert set(re.findall(r"^E\s+([ALM]\d/rule(?: \w)?)  in ", said, re.MULTILINE)) == {
         "M2/rule d",
         "M1/rule 2",
+        "M1/rule 4",
+        "M1/rule 5",
     }
     _change(example.path / "test_booking.py", SEARCHED, ALLOWED)
     run(example).assert_outcomes(passed=2)
@@ -151,3 +157,10 @@ def test_each_pipecat_case_page_runs_its_commands_on_the_named_release(monkeypat
                 assert status == (BROKEN if command == "check" else OK), output
     if installed in {"1.16.0", "1.17.0"}:
         assert {"replay", "crosscheck"} <= ran
+
+
+def test_the_pipecat_qa_example_runs_the_conversation_and_search(pytester):
+    qa = EXAMPLE.with_name("pipecat_qa")
+    for name in ("bot.py", "test_qa.py"):
+        shutil.copy(qa / name, pytester.path / name)
+    run(pytester).assert_outcomes(passed=2)

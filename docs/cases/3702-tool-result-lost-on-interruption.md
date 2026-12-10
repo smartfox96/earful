@@ -1,5 +1,7 @@
 # livekit/agents#3702: a tool result is lost when the reply is interrupted
 
+[Live timeline](https://smartfox96.github.io/earful/livekit-3702.html)
+
 Upstream issue: [livekit/agents#3702](https://github.com/livekit/agents/issues/3702),
 "Tool Call Results Lost During User Interruption Leading to Duplicate Executions".
 Upstream fix: [PR #6349](https://github.com/livekit/agents/pull/6349), "preserve

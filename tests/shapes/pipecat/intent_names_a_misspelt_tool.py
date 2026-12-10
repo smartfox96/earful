@@ -1,0 +1,19 @@
+"""A scenario whose intent names a tool the agent does not have, its name misspelt."""
+
+from __future__ import annotations
+
+import dataclasses
+
+from earful.pipecat import Case, Intent
+from shapes.corpus import refused
+from shapes.pipecat import books_outside_the_backend as booking
+
+
+def case() -> Case:
+    intent = Intent("book", tools=("boook",))
+    return dataclasses.replace(
+        booking.case(), name="intent_names_a_misspelt_tool", intents=[intent]
+    )
+
+
+SHOULD = refused("boook")

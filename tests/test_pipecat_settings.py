@@ -142,6 +142,12 @@ def test_asking_for_word_times_over_a_voice_without_them_is_named():
     assert header["providers"]["tts"]["word_timestamps"] is True
 
 
+def test_disabling_word_times_over_a_voice_with_them_is_named():
+    header = _header(_run(_entrypoint(Voice(push_text_frames=False)), tts_word_timestamps=False))
+    assert header["substituted"]["tts.word_timestamps"] == "Voice(v) gives word times"
+    assert header["providers"]["tts"]["word_timestamps"] is False
+
+
 SHOWN = {
     "a service inside a ServiceSwitcher, LLMSwitcher or ParallelPipeline": (
         test_a_service_inside_a_switcher_refuses_the_case_naming_the_switcher
@@ -155,6 +161,9 @@ SHOWN = {
     "PipelineWorker idle_timeout_secs": test_the_workers_idle_timeout_is_carried_over,
     "a voice that gives word times (push_text_frames=False)": (
         test_a_voice_that_gives_word_times_is_followed
+    ),
+    "Case(tts_word_timestamps=False) over a voice that gives them": (
+        test_disabling_word_times_over_a_voice_with_them_is_named
     ),
     "Case(tts_word_timestamps=True) over a voice that gives none": (
         test_asking_for_word_times_over_a_voice_without_them_is_named

@@ -11,6 +11,9 @@ from livekit.agents.utils import is_given
 
 from . import seams
 
+_USE_ENTRYPOINT = "use Case(entrypoint=...) to virtualize providers in place"
+_PROVIDERS = {"stt", "vad", "llm", "tts", "turn_detection"}
+
 
 def realtime_provider_refusal(provider: object) -> str:
     if seams.is_realtime_model(provider):
@@ -129,17 +132,21 @@ def refuse_session_kwargs(given: Mapping[str, Any]) -> None:
     """Raise ``ValueError`` in one line for the first option Earful does not pass as it is."""
     for name in sorted(given):
         if name == "llm" and (reason := realtime_provider_refusal(given[name])):
-            raise ValueError(f"session_kwargs {name!r}: {reason}")
+            raise ValueError(f"session_kwargs {name!r}: {reason} {_USE_ENTRYPOINT}")
         if name == "turn_handling":
             raise ValueError(
                 "session_kwargs may not set 'turn_handling': Case exposes endpointing delays, "
                 "interruption duration, timeout, allow_interruptions and preemptive_generation; "
-                "turn models and minimum word counts are unsupported"
+                f"turn models and minimum word counts are unsupported. {_USE_ENTRYPOINT}"
             )
         if name in FROM_CASE:
-            raise ValueError(f"session_kwargs may not set {name!r}: use Case.{FROM_CASE[name]}")
+            next_step = f". {_USE_ENTRYPOINT}" if name in _PROVIDERS else ""
+            raise ValueError(
+                f"session_kwargs may not set {name!r}: use Case.{FROM_CASE[name]}{next_step}"
+            )
         if name in REFUSED:
-            raise ValueError(f"session_kwargs {name!r} {REFUSED[name]}")
+            next_step = f". {_USE_ENTRYPOINT}" if name in _PROVIDERS else ""
+            raise ValueError(f"session_kwargs {name!r} {REFUSED[name]}{next_step}")
         passed = sorted(PASSED.keys() & session_options())
         if name not in passed:
             raise ValueError(
@@ -167,9 +174,12 @@ def agent_refusal(
             continue
         value = seams.agent_option(agent, option)
         if _sets(option, value):
+            next_step = f" {_USE_ENTRYPOINT}" if not entrypoint and option in _PROVIDERS else ""
             if option == "llm" and (reason := realtime_provider_refusal(value)):
-                return f"{name} sets its own llm: {reason}"
-            return f"{name} sets its own {option}, which {why}"
+                return f"{name} sets its own llm: {reason}{next_step}"
+            return f"{name} sets its own {option}, which {why}" + (
+                f".{next_step}" if next_step else ""
+            )
     if entrypoint:
         return None
     held: Mapping[str, Any] = session.options.turn_handling
@@ -178,7 +188,7 @@ def agent_refusal(
             if value not in _DEFAULT_TURNS:
                 return (
                     f"{name} sets turn_detection={value!r}: Earful scripts the VAD, and runs "
-                    "only the framework's default on it (None or 'vad')"
+                    f"only the framework's default on it (None or 'vad'). {_USE_ENTRYPOINT}"
                 )
             continue
         if not isinstance(value, Mapping):

@@ -53,10 +53,9 @@ there the extra installs Earful alone. `earful.pipecat` warns once when it is im
 a release inside the range that is absent from the table, and refuses to import on a release outside the range.
 
 The adapter uses Pipecat's VAD turn-start and speech-timeout turn-stop strategies.
-The scripted model reads `LLMService._functions` and `_sync_registered_tool_handlers`.
-It excludes framework-owned functions through `_cancel_tool_names` on 1.16 and
-`_extension_tool_names` on 1.17. The run, report and kept bundle identify an untested
-installed release.
+The scripted model observes public tool registrations and the handlers advertised in
+`ToolsSchema`. It excludes framework-owned functions through the model adapter’s
+`builtin_tools`. The run, report and kept bundle identify an untested installed release.
 [Writing a Pipecat scenario](pipecat.md)
 
 ## The options Earful models on LiveKit

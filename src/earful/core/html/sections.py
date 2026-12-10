@@ -4,6 +4,7 @@ import contextlib
 from typing import Any
 
 from ..checker import FAIL, NOT_EXERCISED, PASS, UNOBSERVABLE, Report, Verdict
+from ..checker.labels import label_of
 from ..temporal import Expectation
 from .assembly import _Timeline
 from .model import (
@@ -143,6 +144,8 @@ def _frozen_expectation(manifest: dict[str, Any]) -> Expectation | None:
 
 def _bundle(manifest: dict[str, Any], digest: str) -> str:
     predicate = _dict(manifest, "predicate")
+    rule = f"{_str(predicate, 'contract', '?')}/{_str(predicate, 'rule', '?')}"
+    label = _label_suffix(rule)
     framework = _dict(manifest, "framework")
     which = "neither recorded ledger"
     for name, words in (("minimal", "the reduced case"), ("original", "the case as found")):
@@ -152,8 +155,7 @@ def _bundle(manifest: dict[str, Any], digest: str) -> str:
     out = [
         '<section class="bundle" id="bundle"><h2>From a failure bundle</h2>',
         (
-            f"<p>The bundle froze <b>{_e(_str(predicate, 'contract', '?'))}/"
-            f"{_e(_str(predicate, 'rule', '?'))}</b> on "
+            f"<p>The bundle froze <b>{_e(rule)}</b>{label} on "
             f"{_e(_str(framework, 'name', '?'))} {_e(_str(framework, 'version'))}, "
             f"{_e(_str(manifest, 'clock', '?'))} clock. "
         ),
@@ -291,6 +293,11 @@ def _selection_css(run: _Run, selections: _Selections) -> str:
     )
 
 
+def _label_suffix(predicate: str) -> str:
+    label = label_of(predicate)
+    return f" ({_e(label)})" if label else ""
+
+
 def _verdict(run: _Run, v: Verdict, selections: _Selections) -> str:
     group = selections.of_verdict[id(v)]
     number = selections.number[id(v)]
@@ -303,7 +310,9 @@ def _verdict(run: _Run, v: Verdict, selections: _Selections) -> str:
             if found is not None
             else ""
         )
-        findings += f"<li><b>{_e(f.rule)}</b>: {_e(f.detail)}{link}</li>"
+        label = _label_suffix(f"{v.contract}/{f.code or f.rule}")
+        code = f" <code>{_e(f.code)}</code>" if f.code else ""
+        findings += f"<li><b>{_e(f.rule)}</b>{code}{label}: {_e(f.detail)}{link}</li>"
     flags = "".join(
         f'<li><code class="flag">{_e(flag)}</code> '
         f"{_e(FLAGS.get(flag, 'A qualification the checker attached to this verdict.'))}</li>"

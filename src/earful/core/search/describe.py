@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..checker.labels import contract_title, label_of
 from .results import Break
 
 if TYPE_CHECKING:
@@ -70,7 +71,11 @@ def describe_exploration(
     if counted:
         lines.append("    by contract: pass, fail, nothing to judge, evidence lost")
         for contract, tally in counted.items():
-            lines.append(f"    {contract:<4}" + " ".join(f"{n:>5}" for n in tally.values()))
+            counts_text = " ".join(f"{n:>5}" for n in tally.values())
+            column = max(4, len(contract) + 1)
+            lines.append(
+                f"    {contract:<{column}}{counts_text}  {contract_title(contract)}".rstrip()
+            )
     if not exploration.complete:
         left = [f"{exploration.not_run} case(s) not run"] if exploration.not_run else []
         left += (
@@ -85,9 +90,11 @@ def describe_exploration(
             if one.candidates
             else "in the original case only (0 search candidates)"
         )
+        label = label_of(one.predicate)
         lines.append(
             f"{one.predicate}  {where}"
             + ("  (at single instants only: same-instant order, not counted)" * one.instants_only)
+            + (f"  — {label}" if label else "")
         )
         lines += [f"    {detail}" for detail in one.details]
         lines.append(f"    changed: {one.what}")

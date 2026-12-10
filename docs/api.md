@@ -174,7 +174,7 @@ LiveKit.
 | `allow_app_errors` | `()` | Recovered application errors to allow by exception name, `where:ExceptionName`, or diagnostic substring. Matching errors remain visible in the ledger and report |
 | `vad_start_secs` | `0.2` | Pipecat's `VADParams.start_secs`, for the scripted VAD |
 | `vad_stop_secs` | `0.2` | Pipecat's `VADParams.stop_secs`, for the scripted VAD |
-| `tts_word_timestamps` | `False` | Whether the scripted voice sends the time each word starts |
+| `tts_word_timestamps` | `None` | Word timestamps. Defaults to on with `bot=` and follows the application voice with `entrypoint=` |
 | `user_speech_timeout` | `0.6` | The timeout of `SpeechTimeoutUserTurnStopStrategy`. A pipeline of the case's own has to be built with the same value |
 | `user_turn_stop_timeout` | `5.0` | The user aggregator's `user_turn_stop_timeout`, held to the same rule |
 | `drain_delay` | `5.0` | How long the run goes on after the last transcript, or after a hangup. Without a hangup the run then waits as on LiveKit, and the pipeline is sent an `EndFrame` |
@@ -456,7 +456,7 @@ rejected, `BackendTimeout` for one whose caller the scenario declares gives up, 
 
 ### `Effect`
 
-One durable write, declared for a tool as a whole and made in place of the tool's body.
+One durable write declared for a tool. By default it replaces the tool body.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -465,8 +465,11 @@ One durable write, declared for a tool as a whole and made in place of the tool'
 | `key` | `None` | The idempotency key: a string, or a function from the arguments to one |
 | `result` | `None` | A function from the receipt and the arguments to what the tool returns. `None` returns the receipt |
 | `latency` | `0.0` | How long the backend takes to commit |
+| `target` | `None` | An async callable named by `"module:qualname"` or `(owner, "attribute")`. The real tool runs and the callable makes the write using its own bound arguments |
+| `run_body` | `False` | Make the write before running the tool body. Use the body’s result unless `result` overrides it |
 
-An empty intent or a negative latency raises `ValueError`.
+Set at most one of `target` and `run_body`. Each target is patched for the duration of
+the run. An empty intent or a negative latency raises `ValueError`.
 
 ### `HttpRoute`
 
@@ -665,19 +668,19 @@ Searches a scenario for the timings and faults at which it breaks a contract
 | `workers` | Worker processes to run the cases in. 0 runs them in this process, and more needs a scenario that can be imported ([`testing.md`](testing.md#6-where-a-scenario-lives)). Left out, a scenario that can be imported gets one per processor, or what `EARFUL_WORKERS` says, and this process where workers cannot start |
 | `variables` | The kinds of time to move. `'speech.end'` and `'speech.stt_delay'` can be added |
 | `faults` | Explicit sequence of faults to inject (`None` selects `fault_profile` or `'backend'` defaults) |
-| `fault_profile` | Named fault set: `'backend'` (default), `'providers'`, or `'all'` |
+| `fault_profile` | Named fault set: `'backend'` (default), `'providers'`, `'lifecycle'`, or `'all'` |
 | `pairs` | Also try two changes at once |
 | `profiles` | How many seeded redraws of the provider delays to move the speeches under, 0 or more |
 | `random` | Number of seeded multi-fault and timing samples to draw. An eligible failure is automatically reduced |
 | `speeches` | The indices of the speeches to move, from 0. `None` moves every one. An index the case does not have raises `ValueError` |
 | `moments` | The handles of a speech to place: `'vad_start'`, `'interrupt'`, `'transcript'`, `'vad_end'`, `'turn_end'`. `None` places every one. Any other name raises `ValueError` |
-| `preset` | `"quick"` uses exact transitions and skips word ends. `None` and `"standard"` use the full schedule |
+| `preset` | `"quick"` uses exact transitions and skips word ends. `None` and `"standard"` use the standard schedule. `"thorough"` enables pairs and samples all five offsets at word ends |
 | `words` | Whether the end of each played word is a boundary |
 | `max_runs` | A budget of runs. A search it stops is not `complete` |
 | `planned` | A function that is handed the search's plan before the cases run. `print` shows it |
 | `delay_limit_us` | The longest a delay or a wait is made ([`search.md`](search.md#3-the-boundary-scheduler)) |
 | `wait_us` | How long the caller of a write with a timeout or a drop waits |
-| `stretch_us` | How long `pairs` makes a slow write or generation, up to `delay_limit_us`. 0 makes none slow |
+| `stretch_us` | How long `pairs` or the `"thorough"` preset makes a slow write or generation, up to `delay_limit_us`. 0 makes none slow |
 | `expect` | Sequence of `Expectation` objects evaluated on every candidate alongside the seven contracts |
 | `metamorphic` | `True` (or a sequence of relation names) to also run zero-config metamorphic checks on the scenario |
 
@@ -749,7 +752,7 @@ def diff_runs(
     ),
     faults=(),
     fault_profile=None,
-    offsets_us=(-10000, 0, 10000),
+    offsets_us=(-10000, -2000, 0, 2000, 10000),
     wait_us=1000000,
     max_runs=None,
     shrink=True,
@@ -777,7 +780,7 @@ def diff_environments(
     ),
     faults=(),
     fault_profile=None,
-    offsets_us=(-10000, 0, 10000),
+    offsets_us=(-10000, -2000, 0, 2000, 10000),
     wait_us=1000000,
     max_runs=None,
     shrink=True,
@@ -1115,10 +1118,11 @@ Set `OPENAI_API_KEY` before invoking it. `OPENAI_BASE_URL` sets the default endp
 | `--profiles N` | Seeded provider-timing profiles |
 | `--random N` | Seeded multi-fault and timing samples. Default 0 |
 | `--quick` | Place at exact transitions, skip word ends and try all single faults |
+| `--thorough` | Enable pairs and use five offsets at word ends |
 | `--no-words` | The end of a played word is not a boundary |
 | `--max-runs N` | Stop after N runs. A search cut short exits 3 unless a rule broke |
 | `--wait-ms MS` | How long the caller of a faulted write waits. Default 1000 |
-| `--stretch-ms MS` | How long `--pairs` makes a slow write or generation. Default 1500 |
+| `--stretch-ms MS` | How long `--pairs` or `--thorough` makes a slow write or generation. Default 1500 |
 | `--delay-limit-ms MS` | The longest a delay or a wait is made. Default 10000 |
 | `--no-windows` | Do not measure how wide each failure is |
 | `--keep CONTRACT/RULE` | Reduce a case that breaks the rule and write it as a bundle. Needs `--out`. Repeatable |
@@ -1195,7 +1199,7 @@ Installing Earful registers the plugin. It adds the `earful` fixture and three o
 | Option | Meaning |
 | --- | --- |
 | `--earful-out DIR` | Where the evidence of failing tests is written. Default `.earful`, under pytest's root directory |
-| `--earful-preset PRESET` | Default search preset, `standard` or `quick`. A test can override it with `preset=` |
+| `--earful-preset PRESET` | Default search preset, `standard`, `quick` or `thorough`. A test can override it with `preset=` |
 | `--earful-workers N` | Worker processes for a search that names no number. 0 runs it in the test's process. Default `auto` |
 
 The fixture chooses the adapter from the scenario it is given.

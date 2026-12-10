@@ -1,0 +1,11 @@
+{
+  "schema": "earful.cassette/1",
+  "schema_minor": 0,
+  "model": "shop-greeter",
+  "entries": [
+    {
+      "context": [{"type": "message", "role": "user", "text": "Hello.", "interrupted": false}],
+      "reply": {"text": "Welcome to the shop. How can I help?", "tool_calls": [], "ttft": 0.1, "duration": 0.3}
+    }
+  ]
+}

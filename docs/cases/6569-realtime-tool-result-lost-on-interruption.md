@@ -1,5 +1,7 @@
 # livekit/agents#6569 and an interrupted realtime tool result
 
+[Live timeline](https://smartfox96.github.io/earful/livekit-6569.html)
+
 The upstream report describes a Gemini Live session whose tool response could be lost
 when audio and a tool call were generated in the same turn. Earful exercises the
 lost-result behavior with an in-memory realtime model and a reservation app. In this

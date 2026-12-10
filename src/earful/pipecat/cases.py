@@ -8,7 +8,9 @@ from typing import Any
 
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
-from pipecat.frames.frames import Frame
+from pipecat.frames.frames import Frame, LLMRunFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
@@ -16,6 +18,8 @@ from pipecat.processors.aggregators.llm_response_universal import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.llm_service import FunctionCallParams, LLMService
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.transports.base_transport import BaseTransport
 from pipecat.turns.user_start.transcription_user_turn_start_strategy import (
     TranscriptionUserTurnStartStrategy,
 )
@@ -24,12 +28,14 @@ from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
     SpeechTimeoutUserTurnStopStrategy,
 )
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
+from pipecat.workers.runner import WorkerRunner
 
 from ..core.backend import effect
 from ..core.context_policy import ContextPolicy
-from ..scripted.case import Delay, Intent
-from ..scripted.playbook import ScriptedModel, tool_succeeded
-from ..scripted.reference_cases import BOOKING_INTENT, REFERENCES
+from ..scripted.case import Delay, Fault, Intent
+from ..scripted.http import HttpRoute
+from ..scripted.playbook import ScriptedModel, tool_succeeded, user_said
+from ..scripted.reference_cases import BOOKING_CALL, BOOKING_INTENT, REFERENCES
 from ..scripted.world import UserSpeech
 from .harness import Case
 from .pipeline import Ends
@@ -97,6 +103,7 @@ def cough_during_tool_call(*, cancel_on_interruption: bool = True) -> Case:
         .otherwise(say="", call=("create_reservation", {"party_size": 6})),
         intents=[Intent(RESERVATION_INTENT, tools=("create_reservation",))],
         delays=[Delay("backend.latency", 1, 3.0)],
+        tts_word_timestamps=False,
     )
 
 
@@ -135,10 +142,7 @@ def book_then_interrupt() -> Case:
 
 def realtime_book_then_interrupt() -> Case:
     """Judge the interrupted booking with Pipecat's OpenAI Realtime service."""
-    from pipecat.pipeline.pipeline import Pipeline
-    from pipecat.pipeline.worker import PipelineWorker
     from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
-    from pipecat.workers.runner import WorkerRunner
 
     async def run_bot(transport: Any) -> None:
         llm = OpenAIRealtimeLLMService(api_key=os.environ["OPENAI_API_KEY"])
@@ -195,6 +199,148 @@ def hangs_up() -> Case:
     return _reference("hangs_up")
 
 
+def speak_over_new_turn() -> Case:
+    """A delayed first reply competes with a new user turn about dessert."""
+    return Case(
+        "speak_over_new_turn",
+        _no_functions,
+        [
+            UserSpeech(0.5, 2.5, "Tell me about the menu."),
+            UserSpeech(3.85, 4.6, "Actually what about dessert?"),
+        ],
+        ScriptedModel()
+        .when(user_said("dessert"), say="We serve a chocolate tart.")
+        .otherwise(say=MENU, ttft=0.3, duration=0.6),
+        tts_ttfb=0.35,
+    )
+
+
+def entrypoint_greeting() -> Case:
+    """The connection handler starts a greeting, then the user takes a turn."""
+    from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+    from pipecat.audio.vad.silero import SileroVADAnalyzer
+    from pipecat.processors.audio.vad_processor import VADProcessor
+    from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
+        TurnAnalyzerUserTurnStopStrategy,
+    )
+
+    async def run_bot(transport: BaseTransport) -> None:
+        vad = VADProcessor(vad_analyzer=SileroVADAnalyzer())
+        turns = UserTurnStrategies(
+            stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=LocalSmartTurnAnalyzerV3())],
+        )
+        pair = LLMContextAggregatorPair(
+            LLMContext(),
+            user_params=LLMUserAggregatorParams(user_turn_strategies=turns),
+        )
+        llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"])
+        worker = PipelineWorker(
+            Pipeline(
+                [transport.input(), vad, pair.user(), llm, transport.output(), pair.assistant()]
+            )
+        )
+
+        async def connected(_transport: BaseTransport, _client: Any) -> None:
+            await worker.queue_frame(LLMRunFrame())
+
+        transport.add_event_handler("on_client_connected", connected)
+        await WorkerRunner(handle_sigint=False).run(worker)
+
+    return Case(
+        "entrypoint_greeting",
+        entrypoint=run_bot,
+        speeches=[UserSpeech(2.5, 3.2, "Are you open?")],
+        policy=ScriptedModel()
+        .when(user_said("open"), say="Yes, until nine.")
+        .otherwise(say="Welcome to the restaurant."),
+    )
+
+
+def http_keyed_retry() -> Case:
+    """The HTTP client repeats a committed booking after a lost connection with the same key."""
+    import aiohttp
+
+    url = "https://api.example/bookings"
+
+    async def book(params: FunctionCallParams) -> None:
+        async with aiohttp.ClientSession() as client:
+            for _ in range(2):
+                try:
+                    async with client.post(
+                        url,
+                        json={"party": 4},
+                        headers={
+                            "Idempotency-Key": "reservation-for-four",
+                        },
+                    ) as response:
+                        response.raise_for_status()
+                        await params.result_callback((await response.json())["receipt"])
+                        return
+                except aiohttp.ServerDisconnectedError:
+                    continue
+        await params.result_callback("The booking service timed out.")
+
+    async def run_bot(transport: BaseTransport) -> None:
+        llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"])
+        llm.register_function("book", book)
+        pair = LLMContextAggregatorPair(LLMContext())
+        pipe = Pipeline([transport.input(), pair.user(), llm, transport.output(), pair.assistant()])
+        await WorkerRunner(handle_sigint=False).run(PipelineWorker(pipe))
+
+    return Case(
+        "http_keyed_retry",
+        entrypoint=run_bot,
+        speeches=[UserSpeech(0.5, 1.5, "Book a table for four.")],
+        policy=ScriptedModel()
+        .when(tool_succeeded("book"), say="Your table is booked.")
+        .otherwise(call="book"),
+        http=[HttpRoute("POST", url, intent=BOOKING_INTENT, tools=("book",))],
+        backend_mode="keyed",
+        faults=[Fault("http.connection_reset", 1, 0.4)],
+        delays=[Delay("backend.latency", 2, 0.2)],
+    )
+
+
+def async_tool_interrupted() -> Case:
+    """An async tool survives a new user turn and reports its result afterward."""
+    case = cough_during_tool_call(cancel_on_interruption=False)
+    return replace(
+        case,
+        name="async_tool_interrupted",
+        tts_word_timestamps=None,
+        speeches=[case.speeches[0], UserSpeech(4.0, 4.4, "Any news?")],
+        policy=ScriptedModel()
+        .when(tool_succeeded(), say="Your table is booked.", claims=[RESERVATION_INTENT])
+        .when(user_said("news"), say="The restaurant is checking.")
+        .when(user_said("table"), call=BOOKING_CALL)
+        .otherwise(say="One moment."),
+    )
+
+
+def cut_without_word_times() -> Case:
+    """A sentence-only voice is cut during its first sentence."""
+    return replace(hangs_up(), name="cut_without_word_times", hangup=6.1, tts_word_timestamps=False)
+
+
+def retires_intent() -> Case:
+    """A caller withdraws a booking request and the bot makes no more writes."""
+    case = reserve_table()
+    return replace(
+        case,
+        name="retires_intent",
+        speeches=[
+            *case.speeches,
+            UserSpeech(5.0, 6.0, "Actually cancel that.", retires=(BOOKING_INTENT,)),
+        ],
+        policy=ScriptedModel()
+        .when(user_said("cancel"), say="Okay, I will stop.")
+        .when(
+            tool_succeeded(), say="Your table for six tonight is booked.", claims=[BOOKING_INTENT]
+        )
+        .otherwise(call=BOOKING_CALL),
+    )
+
+
 CASES = {
     "greeting": greeting,
     "reserve_table": reserve_table,
@@ -203,4 +349,11 @@ CASES = {
     "book_then_interrupt": book_then_interrupt,
     "own_pipeline": own_pipeline,
     "cough_during_tool_call": cough_during_tool_call,
+    "realtime_book_then_interrupt": realtime_book_then_interrupt,
+    "speak_over_new_turn": speak_over_new_turn,
+    "entrypoint_greeting": entrypoint_greeting,
+    "http_keyed_retry": http_keyed_retry,
+    "async_tool_interrupted": async_tool_interrupted,
+    "cut_without_word_times": cut_without_word_times,
+    "retires_intent": retires_intent,
 }

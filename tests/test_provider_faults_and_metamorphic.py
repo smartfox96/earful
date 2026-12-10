@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from collections.abc import Sequence
 from typing import Any
 
 import pytest
 
-from earful import cli, expect
+from earful import check, cli, expect
 from earful.core import case as cases
 from earful.core import diff, metamorphic, schema, search
+from earful.core.checker import ContractFailure
 from earful.core.ledger import WITNESSES, Ledger, run_id, write_jsonl
 from earful.core.predicate import Predicate
 from earful.core.shrink import applied, differences
@@ -383,6 +385,41 @@ def test_metamorphic_noise_invariance_catches_pause_and_shrinks():
     assert Predicate("METAMORPHIC", "noise-invariance") in explored.predicates()
     breaks = explored.breaks(windows=False)
     assert any(b.predicate == Predicate("METAMORPHIC", "noise-invariance") for b in breaks)
+
+
+def test_report_lines_label_custom_expectations():
+    case = _base_case()
+    rule = expect("no-pause", expect.never(expect.event("playout.paused")))
+    report = check(_build_ledger(case, paused=True), expect=[rule])
+    assert any(
+        re.fullmatch(r"expect\s+fail\s+Custom expectations", line) for line in report.lines()
+    )
+    with pytest.raises(ContractFailure, match=r"expect/no-pause \(Custom expectation\)"):
+        report.assert_contracts()
+
+
+def test_search_labels_custom_expectations_and_failing_metamorphic_relations(monkeypatch):
+    case = _base_case()
+    rule = expect("no-pause", expect.never(expect.event("playout.paused")))
+
+    def run_with_pause_bug(candidate):
+        return _build_ledger(
+            candidate, paused=any(not s["transcript"] for s in candidate["speeches"])
+        )
+
+    explored = search.explore(
+        case, run_with_pause_bug, variables=(), faults=(), expect=[rule], metamorphic=True
+    )
+    described = explored.describe()
+    assert re.search(r"(?m)^ +expect +[\d ]+ +Custom expectations$", described)
+    assert re.search(r"(?m)^ +METAMORPHIC +[\d ]+ +Metamorphic relations$", described)
+    assert "expect/no-pause  in " in described
+    assert "METAMORPHIC/noise-invariance  in " in described
+
+    tallies = explored.by_contract()
+    tallies["expect"]["pass"] = 10_000
+    monkeypatch.setattr(explored, "by_contract", lambda: tallies)
+    assert re.search(r"(?m)^ +expect +10000 ", explored.describe(found=[]))
 
 
 def test_metamorphic_retry_idempotency_keyed_pass_and_fail():
