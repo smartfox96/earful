@@ -18,6 +18,7 @@ from ..core import case_rules as rules
 from ..core.backend import BackendError, Pending, current_tool
 from ..core.timebase import to_seconds
 from ..core.witnessing import witness
+from .escape_hints import app_callsite, unmatched_http
 from .http import HttpRequest, HttpRoute, _pattern, _payload, _request, _response
 
 if TYPE_CHECKING:
@@ -44,6 +45,7 @@ class Received:
     url: str
     headers: dict[str, str]
     body: bytes
+    site: str | None = None
 
 
 class Connection:
@@ -53,6 +55,7 @@ class Connection:
         self._h11 = import_module("h11")
         self._state = self._h11.Connection(self._h11.SERVER)
         self._head: Any = None
+        self._site: str | None = None
         self._body = bytearray()
         self.server, self.wire, self.number, self.client = server, wire, number, client
         self.scheme = "http"  # a seam sets "https" when the client starts TLS
@@ -145,6 +148,7 @@ class Connection:
                 return
             if isinstance(event, h11.Request):
                 self._head, self._body = event, bytearray()
+                self._site = app_callsite()
                 if self._state.they_are_waiting_for_100_continue:
                     continued = h11.InformationalResponse(status_code=100, headers=[])
                     self.wire.to_client(self._state.send(continued))
@@ -163,7 +167,7 @@ class Connection:
         url = target  # absolute form, as to a proxy, or a CONNECT's authority
         if target.startswith("/"):
             url = f"{self.scheme}://{headers.get('host', '')}{target}"
-        return Received(self.method, url, headers, bytes(self._body))
+        return Received(self.method, url, headers, bytes(self._body), self._site)
 
 
 class Server:
@@ -210,11 +214,12 @@ class Server:
         """A whole request at its last byte, in the step in which the client wrote it."""
         found = self._route(received)
         if found is None:
-            self.error(
-                f"unmatched HTTP request {received.method} {received.url}; "
-                "declare an HttpRoute in Case(http=[...]) or an Effect in Case(effects={...})"
+            message = self.error(
+                unmatched_http(
+                    received.method, received.url, tool=current_tool.get(), site=received.site
+                )
             )
-            connection.answer(404, {"Content-Type": "text/plain"}, b"no route")
+            connection.answer(404, {"Content-Type": "text/plain; charset=utf-8"}, message.encode())
             return
         route, request = found
         self.requests += 1

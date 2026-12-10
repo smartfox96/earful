@@ -12,6 +12,7 @@ from typing import Any
 
 from ..core.errors import mark
 from . import patches
+from .escape_hints import socket_escape
 
 _ALLOW_LIVE_SOCKETS = contextvars.ContextVar[bool]("allow_live_sockets", default=False)
 
@@ -50,27 +51,26 @@ def sockets_guarded(on_violation: Callable[[str], None]) -> Iterator[None]:
             if isinstance(address, tuple) and len(address) >= 2
             else repr(address)
         )
-        detail = f"synchronous socket connect to {target}"
+        port = address[1] if isinstance(address, tuple) and len(address) >= 2 else None
+        detail = socket_escape(f"synchronous socket connect to {target}", port)
         on_violation(detail)
         raise mark(
             OSError(
                 errno.ENETUNREACH,
-                f"{detail} blocked on the virtual clock; "
-                "declare HttpRoute on Case or virtualize the service",
+                detail,
             ),
             "harness_limit",
         )
 
-    def check_dns(host: Any, *, loopback_only: bool = False) -> None:
+    def check_dns(host: Any, port: Any = None, *, loopback_only: bool = False) -> None:
         if _ALLOW_LIVE_SOCKETS.get() or _is_local_or_ip(host, loopback_only=loopback_only):
             return
-        detail = f"name lookup of {host}"
+        detail = socket_escape(f"name lookup of {host}", port)
         on_violation(detail)
         raise mark(
             socket.gaierror(
                 socket.EAI_NONAME,
-                f"{detail} blocked on the virtual clock; "
-                "declare HttpRoute on Case or virtualize the service",
+                detail,
             ),
             "harness_limit",
         )
@@ -98,7 +98,7 @@ def sockets_guarded(on_violation: Callable[[str], None]) -> Iterator[None]:
         return sendto(sock, data, *args)
 
     def guarded_getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
-        check_dns(host)
+        check_dns(host, port)
         return orig_getaddrinfo(host, port, *args, **kwargs)
 
     def guarded_gethostbyname(hostname: str) -> str:

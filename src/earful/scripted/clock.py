@@ -25,6 +25,7 @@ from .entropy import (
     _VirtualDatetime,
     patch_entropy,
 )
+from .escape_hints import EscapeLog, descriptor_escape
 from .guards import STARTED, alone, threads_counted
 from .socket_guard import sockets_guarded
 from .timers import (
@@ -78,11 +79,8 @@ class VirtualTimeLoop(asyncio.SelectorEventLoop):
 
     def __init__(self, *, inline_default_executor: bool = False) -> None:
         self._inline_default_executor = inline_default_executor
-        self._socket_escapes: list[str] = []
+        self._escapes = EscapeLog((_STARTED, _WOKEN, _WATCHED, _CHILDREN))
         self._virtual_clock = _VirtualClock()
-        # Set before the base class registers the loop's own pipe as a reader.
-        self._left = dict.fromkeys((_STARTED, _WOKEN, _WATCHED, _CHILDREN), 0)
-        self._left_lock = threading.Lock()
         selector = _AutojumpSelector(self._virtual_clock, self._due, ceilings.STALL_SECONDS)
         super().__init__(selector=selector)
         # A timer is ready when its due time is within half a tick of the clock.
@@ -164,22 +162,16 @@ class VirtualTimeLoop(asyncio.SelectorEventLoop):
     async def shutdown_default_executor(self, *args: Any) -> None:
         await super().shutdown_default_executor()
 
-    def leaves(self, kind: str) -> None:
+    def leaves(self, kind: str, detail: str | None = None) -> None:
         """Count one piece of work the loop cannot move in virtual time."""
-        with self._left_lock:
-            self._left[kind] += 1
+        self._escapes.add(kind, detail)
 
     def record_escape(self, detail: str) -> None:
-        with self._left_lock:
-            if detail not in self._socket_escapes:
-                self._socket_escapes.append(detail)
+        self._escapes.add(None, detail)
 
     def left(self) -> list[str]:
         """Why a run on this loop did not stay on the virtual clock. Empty if it did."""
-        with self._left_lock:
-            counted = [f"{kind}: {count}" for kind, count in self._left.items() if count]
-            details = ([", ".join(counted)] if counted else []) + self._socket_escapes
-        return [f"work left the virtual clock ({detail})" for detail in details]
+        return self._escapes.lines()
 
     def call_soon_threadsafe(
         self,
@@ -195,11 +187,11 @@ class VirtualTimeLoop(asyncio.SelectorEventLoop):
     def _add_reader(self, fd: Any, callback: Callable[..., object], *args: Any) -> Any:
         # A socket, a pipe or a child's descriptor becomes ready in real time.
         if fd != self._ssock.fileno():
-            self.leaves(_WATCHED)
+            self.leaves(_WATCHED, descriptor_escape(fd, callback))
         return super()._add_reader(fd, callback, *args)  # type: ignore[misc]
 
     def _add_writer(self, fd: Any, callback: Callable[..., object], *args: Any) -> Any:
-        self.leaves(_WATCHED)
+        self.leaves(_WATCHED, descriptor_escape(fd, callback))
         return super()._add_writer(fd, callback, *args)  # type: ignore[misc]
 
     async def subprocess_exec(self, *args: Any, **kwargs: Any) -> Any:

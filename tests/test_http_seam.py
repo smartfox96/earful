@@ -66,6 +66,55 @@ def _family(name):
     return pytest.importorskip("httpx" if importlib.util.find_spec("httpx") else "httpx2")
 
 
+@pytest.mark.parametrize("family", ["aiohttp", "httpx"])
+def test_unmatched_http_names_the_caller_and_suggests_a_route_for_each_kind(family):
+    client = _family(family)
+
+    async def scenario():
+        run = _context()
+        with virtual_http([], run):
+            urls = ("https://bistro.example/book?token=secret", "https://otel.example/v1/traces")
+            if family == "aiohttp":
+                async with client.ClientSession() as session:
+                    for url in urls:
+                        async with session.post(url) as response:
+                            assert response.status == 404
+                            assert await response.text() == run.errors[-1]
+            else:
+                async with client.AsyncClient() as session:
+                    for url in urls:
+                        response = await session.post(url)
+                        assert response.status_code == 404 and response.text == run.errors[-1]
+        return run.errors
+
+    write, telemetry = run_virtual(scenario)
+    assert "test_http_seam.py:" in write and "test_http_seam.py:" in telemetry
+    assert 'HttpRoute("POST", "https://bistro.example/book", intent="intent"' in write
+    assert 'HttpRoute("*", "https://otel.example/*", response={})' in telemetry
+    assert "token=secret" not in write
+
+
+def test_sync_http_names_the_caller_and_keeps_the_fix_when_the_exception_is_caught():
+    client = _family("httpx")
+
+    async def scenario():
+        run = _context()
+        with (
+            virtual_http([], run),
+            client.Client() as sync,
+            pytest.raises(client.ConnectError) as caught,
+        ):
+            sync.get("https://bistro.example/health")
+        (recorded,) = run.errors
+        assert str(caught.value) == recorded
+        return recorded
+
+    shown = run_virtual(scenario)
+    assert "test_http_seam.py:" in shown and "AsyncClient" in shown
+    assert 'HttpRoute("*", "https://bistro.example/*", response={})' in shown
+    assert 'target="myapp.services:Client.write"' in shown
+
+
 async def _aiohttp_features(aiohttp, run):
     out: dict[str, object] = {}
     loop = asyncio.get_running_loop()

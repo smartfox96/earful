@@ -1901,8 +1901,8 @@ MUTANTS = [
     Mutant(
         "cli: a crash under the scenario's code is placed in the library that raised",
         "src/earful/_cli/common.py",
-        "        if not ours and not any(path.is_relative_to(home) for home in _INSTALLED):\n",
-        "        if not ours:\n",
+        '        if not frame.filename.startswith("<") and is_application_path(path):\n',
+        '        if not frame.filename.startswith("<"):\n',
         first="own_code_raises_during_a_run",
     ),
     Mutant(
@@ -2631,7 +2631,7 @@ MUTANTS = [
     Mutant(
         "clock: a thread started from the run is not counted",
         "src/earful/scripted/guards.py",
-        "            leaves(STARTED)\n        real(thread)\n",
+        "            leaves(STARTED, thread_escape(thread.name, target, daemon=thread.daemon))\n        real(thread)\n",
         "            pass\n        real(thread)\n",
         first="waits_on_work_in_real_time",
     ),
@@ -2666,7 +2666,7 @@ MUTANTS = [
     Mutant(
         "clock: a descriptor the loop writes to is not counted",
         "src/earful/scripted/clock.py",
-        "        self.leaves(_WATCHED)\n        return super()._add_writer",
+        "        self.leaves(_WATCHED, descriptor_escape(fd, callback))\n        return super()._add_writer",
         "        return super()._add_writer",
         first="waits_to_write_to",
     ),
@@ -9132,8 +9132,8 @@ MUTANTS = [
     Mutant(
         "caught socket errors lose the destination",
         "src/earful/scripted/socket_guard.py",
-        '        detail = f"synchronous socket connect to {target}"\n        on_violation(detail)\n',
-        '        detail = f"synchronous socket connect to {target}"\n',
+        '        detail = socket_escape(f"synchronous socket connect to {target}", port)\n        on_violation(detail)\n',
+        '        detail = socket_escape(f"synchronous socket connect to {target}", port)\n',
         first="caught_synchronous_socket_errors",
     ),
     Mutant(
@@ -9492,5 +9492,33 @@ MUTANTS = [
         '            + (f"  — {label}" if label else "")\n',
         "",
         first="rule_the_case_breaks_as_given_is_found",
+    ),
+    Mutant(
+        "escape hints: swallowed DNS errors lose the saved diagnosis",
+        "src/earful/scripted/socket_guard.py",
+        '        detail = socket_escape(f"name lookup of {host}", port)\n        on_violation(detail)\n',
+        '        detail = socket_escape(f"name lookup of {host}", port)\n',
+        first="swallowed_telemetry_dns",
+    ),
+    Mutant(
+        "escape hints: a durable unmatched request gets a read-only route",
+        "src/earful/scripted/escape_hints.py",
+        "    if telemetry or not (write or method in _WRITE_METHODS):\n",
+        "    if True:\n",
+        first="unmatched_http_names_the_caller",
+    ),
+    Mutant(
+        "escape hints: the caller source location is omitted",
+        "src/earful/scripted/escape_hints.py",
+        "    where = site or app_callsite()\n",
+        "    where = None\n",
+        first="thread_guard_names_daemon",
+    ),
+    Mutant(
+        "escape hints: sync HTTP drops its route and effect suggestions",
+        "src/earful/scripted/http_httpcore.py",
+        "sync_http(detail, client, request.method, str(request.url))",
+        "detail",
+        first="sync_http_names_the_caller",
     ),
 ]

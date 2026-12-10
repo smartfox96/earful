@@ -1122,7 +1122,14 @@ def test_troubleshooting_covers_runtime_diagnostics():
             "prewarm requires Case(entrypoint=...)",
         ),
         "pipecat/container.py": ("entrypoint pipeline contains a second LLMService",),
-        "scripted/socket_guard.py": ("blocked on the virtual clock",),
+        "scripted/escape_hints.py": (
+            "blocked on the virtual clock",
+            "Case(..., allow_daemon_threads=True)",
+            "loop watched",
+            "unmatched HTTP request",
+            "declare HttpRoute on Case",
+        ),
+        "pipecat/seams/pipeline.py": ("use Case(entrypoint=...) to virtualize providers in place",),
         "livekit/entrypoint.py": ("entrypoint returned without calling AgentSession.start()",),
         "pipecat/entrypoint.py": (
             "entrypoint returned without calling PipelineRunner.run() or WorkerRunner.run()",
@@ -1132,7 +1139,6 @@ def test_troubleshooting_covers_runtime_diagnostics():
             "the scripted input did not complete within",
             ("backend write {pending} had no outcome", "backend write 1 had no outcome"),
         ),
-        "scripted/http_server.py": ("unmatched HTTP request",),
         "scripted/http_httpcore.py": (
             ("synchronous {client}.Client cannot run", "synchronous httpx.Client cannot run"),
         ),

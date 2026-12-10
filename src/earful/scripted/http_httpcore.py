@@ -11,6 +11,7 @@ from importlib import import_module
 from typing import Any
 
 from . import patches
+from .escape_hints import sync_http
 from .http_server import Connection, Server
 
 _REFUSED = ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
@@ -110,10 +111,8 @@ def install_httpcore(
         )
 
     def refuse_sync(_client: Any, request: Any) -> Any:
-        message = server.error(
-            f"synchronous {client}.Client cannot run on the virtual clock "
-            f"({request.method} {request.url}); use {client}.AsyncClient"
-        )
+        detail = f"synchronous {client}.Client cannot run on the virtual clock"
+        message = server.error(sync_http(detail, client, request.method, str(request.url)))
         raise mod.ConnectError(message, request=request)
 
     stack.enter_context(patches.attribute(auto, "connect_tcp", connect_tcp))

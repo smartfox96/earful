@@ -7,7 +7,6 @@ import contextlib
 import json
 import os
 import sys
-import sysconfig
 import traceback
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -22,16 +21,10 @@ from ..core.outcome import reports_outcome
 from ..core.predicate import Predicate
 from ..core.search import CaseRefused
 from ..scripted import patches
+from ..scripted.escape_hints import PACKAGE as _PACKAGE
+from ..scripted.escape_hints import is_application_path
 
 OK, BROKEN, REFUSED, NO_VERDICT, INTERNAL = 0, 1, 2, 3, 4
-_PACKAGE = Path(__file__).resolve().parents[1]
-# The standard library and the installed packages: code there is not the scenario's.
-_INSTALLED = tuple(
-    {
-        Path(sysconfig.get_path(name)).resolve()
-        for name in ("stdlib", "platstdlib", "purelib", "platlib")
-    }
-)
 
 # What the directory of a kept bundle begins with, for each framework.
 _SHORT = {"livekit-agents": "lk", "pipecat-ai": "pc"}
@@ -86,8 +79,7 @@ def _in_the_scenario(exc: BaseException) -> str | None:
         return None
     for frame in reversed(frames):
         path = Path(frame.filename).resolve()
-        ours = frame.filename.startswith("<") or path.is_relative_to(_PACKAGE)
-        if not ours and not any(path.is_relative_to(home) for home in _INSTALLED):
+        if not frame.filename.startswith("<") and is_application_path(path):
             return f"{path.name}, line {frame.lineno}"
     return None
 

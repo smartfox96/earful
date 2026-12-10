@@ -155,8 +155,12 @@ def test_a_tool_that_waits_on_work_in_real_time_makes_the_run_invalid(wait, left
         _tidy_up()
     # The tool may also still be running when the run stops waiting: work that left the
     # clock answers at a real time, which the virtual clock has passed.
-    (reason,) = [r for r in result.invalid if "work left the virtual clock" in r]
-    assert reason.startswith("harness error: work left the virtual clock (") and left in reason
+    (counts,) = [
+        reason
+        for reason in result.invalid
+        if reason.startswith("harness error: work left the virtual clock (")
+    ]
+    assert left in counts
     assert result.events[-1]["data"]["executor_calls"] == 0
 
 
@@ -373,8 +377,8 @@ def test_recording_allows_completer_sockets_and_blocks_tool_sockets(monkeypatch,
     path = tmp_path / "reply.json"
     with pytest.raises(InvalidRun, match="synchronous socket connect to 127.0.0.1:4001") as invalid:
         record(case, path, completer=complete)
-    assert invalid.value.reasons == [
-        "harness error: work left the virtual clock (synchronous socket connect to 127.0.0.1:4001)"
-    ]
+    (reason,) = invalid.value.reasons
+    assert "harness error: work left the virtual clock: synchronous socket connect" in reason
+    assert "test_livekit_clock.py:" in reason and 'target="myapp.services:Client.write"' in reason
     assert delegated == [("127.0.0.1", 4000)] * 2
     assert not path.exists()

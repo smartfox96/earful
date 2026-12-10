@@ -24,6 +24,8 @@ from pipecat.workers.runner import WorkerRunner
 
 from ...scripted import patches
 
+USE_ENTRYPOINT = "use Case(entrypoint=...) to virtualize providers in place"
+
 
 @contextmanager
 def invoke_handlers(witness: Callable[[BaseObject, str, Any], Any]) -> Iterator[None]:

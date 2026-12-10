@@ -274,7 +274,23 @@ Something in the agent's code, or in a tool, used a thread, a socket or a child 
 That work takes real time, which the virtual clock cannot move
 ([`compatibility.md`](compatibility.md#the-virtual-clock)). The second message identifies work submitted
 to an explicit executor. Cases run `asyncio.to_thread` and the default executor inline. Give the agent a stand-in for the service
-that does the work, or declare the tool an effect so that its body does not run.
+that does the work. Use the source location in the diagnostic to find the call.
+
+A caught socket exception still appears in the run. For example, a telemetry exporter
+can catch a name lookup of its collector that was blocked on the virtual clock:
+
+```text
+work left the virtual clock: name lookup of telemetry.example (HTTPS) blocked on the virtual clock (agent.py:42 in export)
+  # For async HTTP, declare HttpRoute on Case and use an async client.
+  effects={"tool": Effect("intent", target="myapp.services:Client.write")}
+  # Pass the effect to Case, or disable the SDK's telemetry for this run.
+```
+
+Replace the effect's tool name, intent, and target with your own. For passive daemon
+threads such as SDK telemetry, use `Case(..., allow_daemon_threads=True)`. The thread
+diagnostic shows its name, target, and `daemon=True` or `daemon=False`. When the
+loop watched a socket or file descriptor, use a service effect or an in-memory fake.
+The diagnostic shows the socket endpoint when the OS supplies it.
 
 ### Work still running when the run stops waiting
 
@@ -654,16 +670,16 @@ service.
 ## A Pipecat pipeline that is refused
 
 ```text
-ValueError: TurnAnalyzerUserTurnStopStrategy, Pipecat's default, runs a turn model on the user's audio, and Earful sends none: give UserTurnStrategies stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=...)]
+ValueError: TurnAnalyzerUserTurnStopStrategy, Pipecat's default, runs a turn model on the user's audio, and Earful sends none: give UserTurnStrategies stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=...)]. use Case(entrypoint=...) to virtualize providers in place
 ```
 
 ```text
-ValueError: the pipeline has to hold ends.output once, at its top level: Earful scripts and witnesses the run there. In order: ends.input, ends.stt, a user context aggregator, ends.llm, ends.tts, ends.output
+ValueError: the pipeline has to hold ends.output once, at its top level: Earful scripts and witnesses the run there. In order: ends.input, ends.stt, a user context aggregator, ends.llm, ends.tts, ends.output. use Case(entrypoint=...) to virtualize providers in place
 ```
 
-A case's own pipeline is checked before the run starts, and each refusal is one line
-that says what to change. [`pipecat.md`](pipecat.md#what-runs-and-what-does-not) lists
-what a pipeline cannot hold.
+A case's own pipeline is checked before the run starts. If a direct LiveKit agent or
+Pipecat bot supplies its own providers or transport, use `Case(entrypoint=...)`.
+[`pipecat.md`](pipecat.md#what-runs-and-what-does-not) lists what a direct pipeline can hold.
 
 ## Where the evidence is
 
@@ -676,18 +692,30 @@ with the paths ([`testing.md`](testing.md#8-with-pytest)). From the command,
 ## HTTP requests, cassettes and entrypoint setup
 
 ```text
-unmatched HTTP request GET https://bistro.example/health; declare an HttpRoute in Case(http=[...]) or an Effect in Case(effects={...})
+unmatched HTTP request GET https://bistro.example/health (agent.py:42 in check_health)
+  # Pass this route to Case. Use an intent for a durable write.
+  http=[HttpRoute("*", "https://bistro.example/*", response={})]
+  # For a non-HTTP helper, pass effects={"tool": Effect("intent", target="myapp.services:Client.write")} to Case.
 ```
 
-Add an HTTP route for the method and URL. For a tool whose body can be replaced
-by one scripted write, declare an `Effect` for the tool.
+Use the read-only route for telemetry or reads. For a write, use its method and full
+path, with the case's intent. For example:
 
-```text
-synchronous httpx.Client cannot run on the virtual clock (GET https://bistro.example/health); use httpx.AsyncClient
+```python
+from earful import HttpRoute
+
+http = [HttpRoute("POST", "https://bistro.example/book", intent="book-table", response={"ok": True})]
 ```
 
-Use an async client in the tested code or configure a tool effect that makes
-the scripted write directly.
+```console
+synchronous httpx.Client cannot run on the virtual clock (GET https://bistro.example/health) (agent.py:42 in check_health)
+  # use httpx.AsyncClient and await the request, then pass this route to Case.
+  http=[HttpRoute("*", "https://bistro.example/*", response={})]
+  # For an existing synchronous helper, pass effects={"tool": Effect("intent", target="myapp.services:Client.write")} to Case.
+```
+
+Use an async client in the tested code, or use `Effect(target=...)` to replace the
+service helper for the run.
 
 ```text
 cassette 'booking.cassette.json' has no recorded reply for context with latest user turn 'Please book it.' and 1 tool result(s); supply fallback=... or run earful record
@@ -734,8 +762,8 @@ entrypoint pipeline contains a second LLMService (OpenAILLMService); Earful scri
 Supply the worker initializer alongside its LiveKit entrypoint. For a Pipecat
 cascade, use one model service and one speech synthesis service in the pipeline.
 
-```text
-synchronous socket connect to 127.0.0.1:8080 blocked on the virtual clock; declare HttpRoute on Case or virtualize the service
+```console
+synchronous socket connect to 127.0.0.1:8080 blocked on the virtual clock (agent.py:42 in call_service)
 ```
 
 Use an async HTTP client with a declared `HttpRoute`, or supply an in-memory
