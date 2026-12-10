@@ -9,7 +9,8 @@ from collections.abc import Awaitable, Callable
 from functools import wraps
 from typing import Any
 
-from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.services.llm_service import FunctionCallParams
 
 from ..core.backend import Effect, current_tool
@@ -17,7 +18,21 @@ from ..core.ledger import Ledger, json_value, without_addresses
 from ..core.witnessing import witness
 from ..scripted import patches
 from ..scripted.discovery import observe
+from ..scripted.service_standin import effect_target
 from . import seams
+
+
+def normalize_tool_list(holder: Any) -> Any:
+    """Install a public ToolsSchema for a list of standard handlers."""
+    tools = holder.tools
+    if (
+        isinstance(tools, list)
+        and tools
+        and all(isinstance(tool, FunctionSchema) or callable(tool) for tool in tools)
+    ):
+        tools = ToolsSchema(tools)
+        patches.setattr(holder, "tools", tools)
+    return tools
 
 
 class ToolWitness:
@@ -29,6 +44,8 @@ class ToolWitness:
         self._effects = effects
         self._ledger = ledger
         self._invocations = 0
+        self._wrapped: dict[tuple[int, bool], tuple[Any, Any]] = {}
+        self._originals: dict[int, Any] = {}
         self._running: dict[int, str] = {}
         self.exceptions: list[Exception] = []
         self.refusal: str | None = None
@@ -45,6 +62,11 @@ class ToolWitness:
         """``handler`` with its calls recorded. A direct function also takes its arguments
         by name; a registered handler takes the call's parameters alone."""
 
+        handler = self.original(handler)
+        key = id(handler), direct
+        if key in self._wrapped:
+            return self._wrapped[key][1]
+
         @wraps(handler)
         async def witnessed(params: FunctionCallParams, **arguments: Any) -> None:
             await self._call(params, lambda told: handler(told, **arguments))
@@ -53,7 +75,47 @@ class ToolWitness:
         async def witnessed_handler(params: FunctionCallParams) -> None:
             await self._call(params, handler)
 
-        return witnessed if direct else witnessed_handler
+        wrapped = witnessed if direct else witnessed_handler
+        self._wrapped[key] = handler, wrapped
+        self._originals[id(wrapped)] = handler
+        return wrapped
+
+    def original(self, handler: Any) -> Any:
+        return self._originals.get(id(handler), handler)
+
+    def publish(self, names: set[str], advertised: Any = None) -> None:
+        self.names = names
+        self.seen_names.update(names)
+        if collect := observe.get():
+            collect(names, advertised)
+
+    def advertised(self, tools: Any) -> dict[str, Any]:
+        """Witness schema handlers before Pipecat syncs the advertised tools."""
+        if not isinstance(tools, ToolsSchema):
+            return {}
+        handlers = {}
+        for wrapper in tools.direct_functions:
+            handlers[wrapper.name] = self.original(wrapper.function)
+            wrapped = self.wrap(wrapper.function, direct=True)
+            if wrapped is not wrapper.function:
+                patches.setattr(wrapper, "function", wrapped)
+        for schema in seams.schema_handlers(tools):
+            handlers.setdefault(schema.name, self.original(schema.handler))
+            wrapped = self.wrap(schema.handler)
+            if wrapped is not schema.handler:
+                # FunctionSchema.handler is read-only. Replace the schema in the public list.
+                patches.replace(
+                    tools.standard_tools,
+                    schema,
+                    FunctionSchema(
+                        schema.name,
+                        schema.description,
+                        schema.properties,
+                        schema.required,
+                        handler=wrapped,
+                    ),
+                )
+        return handlers
 
     async def _call(
         self, params: FunctionCallParams, run: Callable[[FunctionCallParams], Awaitable[Any]]
@@ -63,10 +125,15 @@ class ToolWitness:
         self._tool_called(tool, params)
         report = params.result_callback
         told = False
+        arguments = dict(params.arguments)
+        declared = self._effects.get(params.function_name)
+        receipt: str | None = None
 
         async def callback(result: Any, *, properties: Any = None) -> None:
             nonlocal told
             if not told and (properties is None or properties.is_final):
+                if receipt is not None and declared is not None and declared.result is not None:
+                    result = declared.result(receipt, arguments)
                 told = True
                 self._tool_returned(tool, params.function_name, result, properties)
             await report(result, properties=properties)
@@ -74,11 +141,14 @@ class ToolWitness:
         token = current_tool.set(tool)
         self._running[tool] = params.function_name
         try:
-            declared = self._effects.get(params.function_name)
-            if declared is None:
+            if declared is None or declared.target is not None:
+                with effect_target(declared):
+                    await run(dataclasses.replace(params, result_callback=callback))
+            elif declared.run_body:
+                receipt = await declared.write(arguments)
                 await run(dataclasses.replace(params, result_callback=callback))
             else:
-                await callback(await declared.make(dict(params.arguments)))
+                await callback(await declared.make(arguments))
         except asyncio.CancelledError:
             if not told:
                 self.cancelled_call_ids.add(params.tool_call_id)
@@ -143,36 +213,3 @@ class ToolWitness:
             message=without_addresses(str(exc)),
             expects_reply=True,
         )
-
-
-def witness_service_tools(
-    service: Any,
-    witness: ToolWitness,
-    witnessed: list[object],
-    *,
-    advertised: Any = None,
-    explicit: dict[str, Any] | None = None,
-) -> set[str]:
-    """Wrap every application-registered function on ``service`` with ``witness``.
-    Returns the set of registered tool names (with ``"*"`` for catch-all handlers)."""
-    functions, cancel = seams.registered(service), seams.cancel_tools(service)
-    if advertised is not None:
-        if explicit is not None:
-            explicit.clear()
-            explicit.update({name: item.handler for name, item in functions.items() if name})
-        seams.sync_handlers(service, advertised)
-    for name, item in functions.items():
-        if name in cancel or item.handler in witnessed:
-            continue  # Pipecat's own tool, or one already wrapped
-        if isinstance(item.handler, DirectFunctionWrapper):
-            patches.wrap(item.handler, "function", lambda fn: witness.wrap(fn, direct=True))
-            witnessed.append(item.handler)
-        else:
-            patches.wrap(item, "handler", witness.wrap)
-            witnessed.append(item.handler)
-    names = {name or "*" for name in functions if name not in cancel}
-    if collect := observe.get():
-        collect(names, advertised)
-    witness.names = names
-    witness.seen_names.update(names)
-    return names

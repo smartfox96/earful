@@ -106,10 +106,12 @@ macOS and the other Pythons run in the full tier.
 | `compat/pc-*.lock.txt` | pipecat |
 | `src/earful/pipecat/**` | pipecat |
 | `examples/pipecat_booking/**` | pipecat |
+| `examples/pipecat_qa/**` | pipecat |
 | `tests/golden/pc-*` | pipecat |
 | `tests/shapes/pipecat/**` | pipecat |
 | `src/earful/livekit/**` | livekit |
 | `examples/booking/**` | livekit |
+| `examples/qa/**` | livekit |
 | `skills/**` | livekit |
 | `tests/golden/lk-*` | livekit |
 | `tests/bundles/pc-**` | pipecat |
@@ -196,9 +198,9 @@ a framework threshold is decided by the scenario and never by float rounding.
 `backend` and `harness` events. The framework's own `fw.*` events explain a run and
 decide nothing (`docs/contracts.md`, section 2).
 
-**The reference ledgers change only on purpose.** `tests/golden/` holds 62 ledgers that
-every platform must reproduce byte for byte, 48 of LiveKit and 14 of Pipecat, and
-`tests/bundles/` holds the three reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
+**The reference ledgers change only on purpose.** `tests/golden/` holds 76 ledgers that
+every platform must reproduce byte for byte, 48 of LiveKit and 28 of Pipecat, and
+`tests/bundles/` holds the four reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
 run `scripts/check_all.sh --update`, read the diff, and say in the pull request why each
 change is expected. An unexplained diff in a reference ledger is a bug.
 
@@ -248,7 +250,8 @@ change alters how a report is drawn.
 **The README's quickstart is run.** Its two files are `examples/booking`, a test runs
 them as shipped and with the fix, and `scripts/quickstart_check.sh` follows the steps from
 a built wheel. A change to the example, to a message the README quotes or to a command it
-uses fails one of them until the README is brought along.
+uses fails one of them until the README is brought along. The example tests also run
+`examples/qa` and `examples/pipecat_qa` for each framework.
 
 ## Shapes, conformance and variations
 

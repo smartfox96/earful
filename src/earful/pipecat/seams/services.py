@@ -20,8 +20,6 @@ from ...core.search import CaseRefused
 from ...scripted import patches
 from ...scripted.parties.model import ToolSpec
 
-PRIVATE = ("_functions", "_sync_registered_tool_handlers")
-
 
 def keep_log_activation(logger: Any) -> None:
     """Put loguru's per-module switches back as they are now when the patch scope closes."""
@@ -31,15 +29,6 @@ def keep_log_activation(logger: Any) -> None:
 def tts_text_transforms(tts: Any) -> list[tuple[Any, Any]]:
     """Text transformers attached to a ``TTSService``."""
     return list(getattr(tts, "_text_transforms", []))
-
-
-def copy_llm_functions(src: LLMService, dst: LLMService) -> None:
-    """Give ``dst`` the functions the application registered on ``src``, for the run."""
-    cancel = cancel_tools(src)
-    functions = registered(dst)
-    for name, item in registered(src).items():
-        if name not in cancel:
-            patches.setitem(functions, name, item)
 
 
 @cache
@@ -66,22 +55,6 @@ def forward_tts_methods(app_tts: TTSService, target_tts: TTSService) -> None:
     """For the run, every public ``TTSService`` method called on the application's voice
     reaches ``target_tts``."""
     _forward(app_tts, target_tts, TTSService)
-
-
-def wrap_tool_registration(service: LLMService, on_change: Callable[[], None]) -> None:
-    """For the run, call ``on_change`` after each registration change on ``service``."""
-
-    def then_notify(method: Callable[..., Any]) -> Callable[..., Any]:
-        def changed(*args: Any, **kwargs: Any) -> Any:
-            result = method(*args, **kwargs)
-            on_change()
-            return result
-
-        return changed
-
-    for name in ("register_function", "register_direct_function", "unregister_function"):
-        if callable(getattr(service, name, None)):
-            patches.wrap(service, name, then_notify)
 
 
 def is_realtime_llm(processor: object) -> bool:
@@ -213,28 +186,6 @@ def service_member(service: Any, name: str) -> Any:
         ) from None
 
 
-def check_service(service: Any) -> None:
-    from . import PRIVATE as current_private
-
-    cancel_tools(service)
-    for name in current_private:
-        service_member(service, name)
-
-
-def registered(service: Any) -> Any:
-    return service_member(service, "_functions")
-
-
-def cancel_tools(service: Any) -> Any:
-    if hasattr(service, "_extension_tool_names"):  # 1.17 moved cancellation into extensions
-        return service_member(service, "_extension_tool_names")
-    return service_member(service, "_cancel_tool_names")
-
-
-def sync_handlers(service: Any, advertised: Any) -> None:
-    service_member(service, "_sync_registered_tool_handlers")(advertised)
-
-
 def extensions(service: Any) -> list[str]:
     """The names of the LLM extensions attached to a service, on releases that have them."""
     held = getattr(getattr(service, "settings", None), "extensions", None)
@@ -248,15 +199,6 @@ def context_id(frame: Any) -> str | None:
 
 def advertised_tools(context: Any) -> Any:
     return getattr(context, "tools", None)
-
-
-def declared_functions(reader: Any) -> list[str]:
-    cancel: set[str] = cancel_tools(reader)
-    return [
-        name
-        for name in getattr(reader, "_functions", {})
-        if name is not None and name not in cancel
-    ]
 
 
 def tool_expects_reply(result: Any, properties: Any) -> bool:

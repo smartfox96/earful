@@ -63,7 +63,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
     group.addoption(
-        "--earful-preset", choices=("standard", "quick"), default=None, help="default search preset"
+        "--earful-preset",
+        choices=("standard", "quick", "thorough"),
+        default=None,
+        help="default search preset",
     )
 
 

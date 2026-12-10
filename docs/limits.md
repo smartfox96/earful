@@ -63,9 +63,8 @@ a defect of the framework, of the application or of the test is decided by a per
   `run_bot(transport, runner_args)` entrypoints with virtualized `VADProcessor`,
   `TurnAnalyzerUserTurnStopStrategy`, `OpenAIRealtimeLLMService`, and transport/RTVI
   handlers). A function the bot registers after `bot()` returns, and audio a processor
-  plays of its own, make the run invalid. A pipecat-ai release that keeps the private
-  names the scripted model reads (`LLMService._functions` and two others) elsewhere is
-  refused before the run.
+  plays of its own, make the run invalid. For entrypoints, construct the model service
+  inside the entrypoint so Earful can observe its tool registrations.
 - Audio repeated on its way to the output. A word that reaches the output with more audio
   than it was synthesized with makes the run invalid.
 - `earful init` reads LiveKit agent classes, Pipecat bot factories and both frameworks'
@@ -128,8 +127,9 @@ placing turns relative to a prefix run:
 - A1, A2 and A3 see a write only if it reaches Earful's backend, through `effect` or a
   declared `Effect`. A tool that writes some other way leaves the three unobservable for
   its intent ([`contracts.md`](contracts.md#26-a-tool-that-leaves-nothing-in-the-backend)).
-- A tool declared an effect does not run its body, so nothing the body does is tested:
-  its argument handling, its errors, the idempotency key it would send.
+- A plain `Effect` replaces the tool body. Use `Effect(target=...)` to exercise the tool’s
+  validation, errors and idempotency key through an async service stand-in. Use
+  `Effect(run_body=True)` to write to the backend before executing a stateful tool.
 - The scripted model's tool calls are checked by argument name. Argument values are not
   checked ([`testing.md`](testing.md#2-the-model)).
 - On LiveKit a scripted reply keeps to what the request allows, such as no tool call under
@@ -196,11 +196,11 @@ What the contracts leave alone:
 
 [`search.md`](search.md#7-limits) has the full list. In short:
 
-- A candidate changes one thing: one time moved, or one fault added. `pairs` and
-  `profiles` add some combinations of two. Two times each moved to boundaries are not
-  explored together.
-- A time is put 10 ms before a transition, at it and 10 ms after it. A failure that
-  holds none of those values has no candidate inside it.
+- A standard candidate moves one time or adds one fault. `pairs` also tries selected
+  combinations, including two times moved to boundaries.
+- A time is put 10 ms and 2 ms before a transition, at it, and 2 ms and 10 ms after it.
+  Standard searches try 10 ms before, at, and 10 ms after a pure word end.
+  A failure needs at least one of the sampled values.
 - The boundaries are read from one run. The search chooses where to look and does not
   prove that every ordering was tried.
 - No delay is made longer than 10 s.

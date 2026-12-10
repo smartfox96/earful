@@ -41,7 +41,7 @@ class BotFactory(Application):
 class PipelineOptions:
     vad_start_secs: float = 0.2  # Pipecat's VADParams.start_secs
     vad_stop_secs: float = 0.2  # Pipecat's VADParams.stop_secs
-    tts_word_timestamps: bool = False  # whether the voice says when each word starts
+    tts_word_timestamps: bool | None = None  # whether the voice says when each word starts
     user_speech_timeout: float = 0.6  # SpeechTimeoutUserTurnStopStrategy
     user_turn_stop_timeout: float = 5.0  # LLMUserAggregatorParams
 
@@ -57,3 +57,10 @@ class Case(DrainOptions, PipelineOptions, ScriptedCase, BotFactory):
     entrypoint: Callable[..., Any] | str | None = None
     runner_args_body: dict[str, Any] = field(default_factory=dict)
     session_id: str = "earful-session"
+
+
+def effective_word_timestamps(case: Case) -> bool:
+    """Resolve the initial scripted voice setting before any application voice is known."""
+    if case.tts_word_timestamps is None:
+        return case.entrypoint is None
+    return case.tts_word_timestamps

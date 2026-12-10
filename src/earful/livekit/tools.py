@@ -19,6 +19,7 @@ from ..core.witnessing import witness
 from ..scripted import patches
 from ..scripted.ceilings import cancel
 from ..scripted.discovery import observe
+from ..scripted.service_standin import effect_target
 from . import seams
 
 _CONTEXT_PARAM = "earful_run_context"
@@ -249,8 +250,14 @@ def witnessed(
         write = witness.effects.get(called_as, effect)
         token = current_tool.set(tool)
         try:
-            if write is None or arguments is None:
+            if write is None or arguments is None or write.target is not None:
+                with effect_target(write):
+                    result = await fn(*args, **kwargs)
+            elif write.run_body:
+                receipt = await write.write(bound)
                 result = await fn(*args, **kwargs)
+                if write.result is not None:
+                    result = write.result(receipt, bound)
             else:
                 result = await write.make(bound)
         except asyncio.CancelledError:

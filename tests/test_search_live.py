@@ -759,12 +759,14 @@ def test_moving_one_thing_at_a_time_never_hangs_up_during_a_write():
 def test_a_booking_made_again_because_the_user_left_during_a_slow_write_is_found_by_pairs():
     found = hangups_and_writes_of(CUT_SHORT, pairs=True)
     assert found.original.failures == ()
-    assert found.summary()["found"]["A2/rule"]["changed"] == [f"{SLOW_WRITE} + user.hangup 0"]
+    stretched = [t for t in found.breaking(BOOKED_TWICE) if t.candidate.base == SLOW_WRITE]
+    assert stretched
+    assert {t.candidate.what for t in stretched} == {f"{SLOW_WRITE} + user.hangup 0"}
     assert all(
         t.candidate.case["delays"] == [{"of": "backend.latency", "nth": 1, "us": 1_500_000}]
-        for t in found.breaking(BOOKED_TWICE)
+        for t in stretched
     )
-    (measured,) = found.windows(BOOKED_TWICE)
+    (measured,) = [w for w in found.windows(BOOKED_TWICE) if w.under == SLOW_WRITE]
     assert measured.variable == HANGUP and not measured.instant
     assert (measured.lo_end, measured.hi_end) == ("blocked", "passes")
     assert measured.lo_unjudged == "A2 had nothing to judge beyond it (no instance)"

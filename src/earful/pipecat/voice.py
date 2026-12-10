@@ -94,6 +94,10 @@ class StampedTTS(TTSService):
             self._bound[context_id] = call
         await super().on_turn_context_created(context_id)
 
+    @property
+    def word_timestamps(self) -> bool:
+        return self._word_timestamps
+
     def give_word_times(self) -> None:
         """Say when each word starts, as the application's voice does."""
         self._word_timestamps = True

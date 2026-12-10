@@ -162,19 +162,19 @@ earful = <earful.pytest_plugin.Earful object at 0x...>
 
     def test_every_timing_and_fault_near_it(earful):
 >       earful.explore(booking).assert_contracts()
-E       earful.core.checker.report.ContractFailure: booking on livekit-agents 1.9.1: 774 cases tried, 774 judged, 1 contract rule(s) broken
+E       earful.core.checker.report.ContractFailure: booking on livekit-agents 1.9.1: 1050 cases tried, 1050 judged, 1 contract rule(s) broken
 E       Earful built the session with scripted speech recognition, model replies, speech synthesis and silence-based turn detection. Application entry code was not run.
-E           837 run(s): 6 to find where to put things, 770 for the cases, 61 to measure the failures
+E           1110 run(s): 6 to find where to put things, 1046 for the cases, 58 to measure the failures
 E           by contract: pass, fail, nothing to judge, evidence lost
-E           A1      0     0   774     0
-E           A2    479   287     8     0
-E           A3    710     0    64     0
-E           M1    773     0     1     0
-E           M2    774     0     0     0
-E           L1    763     0    11     0
-E           L2      0     0   774     0
+E           A1      0     0  1050     0
+E           A2    648   389    13     0
+E           A3    961     0    89     0
+E           M1   1048     0     2     0
+E           M2   1050     0     0     0
+E           L1   1032     0    18     0
+E           L2      0     0  1050     0
 E
-E       A2/rule  in 287 case(s)
+E       A2/rule  in 389 case(s)
 E           2 durable effects for 'book-table'; the scenario authorized 1
 E           changed: backend.timeout 1, commit first
 E           also by changing: backend.timeout 1, commit first + backend.latency 1; backend.timeout 1, commit first + backend.wait 1; backend.timeout 1, commit later; backend.timeout 1, commit later + backend.wait 1
@@ -190,13 +190,17 @@ search 1 (booking) breaks A2/rule: backend.timeout 1, commit first
     report  .earful/test_booking.py-test_every_timing_and_fault_near_it/search-1.booking.A2-rule.html
 =========================== short test summary info ============================
 FAILED test_booking.py::test_every_timing_and_fault_near_it - earful.core.che...
-========================= 1 failed, 1 passed in 25.19s =========================
+========================= 1 failed, 1 passed =========================
 ```
 
-Earful ran the conversation 774 times, each with one time moved or one backend fault
-added. In 287 of them the restaurant holds two bookings. The simplest is the first one
+Earful ran the conversation 1050 times, each with one time moved or one backend fault
+added. In 389 of them the restaurant holds two bookings. The simplest is the first one
 listed: the reservation service takes the booking, the agent's tool stops waiting before
 it hears back, the model is told the tool failed and tries again.
+
+The [LiveKit Q&A example](https://github.com/smartfox96/earful/tree/main/examples/qa)
+tests a documentation assistant that retrieves an answer, stops when the caller
+interrupts, and flags the article for review using an idempotent ticket service.
 
 **4. Look at it.** The failure names a report. Open it in a browser:
 

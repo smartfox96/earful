@@ -4,6 +4,7 @@ import ast
 import importlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -443,7 +444,7 @@ def test_the_readme_shows_the_example_as_it_is_in_the_repository():
         assert f"```python\n{source}```" in README, f"the README does not show {name} as it is"
     assert 'idempotency_key=f"table-for-{party_size}"' in README
     for line in (
-        "A2/rule  in 287 case(s)",
+        "A2/rule  in 389 case(s)",
         "2 durable effects for 'book-table'; the scenario authorized 1",
         "changed: backend.timeout 1, commit first",
         "search 1 (booking) breaks A2/rule: backend.timeout 1, commit first",
@@ -782,6 +783,20 @@ def test_kept_bundle_and_golden_counts_match_repository_files():
     contracts_doc = (ROOT / "docs/contracts.md").read_text()
     assert f"The {len(lk_golden)} LiveKit reference" in contracts_doc
     assert f"The {len(pc_golden)} Pipecat reference" in contracts_doc
+    contributing = (ROOT / "CONTRIBUTING.md").read_text()
+    assert f"holds {len(lk_golden) + len(pc_golden)} ledgers" in contributing
+    assert f"{len(lk_golden)} of LiveKit and {len(pc_golden)} of Pipecat" in contributing
+    words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+    count = words[len(bundles)] if len(bundles) < len(words) else str(len(bundles))
+    assert f"{count} reduced historical failures" in contributing
+
+
+def test_contributing_lists_the_generated_ci_scope_tables():
+    generated = subprocess.check_output(
+        [sys.executable, str(ROOT / "scripts/ci_scope.py"), "--table"],
+        text=True,
+    ).strip()
+    assert generated in (ROOT / "CONTRIBUTING.md").read_text()
 
 
 def test_every_name_the_api_and_troubleshooting_pages_import_exists():
@@ -921,9 +936,16 @@ def test_the_limits_page_quotes_the_numbers_the_code_has():
     assert f"| pipecat-ai | {', '.join(SUPPORT['pipecat-ai'].tested)} |" in LIMITS
     for text in (page, " ".join(TROUBLESHOOTING.split())):
         assert f"ended after {STALL_SECONDS:g} real seconds" in text
-    step = max(OFFSETS_US) // 1000
-    assert sorted(OFFSETS_US) == [-step * 1000, 0, step * 1000]
-    assert f"put {step} ms before a transition, at it and {step} ms after it" in page
+    from earful.core.search.space import WORD_OFFSETS_US
+
+    far, near = max(OFFSETS_US) // 1000, min(n for n in OFFSETS_US if n > 0) // 1000
+    assert OFFSETS_US == (-far * 1000, -near * 1000, 0, near * 1000, far * 1000)
+    assert (
+        f"put {far} ms and {near} ms before a transition, at it, "
+        f"and {near} ms and {far} ms after it" in page
+    )
+    assert WORD_OFFSETS_US == (-far * 1000, 0, far * 1000)
+    assert f"{far} ms before, at, and {far} ms after a pure word end" in page
     assert f"No delay is made longer than {DELAY_LIMIT_US // 1_000_000} s" in page
     project = (ROOT / "pyproject.toml").read_text()
     pythons = re.findall(r'"Programming Language :: Python :: (3\.\d+)"', project)

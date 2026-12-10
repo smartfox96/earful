@@ -106,7 +106,7 @@ def test_the_testing_page_quotes_the_cases_its_search_plans():
             in page
         )
         assert f"The default search above is {cases} cases." in page
-        assert f"the {cases} cases of section 5 take" in " ".join(page.split())
+        assert f"the {cases} cases of section 5 across workers" in " ".join(page.split())
     else:
         assert cases > 0
         assert f"inline_booking on livekit-agents {release}:" in page

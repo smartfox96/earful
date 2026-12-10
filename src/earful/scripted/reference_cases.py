@@ -30,7 +30,7 @@ class ReferenceSpec:
     hangup: float | None = None
     drain_delay: float = 5.0
     uses_tool: bool = False
-    word_timestamps: bool = False
+    word_timestamps: bool | None = None
 
 
 def _booking(confirmation: str) -> ScriptedModel:

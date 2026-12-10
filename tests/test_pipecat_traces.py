@@ -133,9 +133,9 @@ def test_pipecat_realtime_matches_canonical_trace(monkeypatch):
     bridges: list[PipecatRealtimeBridge] = []
     orig_install = PipecatRealtimeBridge.install
 
-    def _capture_install(self: PipecatRealtimeBridge) -> None:
+    def _capture_install(self: PipecatRealtimeBridge, registrations: Any) -> None:
         bridges.append(self)
-        orig_install(self)
+        orig_install(self, registrations)
 
     monkeypatch.setattr(PipecatRealtimeBridge, "install", _capture_install)
 

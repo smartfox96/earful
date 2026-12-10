@@ -27,6 +27,7 @@ from ..case import (
 from ..clock import VirtualTimeLoop, left_the_clock, now_us, patch_report, run_real, run_virtual
 from ..http import virtual_http
 from ..result import RunEvidence, RunResult
+from ..service_standin import install_effect_targets
 from ..timing import WorldOrigin
 from .context import RunContext, record_end, record_start
 from .lifecycle import drive, within
@@ -91,6 +92,7 @@ def run(
             stack.enter_context(failures_into(errors))
             stack.enter_context(active_marks())
             stack.enter_context(context.raised.on_loop(loop))
+            install_effect_targets(case.effects)
             http = stack.enter_context(virtual_http(case.http, context))
             ports = await stack.enter_async_context(build(case, context))
             record_start(context, case, seed, framework, ports.config())

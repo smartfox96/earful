@@ -35,7 +35,7 @@ from ..scripted.parties.realtime import ScriptedRealtimeServer
 from ..scripted.world import WorldOrigin
 from . import pipeline as pipelines
 from . import seams
-from .case import Case, bot_context
+from .case import Case, bot_context, effective_word_timestamps
 from .clock import VirtualClock
 from .config import _header
 from .memory import Memory, summarize
@@ -144,7 +144,7 @@ def build_scripted(
         ttfb=case.tts_ttfb,
         ttfb_us=faults.ttfb_us,
         synthesis_rate=case.tts_synthesis_rate,
-        word_timestamps=case.tts_word_timestamps,
+        word_timestamps=effective_word_timestamps(case),
         drop_word_events=faults.drop_word_events,
         burst=faults.tts_burst,
         stall=faults.tts_stall,
@@ -225,9 +225,8 @@ def build_plan(
     plan = pipelines.inspect(build(ends), ends, *timeouts, own=case.pipeline is not None)
     # Manual summary frames reach this aggregator even when automatic summaries are off.
     attach_summary_guard(plan.assistant, witness)
-    seams.check_service(model)
     model.witness_tools(context.tools)
-    header = _header(case, witness.names, plan.options)
+    header = _header(case, witness.names, plan.options, word_timestamps=s.voice.word_timestamps)
     history = summarize(context.get_messages(), {}, None)
     if history:
         header["history"] = history

@@ -268,3 +268,34 @@ def test_a_ledger_written_in_utf_8_is_read(capsys, tmp_path, mark):
     written.write_text(mark + text, encoding="utf-8")
     status, _, err = earful(capsys, "check", written)
     assert status != REFUSED, err
+
+
+def test_thorough_search_accepts_stretch_ms(capsys, monkeypatch):
+    from types import SimpleNamespace
+
+    from test_search import BOOK, WINDOW, a_case, answers
+
+    from earful._cli import commands
+    from earful.core.search import explore
+
+    author = a_case(BOOK, WINDOW)
+    seen = []
+
+    def search(source, **options):
+        seen.append((source, options["preset"], options["stretch_us"]))
+        return explore(
+            source,
+            answers(lambda case: False),
+            preset=options["preset"],
+            stretch_us=options["stretch_us"],
+            variables=(),
+            faults=[],
+        )
+
+    monkeypatch.setattr(commands, "_scenario", lambda _: (SimpleNamespace(explore=search), author))
+    flags = ("search", "test:booking", "--stretch-ms", 2000, "--workers", 0)
+    status, _, err = earful(capsys, *flags)
+    assert status == REFUSED and "--stretch-ms needs --pairs or --thorough" in err
+    status, _, _ = earful(capsys, *flags, "--thorough")
+    assert status == OK
+    assert seen == [(author, "thorough", 2_000_000)]

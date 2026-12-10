@@ -41,6 +41,11 @@ SETTINGS = (
         OVERRIDDEN,
         "substituted.tts.word_timestamps",
     ),
+    Setting(
+        "Case(tts_word_timestamps=False) over a voice that gives them",
+        OVERRIDDEN,
+        "substituted.tts.word_timestamps",
+    ),
 )
 
 __all__ = ["SETTINGS"]

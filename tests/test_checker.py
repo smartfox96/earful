@@ -120,6 +120,18 @@ def test_reference_ledgers_get_the_documented_outcomes(path):
         expected.update(A2=PASS)
     if case == "cough_during_tool_call":
         expected.update(A2=PASS, M1=NOT_EXERCISED, L1=FAIL, L2=NOT_EXERCISED)
+    if case == "entrypoint_greeting":
+        expected.update(L2=NOT_EXERCISED)
+    if case == "http_keyed_retry":
+        expected.update(A2=PASS, L2=NOT_EXERCISED)
+    if case == "realtime_book_then_interrupt":
+        expected.update(A2=PASS, A3=PASS)
+    if case == "async_tool_interrupted":
+        expected.update(A2=PASS, A3=PASS, L2=NOT_EXERCISED)
+    if case == "cut_without_word_times":
+        expected.update(A2=PASS, M1=FAIL, L2=NOT_EXERCISED)
+    if case == "retires_intent":
+        expected.update(A1=PASS, A2=PASS)
     assert check(read_jsonl(path)).outcomes() == expected
 
 

@@ -200,7 +200,8 @@ def test_as_written(earful):
 
 
 def test_every_timing_and_fault_near_it(earful):
-    earful.explore(booking).assert_contracts(allow=["M2/rule d"])
+    # This bot discards the conversation context when the caller hangs up.
+    earful.explore(booking).assert_contracts(allow=["M2/rule d", "M1/rule 4", "M1/rule 5"])
 ```
 
 1. **`bot(llm)` registers the bot's functions** on the model service Earful hands it, as
@@ -221,13 +222,12 @@ def test_every_timing_and_fault_near_it(earful):
    in place. In direct `bot=` / `pipeline=` mode, real services/transports, VAD analyzers
    or processors, turn models, non-standard turn strategies and threads are refused in one
    line before the run.
-4. **Two results a search of a Pipecat bot can find after a hangup.** M2 rule d: the user
-   hung up while the reply before a function call played, and the context has neither
-   the call nor its result. M1 rule 2: without `tts_word_timestamps=True` on the case,
-   Pipecat keeps none of a reply that was cut short. If the application keeps the
-   context as the record of the call, both are real: write the record from the function
-   instead. If it discards the context when the call ends, allow both by name:
-   `assert_contracts(allow=["M2/rule d", "M1/rule 2"])`.
+4. **Memory after a hangup.** M2 rule d can show a finished tool whose call and result
+   never reached the context. Scripted Pipecat bots emit word timestamps by default.
+   A hangup at a word start can leave a word in memory before it was audible (M1 rule 4)
+   or mark a reply complete inside its final word (M1 rule 5). With
+   `tts_word_timestamps=False`, interrupted sentence text can be lost (M1 rule 2).
+   Allow individual rules only when the application discards the context after the call.
 5. **Context policy, expectations, metamorphic and diff** work identically via
    `ContextPolicy`, `mark_context`, `expect`, `metamorphic` and `diff` imported from
    `earful.pipecat`.

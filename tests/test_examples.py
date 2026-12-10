@@ -103,3 +103,10 @@ def test_with_an_idempotency_key_sent_the_second_booking_is_gone(example):
     if VERSION >= QUICKSTART_RELEASE:
         result.assert_outcomes(passed=2)
         assert not (example.path / ".earful").exists()
+
+
+def test_the_qa_example_runs_the_conversation_and_search(pytester):
+    qa = EXAMPLE.with_name("qa")
+    for name in ("agent.py", "test_qa.py"):
+        shutil.copy(qa / name, pytester.path / name)
+    run(pytester).assert_outcomes(passed=2)

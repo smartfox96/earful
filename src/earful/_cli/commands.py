@@ -93,8 +93,8 @@ def _search(args: argparse.Namespace) -> int:
         raise Refused("--out needs --keep to name the bundles to write")
     if args.out is not None and args.out.exists() and not args.out.is_dir():
         raise Refused(f"--out needs a directory, got {args.out}")
-    if args.stretch_ms is not None and not args.pairs:
-        raise Refused("--stretch-ms needs --pairs")
+    if args.stretch_ms is not None and not (args.pairs or args.preset == "thorough"):
+        raise Refused("--stretch-ms needs --pairs or --thorough")
     if keep and args.out is None:
         raise Refused("--keep needs --out, the directory to write bundles to")
     faults = (
@@ -124,7 +124,7 @@ def _search(args: argparse.Namespace) -> int:
             max_runs=args.max_runs,
             planned=lambda plan: print(f"earful: {plan}", file=sys.stderr),
             metamorphic=args.metamorphic,
-            preset="quick" if args.quick else None,
+            preset=args.preset,
             **_in_us(
                 delay_limit_us=args.delay_limit_ms, wait_us=args.wait_ms, stretch_us=args.stretch_ms
             ),

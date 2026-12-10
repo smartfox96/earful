@@ -425,7 +425,7 @@ Arguments = dict[str, Any]  # a tool call's arguments, by parameter name
 
 @dataclass(frozen=True)
 class Effect:
-    """One durable write, declared for a tool as a whole and made in place of its body.
+    """One durable write associated with a tool or with a callable it uses.
 
     ``payload`` defaults to the call's arguments as JSON, ``key`` to no idempotency key and
     ``result`` to the receipt. ``latency`` is in seconds.
@@ -437,16 +437,47 @@ class Effect:
     result: Callable[[str, Arguments], Any] | None = None
     latency: float = 0.0
 
+    target: tuple[Any, str] | str | None = None
+    run_body: bool = False
+
     def __post_init__(self) -> None:
         if not isinstance(self.intent, str) or not self.intent:
             raise ValueError(f"an effect names its intent, a non-empty string; got {self.intent!r}")
         seconds("effect latency", self.latency)
+        if not isinstance(self.run_body, bool):
+            raise TypeError("Effect.run_body must be a bool")
+        if self.target is not None:
+            if self.run_body:
+                raise ValueError(
+                    "Effect cannot set both target and run_body: target already runs the tool body"
+                )
+            if isinstance(self.target, str):
+                module, sep, qualified = self.target.partition(":")
+                valid = bool(sep) and all(
+                    part.isidentifier() for part in (*module.split("."), *qualified.split("."))
+                )
+            else:
+                valid = (
+                    isinstance(self.target, tuple)
+                    and len(self.target) == 2
+                    and isinstance(self.target[1], str)
+                    and bool(self.target[1])
+                    and hasattr(self.target[0], self.target[1])
+                )
+            if not valid:
+                raise ValueError(
+                    "Effect.target needs an existing (owner, attribute) or 'module:qualname'"
+                )
+
+    async def write(self, arguments: Arguments) -> str:
+        """Record the write and return its receipt."""
+        payload = json_value(arguments) if self.payload is None else self.payload(arguments)
+        key = self.key(arguments) if callable(self.key) else self.key
+        return await effect(self.intent, payload, key=key, latency=self.latency)
 
     async def make(self, arguments: Arguments) -> Any:
         """Make the write for a call with ``arguments`` and return the tool's result."""
-        payload = json_value(arguments) if self.payload is None else self.payload(arguments)
-        key = self.key(arguments) if callable(self.key) else self.key
-        receipt = await effect(self.intent, payload, key=key, latency=self.latency)
+        receipt = await self.write(arguments)
         return receipt if self.result is None else self.result(receipt, arguments)
 
 

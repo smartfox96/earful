@@ -61,7 +61,7 @@ directly.
 The Pipecat adapter shares `seconds_per_letter_us`, `tts_ttfb_us`, `drain_delay_us`,
 `drain_timeout_us`, `backend_mode` and optional `tts_synthesis_rate`. Its turn settings are `vad_start_us`, `vad_stop_us`,
 `user_speech_timeout_us` and `user_turn_stop_timeout_us`. Its voice accepts
-`tts_word_timestamps` as a boolean. [Pipecat scenarios](pipecat.md)
+`tts_word_timestamps` as a boolean when explicitly set. [Pipecat scenarios](pipecat.md)
 
 When a scenario contains relative turns, Earful resolves their start and end times on the virtual clock before scheduling candidates. Workers and saved bundles receive the concrete speech times.
 
@@ -175,8 +175,9 @@ rule for, and that run is not valid. A search with some of these still has a res
 that raises is an error in the scenario's code or in Earful, and no search is expected to
 have one. One such case fails the search's assertion, and `earful search` exits 3. So does
 a search that tried no case or could judge none of the cases it tried, and one in which a
-run made to find where to put things raised or was not valid evidence (section 3, What a
-search reports).
+required run made to find where to put things raised or was not valid evidence (section 3,
+What a search reports). An invalid or refused first boundary move is reported with the cases
+tried. It supplies no timeline for a second move.
 
 A refusal is the adapter declining a case before anything runs: data that is not
 `earful.case/1`, a setting it does not have, a scenario that contradicts itself. It
@@ -187,8 +188,9 @@ raises `CaseRefused`, a `ValueError`. Whatever else a run raises is an error, a
 
 For a short search, use `preset="quick"` or `earful search --quick`. The preset places
 handles at each exact transition and skips per-word ends. It still tries every single
-fault selected for the run. The default `standard` preset includes nearby offsets and
-word ends.
+fault selected for the run. The default `standard` preset samples five offsets at
+control transitions and three at pure word ends. Use `preset="thorough"` or
+`earful search --thorough` to enable pairs and use all five offsets at word ends.
 
 Timing defects occur at boundaries: the user interrupts as the first audio arrives, or a
 tool returns as the turn is being committed. Stepping a time in fixed increments finds
@@ -215,12 +217,12 @@ used.
 | `hangup` | The user leaves and the session is closed. Moved by `user.hangup` |
 
 **Candidates.** For each handle, each transition and each offset, change the handle's
-variable so that the handle falls there. The offsets are 10 ms before, exactly at, and
-10 ms after: one audio frame, the finest regular step at which a framework is given audio.
+variable so that the handle falls there. The offsets are −10, −2, 0, +2 and +10 ms.
+A transition that marks only a word end uses −10, 0 and +10 ms in the standard preset.
+A custom `offsets_us` applies to every selected transition.
 Cases that coincide are one candidate. Each candidate is run and checked.
 
-A speech or a hangup written exactly on a transition is already at it, and is put 10 ms
-either side. A delay or a wait is not put beside the moment it runs out: that transition
+A speech or a hangup written exactly on a transition is already at it, and is placed at the nonzero offsets. A delay or a wait is not put beside the moment it runs out: that transition
 is its own, and moves with it.
 
 A delay is placed against the transitions of the case as it is. A speech is placed against
@@ -270,12 +272,14 @@ Each is placed against the transitions of the run with the fault in place.
   handle is put at each transition itself, with no offset, and the ends of played words
   are left out. Such a candidate is reported as
   `backend.latency 1, stretched + user.hangup 0`.
+
+  It also reads up to 24 distinct first moves to exact boundaries, drawn across delay
+  handles and earlier speeches. It then moves a speech or hangup to a boundary of
+  that variant. For two moved speeches, the second move uses a later speech.
 - `profiles=N` draws N provider-timing profiles from the case's seed and moves every
   speech under each. A profile redraws every delay the run applied, uniformly between 0
   and twice its value (at least 1 s, at most the delay limit), in steps of 10 ms. The
   same case and N give the same profiles.
-
-Two times each moved to boundaries are not explored together.
 
 The search uses everything in the ledger to decide where to look, the framework's own
 events included. What it finds is decided by the checker alone (plus any custom
@@ -286,16 +290,17 @@ framework releases across the same timing search, use `diff` / `earful diff`
 (`docs/api.md`).
 
 **How many runs.** The number of cases grows with the handles times the transitions
-times the three offsets. A search first makes the few runs that read the boundaries, then
+times the offsets. A search first makes the few runs that read the boundaries, then
 says what it is about to run. `earful search` prints it on standard error, and
 `explore(..., planned=print)` hands it to a function. For the README's booking example:
 
 ```
-earful: 774 cases (805 placements of a time, and the faults); 770 to run, after 6 run(s) to find them. Measuring where each failure starts and ends takes more runs
+earful: 1050 cases (1081 placements of a time, and the faults); 1046 to run, after 6 run(s) to find them. Measuring where each failure starts and ends takes more runs
 ```
 
 `max_runs`, `--max-runs N` on the command line, is a budget. The runs that read the
-boundaries are always made and count against it. Once it is spent no further case is run
+baseline boundaries are always made and count against it. Pair searches use the remaining
+budget to read altered timelines. Once it is spent no further pair or candidate is run
 and no further failure is measured. Such a search is not `complete`: its report says how
 many cases were not run and how many failures were not measured, its assertion fails, and
 `earful search` exits 3 unless a rule broke. A budget is a stop for a search that turned
@@ -589,23 +594,21 @@ they change.
 ## 7. Limits
 
 - **Mostly one thing at a time.** A candidate moves one variable or adds one fault.
-  With `pairs` it combines a fault or a stretched delay with a moved speech or hangup, or
-  two faults. With `profiles` it moves a speech under redrawn delays. A stretched delay
+  With `pairs` it combines a fault, a stretched delay or a first boundary move with a
+  moved speech or hangup. It also tries selected pairs of faults. With `profiles` it moves a speech under redrawn delays. A stretched delay
   has one value, and only the writes and generations of the case as given are stretched.
   Under a fault no provider delay is moved or stretched, and the wait and the commit of a
-  second fault stay where they are put. Two times each moved to boundaries are not
-  explored together, and neither are three changes of any kind.
+  second fault stay where they are put. The two-time search uses a bounded sample of
+  exact boundaries. Three-change combinations use random sampling.
 - **The boundaries are those of one run.** Once a moved event falls somewhere new it
   changes what follows, so a handle aimed at a later transition may meet a timeline that
   has moved. The search chooses where to look. It does not prove that every ordering was
   tried.
-- **A failure is found only at three values beside each transition.** A handle is put
-  10 ms before a transition, at it and 10 ms after it. A window that holds none of those
-  values has no candidate inside it: one that opens and closes between two transitions,
-  more than 10 ms from each, and also one that lies strictly inside the 10 ms on one side
-  of a transition, such as from 2 ms to 8 ms after it.
-  Stepping a variable in fixed increments (`scripts/contracts_sweep.py`) covers those
-  ([`contracts.md`](contracts.md#sweeps)).
+- **A failure must contain a sampled time.** The default sample is −10, −2, 0, +2 and
+  +10 ms at control transitions and −10, 0 and +10 ms at pure word ends. A window
+  from 2 ms to 8 ms after a control transition contains the +2 ms sample. A narrower
+  window between samples can still escape the search. Stepping a variable in fixed
+  increments can cover other values ([`contracts.md`](contracts.md#sweeps)).
 - **Reached means aimed at.** The coverage list records that a case was built to put a
   handle beside a transition of the run the search read, and that the run of that case
   could be judged. It does not check that the transition still fell at that instant in

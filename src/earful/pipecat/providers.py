@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from pipecat.adapters.llm.schemas.direct_function import DirectFunctionWrapper
 from pipecat.frames.frames import (
     Frame,
     FunctionCallCancelFrame,
@@ -35,7 +36,7 @@ from ..scripted.parties.model import (
 )
 from . import seams
 from .memory import CALL, IN_PROGRESS, Memory, summarize
-from .tools import ToolWitness, witness_service_tools
+from .tools import ToolWitness
 from .user import ScriptedSTT, ScriptedUser
 from .voice import SAMPLE_RATE, StampedTTS
 
@@ -80,8 +81,9 @@ class ScriptedLLM(LLMService):
         self._allow_dynamic_tools = allow_dynamic_tools
         self._call_ids: set[str] = set()
         self._calls = 0
-        self._explicit: dict[str, Any] = {}
-        self._witnessed: list[object] = []  # handlers the witness is already around
+        self._explicit: dict[str | None, Any] = {}
+        self._advertised: dict[str, Any] = {}
+        self._in_context_sync = False
         self.listed: frozenset[str] | None = None  # the functions the header names, once written
         self.activity = Activity()
         self.replies = Replies()
@@ -97,13 +99,14 @@ class ScriptedLLM(LLMService):
     ) -> None:
         super().register_function(
             function_name,
-            handler,
+            self._witness.wrap(handler),
             cancel_on_interruption=cancel_on_interruption,
             timeout_secs=timeout_secs,
             cancellable_by_llm=cancellable_by_llm,
         )
-        if self._allow_dynamic_tools:
-            self.witness_tools()
+        if not self._in_context_sync:
+            self._explicit[function_name] = self._witness.original(handler)
+            self._publish_tools()
 
     def register_direct_function(
         self,
@@ -112,30 +115,38 @@ class ScriptedLLM(LLMService):
         cancel_on_interruption: bool | None = None,
         timeout_secs: float | None = None,
     ) -> None:
+        name = DirectFunctionWrapper(handler).name
         super().register_direct_function(
-            handler,
+            self._witness.wrap(handler, direct=True),
             cancel_on_interruption=cancel_on_interruption,
             timeout_secs=timeout_secs,
         )
-        if self._allow_dynamic_tools:
-            self.witness_tools()
+        if not self._in_context_sync:
+            self._explicit[name] = self._witness.original(handler)
+            self._publish_tools()
 
     def unregister_function(self, function_name: str | None) -> None:
         super().unregister_function(function_name)
-        if self._allow_dynamic_tools:
-            self.witness_tools()
+        self._forget_tool(function_name)
 
-    def witness_tools(self, advertised: Any = None) -> None:
-        """Put the witness around every function the application has registered, however
-        it did so. ``advertised`` is a context's tools, whose handlers Pipecat registers
-        when it first sees the context."""
-        names = witness_service_tools(
-            self,
-            self._witness,
-            self._witnessed,
-            advertised=advertised,
-            explicit=self._explicit,
-        )
+    def unregister_direct_function(self, handler: Any) -> None:
+        super().unregister_direct_function(handler)
+        self._forget_tool(DirectFunctionWrapper(handler).name)
+
+    def _forget_tool(self, name: str | None) -> None:
+        self._explicit.pop(name, None)
+        if name is not None:
+            self._advertised.pop(name, None)
+        self._publish_tools()
+
+    def _publish_tools(self, advertised: Any = None) -> None:
+        builtins = seams.builtin_tool_names(self)
+        names = {
+            name or "*"
+            for name in self._explicit.keys() | self._advertised.keys()
+            if name not in builtins
+        }
+        self._witness.publish(names, advertised)
         if self.listed is not None and not self._allow_dynamic_tools:
             new = sorted(names - self.listed)
             if new:
@@ -144,25 +155,34 @@ class ScriptedLLM(LLMService):
                     "does not list it; dynamically registered handlers cannot be tested"
                 )
 
+    def witness_tools(self, advertised: Any) -> None:
+        self._advertised = self._witness.advertised(advertised)
+        for name, handler in self._advertised.items():
+            if name in self._explicit and handler != self._explicit[name]:
+                self._witness.refusal = (
+                    f"bot() registered {name!r} ahead of a different handler advertised "
+                    "by the pipeline; Pipecat would call the bot's handler in its place"
+                )
+                break
+        self._publish_tools(advertised)
+
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
-        if isinstance(frame, LLMContextFrame):
-            for tool in seams.schema_handlers(frame.context.tools):
-                handler = tool.handler
-                if (
-                    handler is not None
-                    and tool.name in self._explicit
-                    and handler != self._explicit[tool.name]
-                ):
-                    self._witness.refusal = (
-                        f"bot() registered {tool.name!r} ahead of a different handler advertised "
-                        "by the pipeline; Pipecat would call the bot's handler in its place"
-                    )
-                    return
-        await super().process_frame(frame, direction)
         if not isinstance(frame, LLMContextFrame):
+            await super().process_frame(frame, direction)
             await self.push_frame(frame, direction)
             return
-        self.witness_tools()  # the base class has just registered what this context advertises
+        self.witness_tools(frame.context.tools)
+        if self._witness.refusal:
+            return
+        self._in_context_sync = True
+        try:
+            await super().process_frame(frame, direction)
+        finally:
+            self._in_context_sync = False
+        self._advertised = {
+            name: handler for name, handler in self._advertised.items() if self.has_function(name)
+        }
+        self._publish_tools(frame.context.tools)
         foreign = [name for name in seams.extensions(self) if name != "AsyncToolLLMExtension"]
         if foreign and self._witness.refusal is None:
             self._witness.refusal = (

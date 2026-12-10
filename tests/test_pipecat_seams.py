@@ -42,27 +42,31 @@ class _DummyProcessor(FrameProcessor):
     pass
 
 
-def test_llm_service_private_function_registry_and_extensions():
-    src = LLMService()
-    dst = LLMService()
-    seams.check_service(src)
-    assert isinstance(seams.registered(src), dict)
-    cancel = seams.cancel_tools(src)
-    assert isinstance(cancel, (set, frozenset, list, dict))
-    assert isinstance(seams.extensions(src), list)
+def test_llm_service_registration_tap_and_extensions():
+    src, dst = LLMService(), LLMService()
 
-    async def my_tool(params):
+    async def named(params):
         pass
 
-    src.register_function("my_tool", my_tool)
-    assert seams.declared_functions(src) == ["my_tool"]
-    seams.copy_llm_functions(src, dst)
-    assert "my_tool" in seams.registered(dst)
+    async def direct(params):
+        pass
 
-    schema = ToolsSchema(
-        standard_tools=[FunctionSchema(name="my_tool", description="d", properties={}, required=[])]
-    )
-    seams.sync_handlers(dst, schema)
+    src.register_function("prebuilt", named)
+    with seams.tap_llm_registrations() as tap:
+        fresh = LLMService()
+        fresh.register_function("named", named, timeout_secs=7)
+        fresh.register_direct_function(direct)
+        assert set(tap.records[fresh]) == {"named", "direct"}
+        tap.copy(fresh, dst)
+        assert dst.has_function("named") and dst.has_function("direct")
+        fresh.unregister_direct_function(direct)
+        fresh.unregister_function("named")
+        tap.copy(fresh, src)
+        assert not src.has_function("named") and not src.has_function("direct")
+        tap.copy(src, dst)
+        assert dst.has_function("prebuilt")
+    assert seams.builtin_tool_names(src) == set()
+    assert isinstance(seams.extensions(src), list)
 
 
 def test_aggregator_and_turn_controller_private_slots():
@@ -270,8 +274,6 @@ def test_service_forwarding_and_tool_registration():
     from pipecat.services.tts_service import TTSService
 
     source, target = LLMService(), LLMService()
-    seen = []
-    seams.wrap_tool_registration(target, lambda: seen.append(seams.declared_functions(target)))
     seams.forward_llm_methods(source, target)
 
     async def reserve(params):
@@ -285,7 +287,6 @@ def test_service_forwarding_and_tool_registration():
     source.register_direct_function(reserve)
     source.unregister_function("reserve")
     assert not source.has_function("reserve")
-    assert seen == [["reserve"], ["reserve"], []]
 
     class Voice(TTSService):
         async def run_tts(self, text, context_id):

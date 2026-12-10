@@ -104,8 +104,20 @@ def _parser() -> argparse.ArgumentParser:
         "search", _search, "Search a scenario for the timings and faults that break a contract."
     )
     scenario(sub)
-    sub.add_argument(
-        "--quick", action="store_true", help="place at exact transitions and skip word ends"
+    preset = sub.add_mutually_exclusive_group()
+    preset.add_argument(
+        "--quick",
+        action="store_const",
+        dest="preset",
+        const="quick",
+        help="place at exact transitions and skip word ends",
+    )
+    preset.add_argument(
+        "--thorough",
+        action="store_const",
+        dest="preset",
+        const="thorough",
+        help="try pairs and use all five offsets at word ends",
     )
     sub.add_argument(
         "--variables",
@@ -166,7 +178,7 @@ def _parser() -> argparse.ArgumentParser:
         "--stretch-ms",
         type=int,
         metavar="MS",
-        help="how long --pairs makes a slow write or generation (default 1500)",
+        help="how long --pairs or --thorough makes a slow write or generation (default 1500)",
     )
     sub.add_argument(
         "--delay-limit-ms",
