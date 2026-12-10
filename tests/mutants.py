@@ -9468,7 +9468,7 @@ MUTANTS = [
     Mutant(
         "checker labels: a contract result has only its ID",
         "src/earful/core/checker/report.py",
-        'out.append(f"{name}  {result.outcome:<13}  {DECLARED[name].title}")',
+        'out.append(f"{name}  {result.outcome:<13}  {contract_title(name)}".rstrip())',
         'out.append(f"{name}  {result.outcome}")',
         first="check_prints_each_contract",
     ),
@@ -9520,5 +9520,26 @@ MUTANTS = [
         "sync_http(detail, client, request.method, str(request.url))",
         "detail",
         first="sync_http_names_the_caller",
+    ),
+    Mutant(
+        "checker labels: only built-in contracts have titles",
+        "src/earful/core/checker/labels.py",
+        '    return {"expect": "Custom expectations", "METAMORPHIC": "Metamorphic relations"}.get(name, "")\n',
+        '    return ""\n',
+        first="report_lines_label_custom or search_labels_custom",
+    ),
+    Mutant(
+        "search labels: long contract names touch a five-digit count",
+        "src/earful/core/search/describe.py",
+        "            column = max(4, len(contract) + 1)\n",
+        "            column = 4\n",
+        first="search_labels_custom",
+    ),
+    Mutant(
+        "livekit: an MCP server refusal recommends the entrypoint",
+        "src/earful/livekit/options.py",
+        '_PROVIDERS = {"stt", "vad", "llm", "tts", "turn_detection"}\n',
+        '_PROVIDERS = {"stt", "vad", "llm", "tts", "mcp_servers", "turn_detection"}\n',
+        first="mcp_servers_session_option",
     ),
 ]

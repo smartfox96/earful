@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..outcome import decide
 from .contracts import DECLARED
-from .labels import label_of, labeled
+from .labels import contract_title, label_of, labeled
 
 if TYPE_CHECKING:
     from ..predicate import Predicate
@@ -232,7 +232,7 @@ class Report:
         if not self.valid:
             return [*out, *(f"invalid: {reason}" for reason in self.invalid)]
         for name, result in self.results.items():
-            out.append(f"{name}  {result.outcome:<13}  {DECLARED[name].title}")
+            out.append(f"{name}  {result.outcome:<13}  {contract_title(name)}".rstrip())
             for v in result.verdicts:
                 if v.outcome != PASS or v.flags or passes or measures:
                     out.append(f"    {v.outcome}: {json.dumps(v.instance)} {v.summary}")

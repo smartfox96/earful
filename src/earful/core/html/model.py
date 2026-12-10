@@ -7,7 +7,7 @@ from typing import Any
 
 from ..checker import FAIL, NOT_EXERCISED, PASS, UNOBSERVABLE, Report
 from ..checker.contracts import DECLARED
-from ..checker.labels import label_of
+from ..checker.labels import contract_title, label_of
 from .widths import display_cells
 
 Event = dict[str, Any]
@@ -24,7 +24,7 @@ ELLIPSIS = "…"
 CONTRACT_TITLES = {name: (c.title, c.statement) for name, c in DECLARED.items()}
 
 CONTRACT_TITLES["expect"] = (
-    "Custom expectations",
+    contract_title("expect"),
     "Scenario-specific temporal expectations declared with earful.expect.",
 )
 

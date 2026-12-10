@@ -12,7 +12,7 @@ from livekit.agents.utils import is_given
 from . import seams
 
 _USE_ENTRYPOINT = "use Case(entrypoint=...) to virtualize providers in place"
-_PROVIDERS = {"stt", "vad", "llm", "tts", "mcp_servers", "turn_detection"}
+_PROVIDERS = {"stt", "vad", "llm", "tts", "turn_detection"}
 
 
 def realtime_provider_refusal(provider: object) -> str:

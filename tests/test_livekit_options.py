@@ -143,8 +143,18 @@ def test_an_agent_with_a_provider_of_its_own_is_refused(provider):
 )
 def test_an_agent_option_earful_does_not_model_is_refused(option, value):
     case = _case(agent=lambda: lk.Agent(instructions="t", **{option: value}))
-    with pytest.raises(ValueError, match=f"^Agent sets its own {option}"):
+    with pytest.raises(ValueError, match=f"^Agent sets its own {option}") as caught:
         run_case(case)
+    if option == "mcp_servers":
+        assert str(caught.value) == (
+            "Agent sets its own mcp_servers, which reaches an MCP server over the network"
+        )
+
+
+def test_mcp_servers_session_option_is_refused_without_an_entrypoint_hint():
+    said = "session_kwargs 'mcp_servers' reaches an MCP server over the network"
+    with pytest.raises(ValueError, match=f"^{re.escape(said)}$"):
+        options.refuse_session_kwargs({"mcp_servers": [object()]})
 
 
 def test_an_agent_turn_option_the_header_states_has_to_be_the_case_s():

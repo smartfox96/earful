@@ -144,6 +144,6 @@ model tries a failed tool call again.
 | [`CHANGELOG.md`](https://github.com/smartfox96/earful/blob/main/CHANGELOG.md) | Changes by release |
 
 On Linux and macOS, livekit-agents 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0 and 1.9.1
-runs on Python 3.10 to 3.14. pipecat-ai 1.16.0, 1.17.0, on Linux and macOS, Python 3.11 to 3.13.
+run on Python 3.10 to 3.14. pipecat-ai 1.16.0, 1.17.0, on Linux and macOS, Python 3.11 to 3.13.
 
 [Contributing](https://github.com/smartfox96/earful/blob/main/CONTRIBUTING.md) · Apache-2.0

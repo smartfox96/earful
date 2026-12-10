@@ -52,6 +52,14 @@ LOST_LABELS: dict[str, str] = {
 }
 
 
+def contract_title(name: str) -> str:
+    """Return the title of a contract or a group of custom checks."""
+    contract = DECLARED.get(name)
+    if contract is not None:
+        return contract.title
+    return {"expect": "Custom expectations", "METAMORPHIC": "Metamorphic relations"}.get(name, "")
+
+
 def label_of(predicate: Predicate | str) -> str:
     """Return a presentation label, or an empty string for unknown text."""
     text = str(predicate)
