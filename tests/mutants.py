@@ -7874,7 +7874,7 @@ MUTANTS = [
         "src/earful/pipecat/providers.py",
         '        self._ledger.append(\n            "llm",\n            "llm.request",\n            call=call,\n            handle=None,\n            step=None,\n            agent=None,\n            items=items,\n            **extra,\n        )\n',
         "        pass\n",
-        first="pipecat_scripted_model_forwards_non_context_frames",
+        first="pipecat_scripted_model_records_the_request",
     ),
     Mutant(
         "pipecat/providers: ScriptedLLM._generate omit self._errors.append(f'call {call}: {wrong}')",
@@ -7895,7 +7895,7 @@ MUTANTS = [
         "src/earful/pipecat/providers.py",
         "        if self.listed is not None and not self._allow_dynamic_tools:\n",
         "        if not (self.listed is not None and (not self._allow_dynamic_tools)):\n",
-        first="pipecat_scripted_model_forwards_non_context_frames",
+        first="pipecat_a_function_registered_after_bot_returns",
     ),
     Mutant(
         "pipecat/realtime: _InMemoryRealtimeWebSocket.push_server_event omit self.received_messages.append(payload)",
@@ -8091,7 +8091,7 @@ MUTANTS = [
         "src/earful/pipecat/user.py",
         "        await self.push_frame(frame, direction)\n",
         "        pass\n",
-        first="pipecat_scripted_model_forwards_non_context_frames",
+        first="pipecat_scripted_user_forwards_pipeline_frames",
     ),
     Mutant(
         "pipecat/user: ScriptedUser._script omit self._ledger.append('world', 'provider.fault_injected', of=of, nth=nth, us=us)",
@@ -8112,14 +8112,14 @@ MUTANTS = [
         "src/earful/pipecat/user.py",
         "                    await self.push_frame(\n                        VADUserStartedSpeakingFrame(\n                            start_secs=self._start_secs, timestamp=time.time()\n                        )\n                    )\n",
         "                    pass\n",
-        first="pipecat_scripted_model_forwards_non_context_frames",
+        first="pipecat_scripted_user_pushes_vad_start_and_stop",
     ),
     Mutant(
         "pipecat/user: ScriptedUser._script omit self.push_frame(VADUserStoppedSpeakingFrame(stop_secs=self._stop_secs,…",
         "src/earful/pipecat/user.py",
         "                    await self.push_frame(\n                        VADUserStoppedSpeakingFrame(\n                            stop_secs=self._stop_secs, timestamp=time.time()\n                        )\n                    )\n",
         "                    pass\n",
-        first="pipecat_scripted_model_forwards_non_context_frames",
+        first="pipecat_scripted_user_pushes_vad_start_and_stop",
     ),
     Mutant(
         "pipecat/user: ScriptedSTT.process_frame omit self._mutes.append((now_us(), frame.mute))",

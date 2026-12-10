@@ -926,6 +926,83 @@ def test_pipecat_scripted_model_forwards_non_context_frames(monkeypatch):
     forwarded.assert_awaited_once_with(frame, direction)
 
 
+def test_pipecat_scripted_model_records_the_request_before_the_reply(monkeypatch):
+    from earful.pipecat.providers import ScriptedLLM
+
+    async def generate():
+        ledger = Ledger(now_us)
+        ledger.append("harness", "run.start")
+        witness = ToolWitness(ledger, {})
+        model = ScriptedLLM(
+            ledger,
+            pc.ScriptedModel().otherwise(say="Hello."),
+            [],
+            witness,
+            ttft_us={},
+            duration_us={},
+        )
+        monkeypatch.setattr(model, "push_frame", AsyncMock())
+        context = LLMContext([{"role": "user", "content": "Good morning."}])
+        await model._generate(context, 1)
+        return ledger.events
+
+    recorded = run_virtual(generate)
+    request, response = [
+        event for event in recorded if event["kind"] in {"llm.request", "llm.response"}
+    ]
+    assert (request["kind"], response["kind"]) == ("llm.request", "llm.response")
+    assert request["data"]["call"] == response["data"]["call"] == 1
+    assert request["data"]["items"][0]["text"] == "Good morning."
+
+
+def test_pipecat_scripted_user_forwards_pipeline_frames(monkeypatch):
+    from earful.pipecat.user import ScriptedUser
+    from earful.scripted.world import WorldOrigin
+
+    async def forward():
+        ledger = Ledger(now_us)
+        user = ScriptedUser(
+            ledger, [], WorldOrigin(ledger), asyncio.Event(), start_secs=0.2, stop_secs=0.3
+        )
+        frame = EndWorkerFrame()
+        direction = FrameDirection.DOWNSTREAM
+        processed, forwarded = AsyncMock(), AsyncMock()
+        monkeypatch.setattr(FrameProcessor, "process_frame", processed)
+        monkeypatch.setattr(user, "push_frame", forwarded)
+        await user.process_frame(frame, direction)
+        processed.assert_awaited_once_with(frame, direction)
+        forwarded.assert_awaited_once_with(frame, direction)
+
+    asyncio.run(forward())
+
+
+def test_pipecat_scripted_user_pushes_vad_start_and_stop_frames(monkeypatch):
+    from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+
+    from earful.pipecat.user import ScriptedUser
+    from earful.scripted.world import WorldOrigin
+
+    async def speak():
+        ledger = Ledger(now_us)
+        ledger.append("harness", "run.start")
+        user = ScriptedUser(
+            ledger,
+            [pc.UserSpeech(0.25, 0.75, "Hello")],
+            WorldOrigin(ledger),
+            asyncio.Event(),
+            start_secs=0.2,
+            stop_secs=0.3,
+        )
+        pushed = AsyncMock()
+        monkeypatch.setattr(user, "push_frame", pushed)
+        await user._script()
+        return [call.args[0] for call in pushed.await_args_list]
+
+    started, stopped = run_virtual(speak)
+    assert isinstance(started, VADUserStartedSpeakingFrame) and started.start_secs == 0.2
+    assert isinstance(stopped, VADUserStoppedSpeakingFrame) and stopped.stop_secs == 0.3
+
+
 def test_pipecat_a_function_registered_after_bot_returns_is_refused():
     """The header is written before the run, so it could not name the function."""
 
