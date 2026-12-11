@@ -212,7 +212,7 @@ class _ConversationLanes(_TimelineCanvas):
         )
         invocations = _Sub("tool calls", 34, empty="no tool was called")
         writes = _Sub("backend writes", 34, empty="no write was requested")
-        effects = run.effect_tools
+        effects = run.effect_badges
         for number in sorted(run.tools, key=_order):
             pair = run.tools[number]
             called, done = pair.start, pair.outcome
@@ -221,8 +221,8 @@ class _ConversationLanes(_TimelineCanvas):
             name = _str(called.data, "name", "?")
             arguments = _clip(_json(called.data.get("arguments")), 40)
             line1 = f"tool {number} {_clip(name, 30)}({arguments})"
-            if name in effects:
-                line1 += " [body replaced by one write]"
+            if badge := effects.get(name):
+                line1 += f" {badge}"
             if done is None:
                 glyph, line2 = "", "no outcome in the ledger"
             elif done.kind == "tool.returned":
@@ -287,15 +287,19 @@ class _ConversationLanes(_TimelineCanvas):
             requests = _Sub("HTTP requests", 20)
             for ev in run.http_requests:
                 d = ev.data
-                label = (
-                    f"http {_int(d, 'request')}: {_str(d, 'method')} {_clip(_str(d, 'url'), 72)}"
-                )
+                if ev.kind == "http.client_closed":
+                    label = f"http {_int(d, 'request')}: client closed"
+                    requests.items.append(self.flag(ev, label, "x", "c-tool"))
+                    continue
+                method = _clip(_str(d, "method"), 16)
+                label = f"http {_int(d, 'request')}: {method} {_clip(_str(d, 'url'), 72)}"
                 if intent := _str(d, "intent"):
-                    label += f" -> {intent}"
+                    label += f" -> {_clip(intent, 32)}"
                 if (tool := _int(d, "tool")) is not None:
                     label += f" (tool {tool})"
                 if (retry_of := _int(d, "retry_of")) is not None:
-                    label += f" [retry of http {retry_of} by {_str(d, 'client') or 'client'}]"
+                    client = _clip(_str(d, "client") or "client", 28)
+                    label += f" [retry of http {retry_of} by {client}]"
                 requests.items.append(self.flag(ev, label, "dot", "c-tool"))
             lane.subs.append(requests)
         return lane

@@ -15,19 +15,27 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from . import case as cases
-from .bundle_relation import divergence, framework_of, reduce_variant, replay_pair
+from .bundle_relation import (
+    check_standard_bundle,
+    divergence,
+    framework_of,
+    reduce_variant,
+    replay_pair,
+    verify_confirmed_capture,
+)
 from .checker import CONTRACTS, FAIL, PASS, check
 from .checker.report import RULES, parse_rule
 from .fault_targets import fault_targets
 from .ledger import LAST_READER, ledger_hash, read_jsonl, write_jsonl
 from .ledger import SCHEMA as LEDGER
 from .metamorphic import RELATIONS
-from .predicate import ExpectationPredicate, Predicate, details_of, failures
+from .predicate import ExpectationPredicate, Predicate, details_of
 from .reduce import Reduced
 from .schema import validate as ledger_errors
 from .search import CaseRefused, Outcome, Run, Runner, judged
 from .shrink import Shrunk, shrink
 from .temporal import Expectation
+from .validator import IntegerValidator
 
 SCHEMA = "earful.bundle/1"
 SCHEMA_MINOR = 3
@@ -51,14 +59,19 @@ def load_schema() -> dict[str, Any]:
     return json.loads(text)
 
 
-def validate(manifest: Any) -> list[str]:
-    """Every way ``manifest`` departs from earful.bundle/1. An empty list means valid."""
+@lru_cache(maxsize=1)
+def _validator() -> Draft202012Validator:
     schema = load_schema()
     Draft202012Validator.check_schema(schema)
+    return IntegerValidator(schema)
+
+
+def validate(manifest: Any) -> list[str]:
+    """Every way ``manifest`` departs from earful.bundle/1. An empty list means valid."""
     errors = [
         f"{'/'.join(str(p) for p in error.absolute_path) or 'manifest'}: {error.message}"
         for error in sorted(
-            Draft202012Validator(schema).iter_errors(manifest),
+            _validator().iter_errors(manifest),
             key=lambda e: list(map(str, e.absolute_path)),
         )
     ]
@@ -172,12 +185,10 @@ def capture(
             f"{repeats} runs made after the reduction; {not_kept}"
         )
     minimal_events = runs[0]
-    if confirm is not None and not relation and exp is None:
-        report = check(minimal_events)
-        if not report.valid or predicate not in failures(report):
-            raise ValueError(
-                f"the reduced case did not break {predicate} in a fresh process; {not_kept}"
-            )
+    if confirm is not None:
+        verify_confirmed_capture(
+            found_events, minimal_events, predicate, relation=relation, exp=exp, not_kept=not_kept
+        )
     header = minimal_events[0]["data"]
     minor = 2 if header["framework"].get("support") == "untested" else 1
     if relation:
@@ -343,7 +354,13 @@ def load(directory: Path) -> Bundle:
         ):
             raise ValueError(f"{directory / FILES['minimal'][1]} does not demonstrate {predicate}")
     else:
-        _check_standard(directory, manifest, events["minimal"], predicate)
+        check_standard_bundle(
+            str(directory / FILES["minimal"][1]),
+            manifest["formats"]["contracts"],
+            CONTRACTS,
+            events["minimal"],
+            predicate,
+        )
     return Bundle(
         directory,
         manifest,
@@ -353,20 +370,6 @@ def load(directory: Path) -> Bundle:
         events,
         tuple(FILES[which][0] for which in FILES if "case_digest" not in manifest[which]),
     )
-
-
-def _check_standard(
-    directory: Path, manifest: dict[str, Any], events: list[Event], predicate: Predicate
-) -> None:
-    report = check(events)
-    if predicate not in failures(report):
-        under = f"under {CONTRACTS}"
-        if manifest["formats"]["contracts"] != CONTRACTS:
-            under += f", and the bundle was kept under {manifest['formats']['contracts']}"
-        raise ValueError(
-            f"{directory / FILES['minimal'][1]} does not break {predicate} {under}: the "
-            "bundle does not show the failure it names"
-        )
 
 
 @dataclass

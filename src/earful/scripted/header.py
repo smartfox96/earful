@@ -46,7 +46,19 @@ def declarations(
     }
     if effects:
         header["effects"] = [
-            {"tool": tool, "intent": declared.intent} for tool, declared in sorted(effects.items())
+            {
+                "tool": tool,
+                "intent": declared.intent,
+                **(
+                    {
+                        "replaces_body": False,
+                        **({"target": declared.target} if declared.target is not None else {}),
+                    }
+                    if declared.target is not None or declared.run_body
+                    else {}
+                ),
+            }
+            for tool, declared in sorted(effects.items())
         ]
     if not case.context_policy.is_default():
         header["context_policy"] = case.context_policy.to_json()

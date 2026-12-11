@@ -4326,7 +4326,7 @@ MUTANTS = [
     Mutant(
         "html: a tool whose body a write replaced is not marked",
         "src/earful/core/html/lanes.py",
-        "            if name in effects:\n",
+        "            if badge := effects.get(name):\n",
         "            if False:\n",
         first="outcomes_are_told_apart",
     ),
@@ -5724,15 +5724,15 @@ MUTANTS = [
     ),
     Mutant(
         "bundle: a recorded ledger that does not break the manifest's rule is loaded",
-        "src/earful/core/bundle.py",
+        "src/earful/core/bundle_relation.py",
         "    if predicate not in failures(report):\n",
         "    if False:\n",
         first="not_what_its_manifest_records",
     ),
     Mutant(
         "bundle: a refusal does not say which contracts the bundle was kept under",
-        "src/earful/core/bundle.py",
-        '        if manifest["formats"]["contracts"] != CONTRACTS:\n            under +=',
+        "src/earful/core/bundle_relation.py",
+        "        if manifest_contracts != contracts_version:\n            under +=",
         "        if False:\n            under +=",
         first="kept_under_the_contracts_before",
     ),
@@ -6841,7 +6841,7 @@ MUTANTS = [
     ),
     Mutant(
         "metamorphic: noise_diverges ignores spurious playout pauses",
-        "src/earful/core/metamorphic.py",
+        "src/earful/core/metamorphic_oracles.py",
         "    if noisy_pauses > base_pauses:\n",
         "    if False:\n",
         first="metamorphic_noise_invariance_catches_pause_and_shrinks",
@@ -6855,7 +6855,7 @@ MUTANTS = [
     ),
     Mutant(
         "metamorphic: retry_diverges ignores duplicated committed effects",
-        "src/earful/core/metamorphic.py",
+        "src/earful/core/metamorphic_oracles.py",
         "    base_fx, retried_fx = _committed_effects(base), _committed_effects(retried)\n    if base_fx != retried_fx:\n",
         "    base_fx, retried_fx = _committed_effects(base), _committed_effects(retried)\n    if False:\n",
         first="metamorphic_retry_idempotency_keyed_pass_and_fail",

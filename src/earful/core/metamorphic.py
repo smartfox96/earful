@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from . import case as cases
 from .case import Variable
-from .checker import FAIL, check
-from .checker.records import plain
-from .checker.view import View
-from .ledger import normalize_payload, value_key
+from .metamorphic_oracles import (
+    noise_diverges,
+    noise_separated,
+    retry_diverges,
+    valid_noise_variant,
+)
 from .predicate import Predicate
 from .reduce import reduce_case
 from .search import DELAY_LIMIT_US, WAIT_US, Event, Run, Runner, Window, transitions
 from .search.space import SearchSpace
-from .unicode import has_transcript
 
 RELATIONS = ("noise-invariance", "retry-idempotency")
 
@@ -98,99 +98,11 @@ class MetamorphicReport:
         return "\n".join(lines)
 
 
-def _committed_effects(events: list[Event]) -> Counter[tuple[str, str]]:
-    req = {
-        e["data"]["request"]: (
-            e["data"]["intent"],
-            value_key(normalize_payload(e["data"]["payload"])),
-        )
-        for e in events
-        if e["kind"] == "effect.requested"
-    }
-    counts: Counter[tuple[str, str]] = Counter()
-    for e in events:
-        if e["kind"] == "effect.committed":
-            info = req.get(e["data"]["request"], (e["data"]["intent"], ""))
-            counts[info] += 1
-    return counts
-
-
-def _spoken_segments(events: list[Event]) -> list[str]:
-    if events and events[0].get("kind") == "run.start":
-        return [
-            plain(seg.text_played)
-            for seg in View(events).heard_segments()
-            if seg.audible and plain(seg.text_played)
-        ]
-    out = []
-    for e in events:
-        if e["kind"] == "playout.finished" and e["data"].get("audible"):
-            text = plain(e["data"].get("text_played", ""))
-            if text:
-                out.append(text)
-    return out
-
-
-def _tool_outcomes(events: list[Event]) -> dict[str, Counter[str]]:
-    names = {e["data"]["tool"]: e["data"]["name"] for e in events if e["kind"] == "tool.called"}
-    out: dict[str, Counter[str]] = {}
-    for e in events:
-        if e["kind"] in ("tool.returned", "tool.raised", "tool.cancelled"):
-            name = names.get(e["data"]["tool"], str(e["data"]["tool"]))
-            out.setdefault(name, Counter())[e["kind"]] += 1
-    return out
-
-
-def noise_diverges(base: list[Event], noisy: list[Event]) -> list[str]:
-    """Why ``noisy`` diverges from ``base`` under sub-threshold wordless noise, if at all."""
-    reasons: list[str] = []
-    base_stalled = bool(base[-1]["data"].get("stalled"))
-    noisy_stalled = bool(noisy[-1]["data"].get("stalled"))
-    if noisy_stalled and not base_stalled:
-        reasons.append("pipeline/session stalled under sub-threshold noise")
-    base_pauses = sum(e["kind"] == "playout.paused" for e in base)
-    noisy_pauses = sum(e["kind"] == "playout.paused" for e in noisy)
-    if noisy_pauses > base_pauses:
-        reasons.append(
-            f"sub-threshold noise paused playout ({noisy_pauses} vs {base_pauses} baseline)"
-        )
-    base_fx, noisy_fx = _committed_effects(base), _committed_effects(noisy)
-    if base_fx != noisy_fx:
-        reasons.append(
-            f"committed backend effects diverged: {dict(noisy_fx)} vs baseline {dict(base_fx)}"
-        )
-    base_tools, noisy_tools = _tool_outcomes(base), _tool_outcomes(noisy)
-    for name, counts in noisy_tools.items():
-        base_cancelled = base_tools.get(name, Counter()).get("tool.cancelled", 0)
-        if counts.get("tool.cancelled", 0) > base_cancelled:
-            reasons.append(f"tool {name!r} was cancelled by sub-threshold noise")
-    base_outcomes, noisy_outcomes = check(base).outcomes(), check(noisy).outcomes()
-    for contract, outcome in sorted(noisy_outcomes.items()):
-        if outcome == FAIL and base_outcomes.get(contract) != FAIL:
-            reasons.append(f"{contract} failed under sub-threshold noise")
-    base_spoken, noisy_spoken = _spoken_segments(base), _spoken_segments(noisy)
-    if base_spoken != noisy_spoken:
-        reasons.append(
-            f"spoken replies diverged under sub-threshold noise: "
-            f"{noisy_spoken!r} vs baseline {base_spoken!r}"
-        )
-    return reasons
-
-
-def retry_diverges(base: list[Event], retried: list[Event]) -> list[str]:
-    """Why a keyed timeout retry run diverges from ``base`` in committed effects."""
-    base_fx, retried_fx = _committed_effects(base), _committed_effects(retried)
-    if base_fx != retried_fx:
-        return [
-            (
-                f"committed effects diverged under keyed timeout: "
-                f"{dict(retried_fx)} vs baseline {dict(base_fx)}"
-            )
-        ]
-    return []
-
-
-def _insert_noise(case: cases.Case, start_us: int, duration_us: int) -> cases.Case | None:
+def _insert_noise(
+    case: cases.Case, start_us: int, duration_us: int, min_silence_us: int = 0
+) -> cases.Case | None:
+    if not noise_separated(case["speeches"], start_us, start_us + duration_us, min_silence_us):
+        return None
     out = cases.with_speech_inserted(
         case,
         {
@@ -215,6 +127,7 @@ def _noise_candidates(case: cases.Case, base_events: list[Event]) -> list[cases.
     if min_int <= 20_000:
         return []
     min_speech = header["providers"]["vad"].get("min_speech_us", 0)
+    min_silence = int(header["providers"]["vad"].get("min_silence_us", 0))
     floor_us = max(20_000, min_speech) if min_speech < min_int else 20_000
     duration_us = min(min_int - 1, max(floor_us, min_int // 2))
     points: set[int] = set()
@@ -232,7 +145,7 @@ def _noise_candidates(case: cases.Case, base_events: list[Event]) -> list[cases.
     out: list[cases.Case] = []
     seen: set[str] = set()
     for at_us in sorted(points):
-        cand = _insert_noise(case, at_us, duration_us)
+        cand = _insert_noise(case, at_us, duration_us, min_silence)
         if cand is None:
             continue
         key = cases.canonical(cand)
@@ -352,7 +265,7 @@ def _run_noise_invariance(
     delay_limit_us: int = DELAY_LIMIT_US,
 ) -> MetamorphicFinding:
     def _holds(c: cases.Case) -> bool:
-        if not any(not has_transcript(s["transcript"]) for s in c["speeches"]):
+        if not valid_noise_variant(c, base_events):
             return False
         ev = runner.ledger(c)
         return ev is not None and bool(noise_diverges(base_events, ev))
@@ -412,6 +325,8 @@ def _run_retry_idempotency(
                     variants.append(slower)
 
     def _holds(c: cases.Case) -> bool:
+        if not c["faults"]:
+            return False
         ev = runner.ledger(c)
         return ev is not None and bool(retry_diverges(base_events, ev))
 
@@ -426,7 +341,7 @@ def _run_retry_idempotency(
         shrink=shrink,
         run_limit=run_limit,
         delay_limit_us=delay_limit_us,
-        drop_speeches=True,
+        drop_speeches=False,
         not_built=not_built,
     )
 
@@ -492,4 +407,5 @@ __all__ = [
     "metamorphic",
     "noise_diverges",
     "retry_diverges",
+    "valid_noise_variant",
 ]

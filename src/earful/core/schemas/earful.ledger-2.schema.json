@@ -1094,6 +1094,14 @@
               "intent": {
                 "$ref": "#/$defs/intent_id",
                 "description": "The intent the write is for."
+              },
+              "replaces_body": {
+                "type": "boolean",
+                "description": "Whether the write replaced the tool's own body. Omitted or true when replaced; false for target stand-ins and run_body=True."
+              },
+              "target": {
+                "type": "string",
+                "description": "Optional target callable stand-in path when Effect(target=...) was declared."
               }
             }
           }
@@ -1183,6 +1191,10 @@
                   }
                 ],
                 "description": "Fault timing parameter in microseconds. Null for backend.error and optional for tts.drop_word_events."
+              },
+              "applied": {
+                "type": "boolean",
+                "description": "Optional boolean for backend.stall indicating whether the stalled write applied on the backend."
               }
             }
           }

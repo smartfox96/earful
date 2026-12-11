@@ -68,6 +68,17 @@ def _drop_predicate(outcome: Outcome, predicate: Predicate) -> Outcome:
     return replace(outcome, failures=tuple(p for p in outcome.failures if p != predicate))
 
 
+def _preserve_metamorphic(previous: Outcome, fresh: Outcome) -> Outcome:
+    meta = tuple(p for p in previous.failures if p.contract == "METAMORPHIC")
+    if not meta:
+        return fresh
+    merged_failures = tuple(dict.fromkeys((*fresh.failures, *meta)))
+    merged_outcomes = dict(fresh.outcomes)
+    if "METAMORPHIC" in previous.outcomes:
+        merged_outcomes["METAMORPHIC"] = previous.outcomes["METAMORPHIC"]
+    return replace(fresh, failures=merged_failures, outcomes=merged_outcomes)
+
+
 def confirm_failures(exploration: Exploration, confirm_run: Run) -> None:
     """Re-run each failure ``exploration`` would report in ``confirm_run`` (a fresh process).
     Confirmed failures keep the fresh-process ledger and outcome; failures that only occurred
@@ -89,14 +100,25 @@ def confirm_failures(exploration: Exploration, confirm_run: Run) -> None:
     def replace_tried(case_key: str, outcome: Outcome) -> None:
         for index, tried in enumerate(exploration.tried):
             if cases.canonical(tried.candidate.case) == case_key:
-                exploration.tried[index] = Tried(tried.candidate, outcome)
+                exploration.tried[index] = Tried(
+                    tried.candidate, _preserve_metamorphic(tried.outcome, outcome)
+                )
 
     for predicate in predicates:
         reproduced = False
         if predicate in exploration.original.failures:
             outcome, _ = check_fresh(exploration.case)
-            exploration.original = outcome
+            exploration.original = _preserve_metamorphic(exploration.original, outcome)
             reproduced = predicate in outcome.failures
+        shrunk = exploration.shrunk.get(predicate)
+        if shrunk is not None:
+            shrunk_key = cases.canonical(shrunk.case)
+            outcome, _ = check_fresh(shrunk.case)
+            replace_tried(shrunk_key, outcome)
+            if predicate in outcome.failures:
+                reproduced = True
+            else:
+                exploration.shrunk.pop(predicate, None)
         if not reproduced:
             for item in _pick_candidates(exploration, predicate):
                 key = cases.canonical(item.candidate.case)

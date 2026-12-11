@@ -44,10 +44,29 @@ def _retarget_fault_counts(
                 return None
             trial = copy.deepcopy(reduced)
             trial["faults"][idx]["nth"] = candidate_nth
-            # Also retarget a paired delay on the same occurrence if present.
-            for delay in trial["delays"]:
-                if delay["of"] == "backend.latency" and delay["nth"] == nth:
-                    delay["nth"] = candidate_nth
+            # Also retarget a paired backend.latency delay when retargeting a backend fault.
+            if fault["of"] in cases.FAULT_KINDS:
+                paired = [
+                    d for d in trial["delays"] if d["of"] == "backend.latency" and d["nth"] == nth
+                ]
+                if paired:
+                    existing = next(
+                        (
+                            d
+                            for d in trial["delays"]
+                            if d["of"] == "backend.latency" and d["nth"] == candidate_nth
+                        ),
+                        None,
+                    )
+                    if existing is not None:
+                        existing["us"] = paired[0]["us"]
+                        trial["delays"] = [
+                            d
+                            for d in trial["delays"]
+                            if not (d["of"] == "backend.latency" and d["nth"] == nth)
+                        ]
+                    else:
+                        paired[0]["nth"] = candidate_nth
             if breaks(trial):
                 return trial, f"{fault['of']} #{nth} -> #{candidate_nth}"
     return None
@@ -260,7 +279,13 @@ def shrink(
     ``predicate``. Once ``max_runs`` is spent, returns what it has with ``complete`` false.
     Raises ``ValueError`` if ``case`` does not break ``predicate`` to begin with."""
     expect = (predicate.expectation,) if isinstance(predicate, ExpectationPredicate) else ()
-    runner = run if isinstance(run, Runner) else Runner(run, expect=expect)
+    if isinstance(run, Runner):
+        if expect and any(exp not in run.expect for exp in expect):
+            runner = Runner(run.run, expect=tuple(dict.fromkeys((*run.expect, *expect))))
+        else:
+            runner = run
+    else:
+        runner = Runner(run, expect=expect)
     start = runner.runs
     if cases.validate(case) or not runner.breaks(case, predicate):
         raise ValueError(f"the case does not break {predicate}; there is nothing to reduce")

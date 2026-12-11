@@ -178,7 +178,16 @@ def _http_requested(walk: Walk, e: Event, where: str) -> None:
         errors.append(f"{where}: tool {d['tool']} was never called")
     if d["intent"] is not None and d["intent"] not in walk.declared:
         errors.append(f"{where}: HTTP request for undeclared intent {d['intent']!r}")
+    retry_of = d.get("retry_of")
+    if retry_of is not None and (retry_of not in walk.http_requests or retry_of >= d["request"]):
+        errors.append(f"{where}: retry_of {retry_of} does not name an earlier HTTP request")
     walk.http_requests.add(d["request"])
+
+
+def _http_client_closed(walk: Walk, e: Event, where: str) -> None:
+    req = e["data"]["request"]
+    if req not in walk.http_requests:
+        walk.errors.append(f"{where}: HTTP request {req} was never requested")
 
 
 def _effect_requested(walk: Walk, e: Event, where: str) -> None:
@@ -274,6 +283,7 @@ BY_KIND: dict[str, Callable[[Walk, Event, str], None]] = {
     "tool.raised": _tool_outcome,
     "tool.cancelled": _tool_outcome,
     "http.requested": _http_requested,
+    "http.client_closed": _http_client_closed,
     "effect.requested": _effect_requested,
     "effect.committed": _effect_outcome,
     "effect.deduplicated": _effect_outcome,
