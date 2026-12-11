@@ -395,7 +395,6 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
                 resp.drop_word_cutoff_us is not None and word_start_us < resp.drop_word_cutoff_us
             )
             if keep:
-                commit_msg()
                 yield word if idx == 0 else f" {word}"
             if idx == 0 and resp.stall_us is not None:
                 self._server.record_fault("llm.stall", resp.call, resp.stall_us)

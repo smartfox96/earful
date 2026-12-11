@@ -2609,14 +2609,14 @@ MUTANTS = [
     ),
     Mutant(
         "clock: only the first run looks for models",
-        "src/earful/scripted/clock.py",
+        "src/earful/scripted/clock_models.py",
         "    for model in _models():\n",
         "    for model in [] if _LOOKED_AT else _models():\n",
         first="defined_after_the_first_run",
     ),
     Mutant(
         "clock: a model that cannot be patched is not reported",
-        "src/earful/scripted/clock.py",
+        "src/earful/scripted/clock_models.py",
         "                unpatched += names\n",
         "                pass\n",
         first="cannot_be_patched",
@@ -2714,14 +2714,14 @@ MUTANTS = [
     ),
     Mutant(
         "clock: a default built without validation reads the real clock",
-        "src/earful/scripted/clock.py",
-        "            _point_factories(own, model)\n",
+        "src/earful/scripted/clock_models.py",
+        "            _point_factories(own, model, virtual_for)\n",
         "",
         first="built_without_validation",
     ),
     Mutant(
         "clock: a field keeps the virtual clock after the run",
-        "src/earful/scripted/clock.py",
+        "src/earful/scripted/clock_models.py",
         "        own.undo()\n",
         "        pass\n",
         first="built_without_validation",
@@ -5281,8 +5281,8 @@ MUTANTS = [
     Mutant(
         "scaffold: the model gives up after one failed call",
         "src/earful/scripted/scaffold.py",
-        '"        tool_failed() & (lambda context: len(context.tool_results) >= 2),",',
-        '"        tool_failed(),",',
+        'f"        tool_failed({tool_lit}) & (lambda context: len(context.tool_results) >= 2),",',
+        'f"        tool_failed({tool_lit}),",',
         first="fails_on_a_write_the_model_repeats_without_a_key",
     ),
     Mutant(
@@ -5309,8 +5309,8 @@ MUTANTS = [
     Mutant(
         "scaffold: a date is given any text",
         "src/earful/scripted/scaffold.py",
-        'return _FORMATS.get(schema.get("format", ""), "example")',
-        'return "example"',
+        '        base = _FORMATS.get(schema.get("format", ""), "example")',
+        '        base = "example"',
         first="a_model_a_date_and_an_identifier",
     ),
     Mutant(
@@ -6284,7 +6284,7 @@ MUTANTS = [
     ),
     Mutant(
         "clock: a run reads pydantic's models where the application never imported it",
-        "src/earful/scripted/clock.py",
+        "src/earful/scripted/clock_models.py",
         '    if sys.modules.get("pydantic") is None:\n        return  # no model exists before pydantic is imported\n',
         "",
         first="reads_no_model_where_the_application_never_imported_pydantic",
@@ -8859,29 +8859,29 @@ MUTANTS = [
     Mutant(
         "scripted/entropy: _VirtualDatetime.now reverse ts is None",
         "src/earful/scripted/entropy.py",
-        "        ts = _ACTIVE_NOW() if _ACTIVE_NOW is not None else None\n        if ts is None:\n            return _REAL_DATETIME.now(tz=tz)\n",
-        "        ts = _ACTIVE_NOW() if _ACTIVE_NOW is not None else None\n        if not (ts is None):\n            return _REAL_DATETIME.now(tz=tz)\n",
+        "    def now(cls, tz: datetime.tzinfo | None = None) -> Any:\n        ts = _ACTIVE_NOW() if _ACTIVE_NOW is not None else None\n        if ts is None:\n",
+        "    def now(cls, tz: datetime.tzinfo | None = None) -> Any:\n        ts = _ACTIVE_NOW() if _ACTIVE_NOW is not None else None\n        if not (ts is None):\n",
         first="virtual_wall_clock_rebinds_direct_datetime_and_uuid_imports_and_restores",
     ),
     Mutant(
         "scripted/entropy: _virtual_uuid4 reverse _ACTIVE_RNG is None",
         "src/earful/scripted/entropy.py",
-        "def _virtual_uuid4() -> uuid.UUID:\n    if _ACTIVE_RNG is None:\n        return _REAL_UUID4()\n",
-        "def _virtual_uuid4() -> uuid.UUID:\n    if not (_ACTIVE_RNG is None):\n        return _REAL_UUID4()\n",
+        "def _virtual_uuid4() -> uuid.UUID:\n    if _ACTIVE_RNG is None:\n        current = uuid.uuid4\n",
+        "def _virtual_uuid4() -> uuid.UUID:\n    if not (_ACTIVE_RNG is None):\n        current = uuid.uuid4\n",
         first="run_real_seeded_entropy_crosscheck_timeout_and_named_filtering",
     ),
     Mutant(
         "scripted/entropy: _virtual_choice reverse _ACTIVE_RNG is None",
         "src/earful/scripted/entropy.py",
-        "def _virtual_choice(seq: Any) -> Any:\n    if _ACTIVE_RNG is None:\n        return _REAL_CHOICE(seq)\n",
-        "def _virtual_choice(seq: Any) -> Any:\n    if not (_ACTIVE_RNG is None):\n        return _REAL_CHOICE(seq)\n",
+        "def _virtual_choice(seq: Any) -> Any:\n    if _ACTIVE_RNG is None:\n        current = secrets.choice\n",
+        "def _virtual_choice(seq: Any) -> Any:\n    if not (_ACTIVE_RNG is None):\n        current = secrets.choice\n",
         first="stateful_userdata_and_deterministic_entropy_yield_identical_hashes",
     ),
     Mutant(
         "scripted/entropy: _virtual_token_bytes reverse _ACTIVE_RNG is None",
         "src/earful/scripted/entropy.py",
-        "def _virtual_token_bytes(nbytes: int | None = None) -> bytes:\n    if _ACTIVE_RNG is None:\n        return _REAL_TOKEN_BYTES(nbytes)\n",
-        "def _virtual_token_bytes(nbytes: int | None = None) -> bytes:\n    if not (_ACTIVE_RNG is None):\n        return _REAL_TOKEN_BYTES(nbytes)\n",
+        "def _virtual_token_bytes(nbytes: int | None = None) -> bytes:\n    if _ACTIVE_RNG is None:\n        current = secrets.token_bytes\n",
+        "def _virtual_token_bytes(nbytes: int | None = None) -> bytes:\n    if not (_ACTIVE_RNG is None):\n        current = secrets.token_bytes\n",
         first="run_real_seeded_entropy_crosscheck_timeout_and_named_filtering",
     ),
     Mutant(
@@ -9104,7 +9104,7 @@ MUTANTS = [
     Mutant(
         "live recording: an HTTP error loses the provider message",
         "src/earful/scripted/openai_chat.py",
-        "            detail = _http_detail(exc)",
+        "            detail = _http_detail(exc, api_key=key)",
         "            detail = exc.reason",
         first="live_completer_explains_the_http_error",
     ),
@@ -9139,7 +9139,7 @@ MUTANTS = [
     Mutant(
         "recording blocks the model completer",
         "src/earful/scripted/cassette.py",
-        "            with allow_live_sockets():\n                raw_reply = self.completer(items)",
+        "            with allow_live_sockets(), _live_host_env(self._host_env):\n                raw_reply = self.completer(items)",
         "            raw_reply = self.completer(items)",
         first="recording_allows_completer_sockets",
     ),
@@ -9503,7 +9503,7 @@ MUTANTS = [
     Mutant(
         "escape hints: a durable unmatched request gets a read-only route",
         "src/earful/scripted/escape_hints.py",
-        "    if telemetry or not (write or method in _WRITE_METHODS):\n",
+        "    if not write:\n",
         "    if True:\n",
         first="unmatched_http_names_the_caller",
     ),

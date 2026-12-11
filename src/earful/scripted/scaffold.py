@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -101,7 +102,34 @@ def placeholder(schema: dict[str, Any], defs: dict[str, Any], depth: int = 0) ->
         item = placeholder(schema.get("items", {}), defs, depth + 1)
         return [item] * schema.get("minItems", 0)
     if kind == "string":
-        return _FORMATS.get(schema.get("format", ""), "example")
+        base = _FORMATS.get(schema.get("format", ""), "example")
+        min_len = schema.get("minLength")
+        if isinstance(min_len, int) and len(base) < min_len:
+            base = base + "a" * (min_len - len(base))
+        return base
+    if kind in ("integer", "number"):
+        val: int | float = 1
+        lo: float | None = None
+        hi: float | None = None
+        if isinstance(schema.get("minimum"), (int, float)):
+            lo = float(schema["minimum"])
+        if isinstance(schema.get("exclusiveMinimum"), (int, float)):
+            ex_lo = float(schema["exclusiveMinimum"])
+            step = 1.0 if kind == "integer" else 0.5
+            lo = max(lo, ex_lo + step) if lo is not None else ex_lo + step
+        if isinstance(schema.get("maximum"), (int, float)):
+            hi = float(schema["maximum"])
+        if isinstance(schema.get("exclusiveMaximum"), (int, float)):
+            ex_hi = float(schema["exclusiveMaximum"])
+            step = 1.0 if kind == "integer" else 0.5
+            hi = min(hi, ex_hi - step) if hi is not None else ex_hi - step
+        if lo is not None and val < lo:
+            val = math.ceil(lo) if kind == "integer" else lo
+        if hi is not None and val > hi:
+            val = math.floor(hi) if kind == "integer" else hi
+        if kind == "integer":
+            return int(val)
+        return int(val) if float(val).is_integer() else val
     return _PLAIN.get(kind if isinstance(kind, str) else "", "example")
 
 
@@ -110,6 +138,33 @@ def model_lines(
 ) -> list[str]:
     """The scripted model of a first test: it calls ``called``, and once more if that fails."""
     intent = literal(called.replace("_", "-"))
+    tool_lit = literal(called)
+    retry_line = (
+        f'    .when(tool_failed({tool_lit}), say="One moment, let me try that again.", call=CALL)'
+    )
+    retry_lines = (
+        [retry_line]
+        if len(retry_line) <= 100
+        else [
+            "    .when(",
+            f"        tool_failed({tool_lit}),",
+            '        say="One moment, let me try that again.",',
+            "        call=CALL,",
+            "    )",
+        ]
+    )
+    done_line = f'    .when(tool_succeeded({tool_lit}), say="That is done.", claims=[{intent}])'
+    done_lines = (
+        [done_line]
+        if len(done_line) <= 100
+        else [
+            "    .when(",
+            f"        tool_succeeded({tool_lit}),",
+            '        say="That is done.",',
+            f"        claims=[{intent}],",
+            "    )",
+        ]
+    )
     return [
         f"# The scripted model: the first rule that holds replies. It calls the {noun} again",
         f"# once if the call fails, as a model does. Change the {noun}, its arguments and the",
@@ -117,12 +172,12 @@ def model_lines(
         *laid_out("CALL = ", (called, arguments)),
         "model = (",
         "    ScriptedModel()",
-        f'    .when(tool_succeeded(), say="That is done.", claims=[{intent}])',
+        *done_lines,
         "    .when(",
-        "        tool_failed() & (lambda context: len(context.tool_results) >= 2),",
+        f"        tool_failed({tool_lit}) & (lambda context: len(context.tool_results) >= 2),",
         '        say="Sorry, I could not do that.",',
         "    )",
-        '    .when(tool_failed(), say="One moment, let me try that again.", call=CALL)',
+        *retry_lines,
         '    .when(user_said("Please help me with this."), say="One moment.", call=CALL)',
         '    .otherwise(say="How can I help?")',
         ")",

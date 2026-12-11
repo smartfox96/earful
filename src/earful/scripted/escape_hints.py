@@ -23,7 +23,11 @@ _EFFECT = 'effects={"tool": Effect("intent", target="myapp.services:Client.write
 
 
 def _installed(path: Path) -> bool:
-    return "site-packages" in path.parts or any(path.is_relative_to(home) for home in _PACKAGES)
+    return (
+        "site-packages" in path.parts
+        or "dist-packages" in path.parts
+        or any(path.is_relative_to(home) for home in _PACKAGES)
+    )
 
 
 def is_application_path(path: Path) -> bool:
@@ -71,7 +75,14 @@ def _http_target(url: str) -> tuple[str, str, bool]:
 
 def _http_route(method: str, url: str, *, write: bool) -> str:
     root, target, telemetry = _http_target(url)
-    if telemetry or not (write or method in _WRITE_METHODS):
+    if telemetry:
+        return f'http=[HttpRoute("*", {json.dumps(root + "/*")}, response={{}})]'
+    if not write:
+        if method in _WRITE_METHODS:
+            return (
+                f"http=[HttpRoute({json.dumps(method)}, {json.dumps(target)}, "
+                'response={"ok": True})]'
+            )
         return f'http=[HttpRoute("*", {json.dumps(root + "/*")}, response={{}})]'
     return (
         f"http=[HttpRoute({json.dumps(method)}, {json.dumps(target)}, "

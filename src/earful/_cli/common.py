@@ -41,6 +41,10 @@ def _scenario_path() -> None:
     here = os.getcwd()
     if here not in sys.path:
         patches.insert(sys.path, 0, here)
+    src = os.path.join(here, "src")
+    if os.path.isdir(src) and src not in sys.path:
+        idx = sys.path.index(here) + 1 if here in sys.path else 0
+        patches.insert(sys.path, idx, src)
 
 
 def _outside(exc: BaseException) -> str | None:

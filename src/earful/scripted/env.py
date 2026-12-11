@@ -35,9 +35,14 @@ PROXY_ENV_KEYS: tuple[str, ...] = (
 )
 
 
+def is_proxy_env(key: str) -> bool:
+    """Whether ``key`` is an environment variable configuring a proxy."""
+    return key.lower().endswith("_proxy")
+
+
 class VirtualEnv:
-    """Context manager supplying dummy provider API keys where ``os.environ`` has none or an
-    empty one, and scrubbing host HTTP proxy variables for offline virtual runs."""
+    """Context manager supplying deterministic dummy provider API keys and scrubbing host
+    proxy environment variables for offline virtual runs."""
 
     def __init__(self, extra: dict[str, str] | None = None) -> None:
         self._extra = dict(extra or {})
@@ -46,14 +51,19 @@ class VirtualEnv:
 
     def __enter__(self) -> None:
         self._patches = Patches()
-        for key, value in self._defaults.items():
-            self._patches.setitem(os.environ, key, value)
-        for key in PROXY_ENV_KEYS:
-            if key not in self._extra:
-                self._patches.delitem(os.environ, key)
+        try:
+            for key, value in self._defaults.items():
+                self._patches.setitem(os.environ, key, value)
+            proxy_keys = set(PROXY_ENV_KEYS) | {k for k in os.environ if is_proxy_env(k)}
+            for key in proxy_keys:
+                if key not in self._extra:
+                    self._patches.delitem(os.environ, key)
+        except BaseException:
+            self._patches.undo()
+            raise
 
     def __exit__(self, *_exc: object) -> None:
         self._patches.undo()
 
 
-__all__ = ["PROXY_ENV_KEYS", "VIRTUAL_ENV_DEFAULTS", "VirtualEnv"]
+__all__ = ["PROXY_ENV_KEYS", "VIRTUAL_ENV_DEFAULTS", "VirtualEnv", "is_proxy_env"]

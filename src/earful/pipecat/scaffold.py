@@ -199,8 +199,8 @@ def scaffold(
         "model",
         scenario,
         "REQUIRED",
-        f"test_{scenario}_passes_once",
-        f"test_{scenario}_holds_under_timing",
+        "test_the_conversation_as_written",
+        "test_every_timing_and_fault_near_it",
     }
     if selected:
         bound |= {"tool_failed", "tool_succeeded", "user_said", "CALL"}

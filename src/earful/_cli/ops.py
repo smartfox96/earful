@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import importlib.util
 import inspect
 import json
 import keyword
@@ -38,6 +39,7 @@ def _record(args: argparse.Namespace) -> int:
                 args.output,
                 model=args.model,
                 base_url=args.base_url,
+                api_key=args.api_key,
                 seed=args.seed,
             )
     except adapter.InvalidRun as exc:
@@ -286,12 +288,19 @@ def _init(args: argparse.Namespace) -> int:
         if bot:
             raise Refused(
                 f"{args.agent} is not a class of agent (a subclass of livekit.agents.Agent). "
-                "As a function it would be a Pipecat bot, and pipecat-ai is not installed. "
-                'Install it with: pip install "earful[pipecat]"'
+                "As a function it would be a Pipecat bot or entrypoint, and pipecat-ai is not "
+                'installed. Install it with: pip install "earful[pipecat]"'
+            ) from exc
+        if importlib.util.find_spec("livekit") is None or (
+            isinstance(exc.name, str) and exc.name.split(".")[0] == "livekit"
+        ):
+            raise Refused(
+                f"{args.agent} needs livekit-agents, which is not installed. Install it with: "
+                'pip install "earful[livekit]"'
             ) from exc
         if named is not None:
             raise Refused(
-                f"{args.agent} must be a LiveKit Agent subclass or a Pipecat bot function"
+                f"{args.agent} must be a LiveKit Agent/entrypoint or a Pipecat bot/entrypoint"
             ) from exc
         raise Refused(
             f"{args.agent} needs livekit-agents, which is not installed. Install it with: "

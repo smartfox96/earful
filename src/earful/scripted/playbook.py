@@ -242,7 +242,7 @@ class ScriptedModel:
         try:
             inspect.signature(condition).bind(None)
         except TypeError as exc:
-            raise TypeError(f"when() condition must accept one Request argument: {exc}") from exc
+            raise TypeError(f"when() condition must accept one Context argument: {exc}") from exc
         given = _given(answer, say, call, claims, ttft, duration)
         return ScriptedModel((*self.rules, Rule(condition, given)), None)
 

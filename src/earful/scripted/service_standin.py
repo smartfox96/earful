@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
+from types import ModuleType
 from typing import Any
 
 from ..core.backend import Effect
 from ..core.search import CaseRefused
 from . import patches
+from .entropy import _is_user_module
 
 _active: ContextVar[Effect | None] = ContextVar("earful_effect_target", default=None)
 
@@ -50,7 +53,12 @@ def _patch(owner: Any, name: str, effects: list[Effect]) -> None:
         raise TypeError("the target must be an async callable")
     signature = inspect.signature(original)
     if isinstance(owner, type) and descriptor is not staticmethod:
-        receiver = next(iter(signature.parameters), None)
+        first_param = next(iter(signature.parameters.values()), None)
+        if first_param is not None and first_param.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        ):
+            receiver = first_param.name
 
     @wraps(original)
     async def replaced(*args: Any, **kwargs: Any) -> Any:
@@ -68,6 +76,14 @@ def _patch(owner: Any, name: str, effects: list[Effect]) -> None:
         return await declared.make(arguments)
 
     patches.setattr(owner, name, descriptor(replaced) if descriptor else replaced)
+    if isinstance(owner, ModuleType):
+        for mod_name, mod in list(sys.modules.items()):
+            if not _is_user_module(mod_name, mod) or mod is owner:
+                continue
+            assert mod is not None
+            for attr, value in list(vars(mod).items()):
+                if value is original:
+                    patches.setattr(mod, attr, replaced)
 
 
 def install_effect_targets(effects: dict[str, Effect]) -> None:

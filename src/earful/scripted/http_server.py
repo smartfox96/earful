@@ -12,14 +12,14 @@ from collections.abc import Coroutine, Sequence
 from dataclasses import dataclass, replace
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, Protocol
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 from ..core import case_rules as rules
 from ..core.backend import BackendError, Pending, current_tool
 from ..core.timebase import to_seconds
 from ..core.witnessing import witness
 from .escape_hints import app_callsite, refused_proxy, unmatched_http, unmatched_websocket
-from .http import HttpRequest, HttpRoute, _pattern, _payload, _request, _response
+from .http import HttpRequest, HttpRoute, _normalize_url, _pattern, _payload, _request, _response
 
 if TYPE_CHECKING:
     from .kernel.context import RunContext
@@ -27,6 +27,37 @@ if TYPE_CHECKING:
 _BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
 _UNFRAMED = b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
 _NO_BODY = (204, 304)
+_SECRET_QUERY_KEYS = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "key",
+        "token",
+        "access_token",
+        "auth",
+        "secret",
+        "password",
+        "client_secret",
+    }
+)
+
+
+def _redact_url(url: str) -> str:
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    changed = False
+    redacted: list[tuple[str, str]] = []
+    for k, v in pairs:
+        if k.lower() in _SECRET_QUERY_KEYS:
+            redacted.append((k, "[REDACTED]"))
+            changed = True
+        else:
+            redacted.append((k, v))
+    if not changed:
+        return url
+    return parts._replace(query=urlencode(redacted, safe="[]")).geturl()
 
 
 class Wire(Protocol):
@@ -95,12 +126,15 @@ class Connection:
             return
         h11 = self._h11
         fields = dict(headers)
-        if status not in _NO_BODY and not any(k.lower() == "content-length" for k in fields):
+        no_body = (100 <= status < 200) or status in _NO_BODY
+        if not no_body and not any(
+            k.lower() in ("content-length", "transfer-encoding") for k in fields
+        ):
             fields["Content-Length"] = str(len(body))
         try:
             framed = [(k.encode("ascii"), v.encode()) for k, v in fields.items()]
             data = self._state.send(h11.Response(status_code=status, headers=framed))
-            if self.method != "HEAD" and status not in _NO_BODY and body:
+            if self.method != "HEAD" and not no_body and body:
                 data += self._state.send(h11.Data(data=body))
             data += self._state.send(h11.EndOfMessage())
         except (h11.LocalProtocolError, UnicodeError, ValueError) as exc:
@@ -183,7 +217,7 @@ class Server:
         self.requests = 0  # the requests it accepted a connection for, matched to a route
         self.connections = 0  # the connection attempts the seams saw
         self.open: set[Connection] = set()
-        self._cut: dict[tuple[str, str, bytes], tuple[int, int]] = {}
+        self._cut: dict[tuple[str, str, bytes], list[tuple[int, int]]] = {}
 
     def error(self, message: str) -> str:
         if message not in self.context.errors:
@@ -274,8 +308,7 @@ class Server:
 
     def _route(self, received: Received) -> tuple[HttpRoute, HttpRequest] | None:
         request = _request(received.method, received.url, received.headers, received.body)
-        address = urlsplit(request.url)
-        target = address._replace(path=request.path, query="", fragment="").geturl()
+        target = _normalize_url(request.url)
         methods = (request.method, "GET") if request.method == "HEAD" else (request.method,)
         for method in methods:
             for route, pattern in self.routes:
@@ -307,7 +340,7 @@ class Server:
         idempotent = request.method in ("GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE")
         if key is None and idempotent:
             digest = hashlib.sha256(request.body).hexdigest()[:16]
-            key = f"{request.method} {urlsplit(request.url).path} {digest}"
+            key = f"{request.method} {_normalize_url(request.url, include_query=True)} {digest}"
         payload = _payload(request) if route.payload is None else route.payload(request)
         return self.context.backend.begin(
             route.intent,
@@ -393,7 +426,9 @@ class Server:
     def _closed_on(self, nth: int, request: HttpRequest) -> None:
         """The server closed request ``nth`` without an answer: a same request in the same
         instant is the client library's retry."""
-        self._cut[(request.method, request.url, request.body)] = (self.context.ledger.now_us(), nth)
+        self._cut.setdefault((request.method, request.url, request.body), []).append(
+            (self.context.ledger.now_us(), nth)
+        )
 
     def _injected(self, of: str, nth: int, us: int | None) -> None:
         self.context.ledger.append("world", "provider.fault_injected", of=of, nth=nth, us=us)
@@ -402,14 +437,22 @@ class Server:
     def _http_requested(
         self, nth: int, route: HttpRoute, request: HttpRequest, connection: Connection
     ) -> None:
-        cut = self._cut.get((request.method, request.url, request.body))
-        retry = {"retry_of": cut[1]} if cut and cut[0] == self.context.ledger.now_us() else {}
+        now = self.context.ledger.now_us()
+        cut_key = (request.method, request.url, request.body)
+        cuts = self._cut.get(cut_key)
+        retry: dict[str, int] = {}
+        while cuts and cuts[0][0] < now:
+            cuts.pop(0)
+        if cuts and cuts[0][0] == now:
+            retry = {"retry_of": cuts.pop(0)[1]}
+        if cuts is not None and not cuts:
+            self._cut.pop(cut_key, None)
         self.context.ledger.append(
             "backend",
             "http.requested",
             request=nth,
             method=request.method,
-            url=request.url,
+            url=_redact_url(request.url),
             intent=route.intent,
             tool=current_tool.get(),
             client=connection.client,

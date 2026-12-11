@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import urllib.request
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -72,15 +73,44 @@ def check_http_routes(routes: Sequence[HttpRoute]) -> None:
             for code in (route.status, route.error_status)
         ):
             raise ValueError("HTTP route status and error_status must be integers from 100 to 599")
+        if "?" in route.url:
+            raise ValueError(
+                f"HttpRoute.url {route.url!r} must not include a '?query' string; "
+                "match the path and inspect HttpRequest.query in response=/key= instead"
+            )
+        params = _PARAMETER.findall(route.url)
+        if len(params) != len(set(params)):
+            dups = sorted({p for p in params if params.count(p) > 1})
+            raise ValueError(f"HttpRoute.url {route.url!r} repeats path parameter(s): {dups}")
         seconds("http.latency", route.latency)
 
 
 _PARAMETER = re.compile(r"\{([a-zA-Z_][a-zA-Z_0-9]*)\}")
 
 
+def _normalize_url(url: str, *, include_query: bool = False) -> str:
+    """Lowercase scheme/host and strip default :80/:443 ports for route matching and keying."""
+    if url.startswith("/"):
+        if include_query:
+            return url
+        return urlsplit(url).path or "/"
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    netloc = parts.netloc.lower()
+    if (scheme == "http" and netloc.endswith(":80")) or (
+        scheme == "https" and netloc.endswith(":443")
+    ):
+        netloc = netloc.rsplit(":", 1)[0]
+    path = parts.path or ("/" if "*" not in netloc else "")
+    query = parts.query if include_query else ""
+    return parts._replace(
+        scheme=scheme, netloc=netloc, path=path, query=query, fragment=""
+    ).geturl()
+
+
 def _pattern(url: str) -> re.Pattern[str]:
     # Compile each glob fragment independently so named parameters capture one path segment.
-    parts = _PARAMETER.split(url)
+    parts = _PARAMETER.split(_normalize_url(url))
     return re.compile(
         "".join(
             f"(?P<{part}>[^/]+)"
@@ -143,18 +173,26 @@ def virtual_http(routes: Sequence[HttpRoute], context: RunContext) -> Iterator[S
     """Answer the run's HTTP with its byte server: every installed async client library runs
     whole and connects to it through its seam."""
     from . import patches
-    from .env import PROXY_ENV_KEYS
+    from .env import PROXY_ENV_KEYS, is_proxy_env
     from .http_aiohttp import install_aiohttp
     from .http_httpcore import install_httpcore
     from .http_server import Server
+    from .socket_guard import live_sockets_allowed
 
     server = Server(routes, context)
+    orig_getproxies = urllib.request.getproxies
+
+    def _getproxies() -> dict[str, str]:
+        return orig_getproxies() if live_sockets_allowed() else {}
+
     with ExitStack() as stack:
         stack.callback(server.close)
         if context.virtual or routes:
             env_scope = stack.enter_context(patches.scope())
-            for key in PROXY_ENV_KEYS:
+            proxy_keys = set(PROXY_ENV_KEYS) | {k for k in os.environ if is_proxy_env(k)}
+            for key in proxy_keys:
                 env_scope.delitem(os.environ, key)
+            stack.enter_context(patches.attribute(urllib.request, "getproxies", _getproxies))
             if importlib.util.find_spec("aiohttp") is not None:
                 install_aiohttp(stack, server)
             for transport, client in _CLIENTS:

@@ -62,13 +62,14 @@ def _parser() -> argparse.ArgumentParser:
     sub = command(
         "init",
         _init,
-        "Write a first test for a livekit-agents agent class or a Pipecat bot function, "
+        "Write a first test for a LiveKit agent/entrypoint or a Pipecat bot/entrypoint, "
         "from its own tools.",
     )
     sub.add_argument(
         "agent",
         metavar="AGENT",
-        help="module:Class for a LiveKit agent or module:function for a Pipecat bot",
+        help="module:Class, module:function, or path/to/file.py:name "
+        "(LiveKit agent/entrypoint or Pipecat bot/entrypoint)",
     )
     sub.add_argument(
         "--write",
@@ -98,6 +99,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("-o", "--output", type=Path, metavar="FILE", help="write the cassette here")
     sub.add_argument("--model", default="gpt-4o-mini", metavar="MODEL", help="model to record")
     sub.add_argument("--base-url", metavar="URL", help="OpenAI-compatible API base URL")
+    sub.add_argument("--api-key", metavar="KEY", help="API key (defaults to OPENAI_API_KEY)")
     sub.add_argument("--seed", type=int, metavar="N", help="seed of the run (default 0)")
 
     sub = command(

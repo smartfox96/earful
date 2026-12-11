@@ -80,7 +80,8 @@ class _VirtualDatetime(_REAL_DATETIME, metaclass=_DatetimeMeta):
     def now(cls, tz: datetime.tzinfo | None = None) -> Any:
         ts = _ACTIVE_NOW() if _ACTIVE_NOW is not None else None
         if ts is None:
-            return _REAL_DATETIME.now(tz=tz)
+            current = datetime.datetime
+            return (_REAL_DATETIME if current is _VirtualDatetime else current).now(tz=tz)
         if tz is None:
             return _REAL_DATETIME.fromtimestamp(ts, tz=datetime.timezone.utc).replace(tzinfo=None)
         return _REAL_DATETIME.fromtimestamp(ts, tz=tz)
@@ -89,6 +90,9 @@ class _VirtualDatetime(_REAL_DATETIME, metaclass=_DatetimeMeta):
     def utcnow(cls) -> Any:
         ts = _ACTIVE_NOW() if _ACTIVE_NOW is not None else None
         if ts is None:
+            current = datetime.datetime
+            if current is not _VirtualDatetime:
+                return current.now(datetime.timezone.utc).replace(tzinfo=None)
             return _REAL_DATETIME.now(datetime.timezone.utc).replace(tzinfo=None)
         return _REAL_DATETIME.fromtimestamp(ts, tz=datetime.timezone.utc).replace(tzinfo=None)
 
@@ -110,7 +114,8 @@ class _VirtualDate(_REAL_DATE, metaclass=_DateMeta):
     def today(cls) -> Any:
         ts = _ACTIVE_NOW() if _ACTIVE_NOW is not None else None
         if ts is None:
-            return _REAL_DATE.today()
+            current = datetime.date
+            return (_REAL_DATE if current is _VirtualDate else current).today()
         return _REAL_DATETIME.fromtimestamp(ts, tz=datetime.timezone.utc).date()
 
     @classmethod
@@ -120,31 +125,36 @@ class _VirtualDate(_REAL_DATE, metaclass=_DateMeta):
 
 def _virtual_uuid4() -> uuid.UUID:
     if _ACTIVE_RNG is None:
-        return _REAL_UUID4()
+        current = uuid.uuid4
+        return _REAL_UUID4() if current is _virtual_uuid4 else current()
     return uuid.UUID(int=_ACTIVE_RNG.getrandbits(128), version=4)
 
 
 def _virtual_choice(seq: Any) -> Any:
     if _ACTIVE_RNG is None:
-        return _REAL_CHOICE(seq)
+        current = secrets.choice
+        return _REAL_CHOICE(seq) if current is _virtual_choice else current(seq)
     return _ACTIVE_RNG.choice(seq)
 
 
 def _virtual_token_bytes(nbytes: int | None = None) -> bytes:
     if _ACTIVE_RNG is None:
-        return _REAL_TOKEN_BYTES(nbytes)
+        current = secrets.token_bytes
+        return _REAL_TOKEN_BYTES(nbytes) if current is _virtual_token_bytes else current(nbytes)
     return _ACTIVE_RNG.randbytes(32 if nbytes is None else nbytes)
 
 
 def _virtual_token_hex(nbytes: int | None = None) -> str:
     if _ACTIVE_RNG is None:
-        return _REAL_TOKEN_HEX(nbytes)
+        current = secrets.token_hex
+        return _REAL_TOKEN_HEX(nbytes) if current is _virtual_token_hex else current(nbytes)
     return _virtual_token_bytes(nbytes).hex()
 
 
 def _virtual_urandom(size: int) -> bytes:
     if _URANDOM_RNG is None:
-        return _REAL_URANDOM(size)
+        current = os.urandom
+        return _REAL_URANDOM(size) if current is _virtual_urandom else current(size)
     if not isinstance(size, int):
         raise TypeError(f"'size' must be int, not {type(size).__name__}")
     if size < 0:

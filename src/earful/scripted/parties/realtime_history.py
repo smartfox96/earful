@@ -7,6 +7,46 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...core.ledger import Ledger
+from ..model import ToolCall
+from .activity import Schedule
+
+
+@dataclass
+class RealtimeResponse:
+    """One prepared server response: stamped word PCM chunks, transcript, and tool calls."""
+
+    call: int
+    response_id: str
+    item_id: str
+    utterance: int | None
+    text: str
+    word_chunks: list[tuple[str, bytes, int]]  # (word_text, pcm16_bytes, end_ms)
+    tool_calls: list[ToolCall]
+    ttft_us: int
+    duration_us: int
+    ttfb_us: int
+    usage: dict[str, int]
+    stall_us: int | None = None
+    incomplete: bool = False
+    tts_burst: bool = False
+    tts_stall_us: int | None = None
+    drop_word_cutoff_us: int | None = None
+    drop_words: bool = False
+
+
+@dataclass
+class ServerTimelineEvent:
+    at_us: int
+    kind: str  # "vad_start", "vad_end", "interim", "final"
+    speech: int
+    text: str = ""
+    fault: tuple[str, int, int | None] | None = None
+
+
+class _RealtimeSchedule(Schedule):
+    def __init__(self, last_us: int) -> None:
+        super().__init__()
+        self.last_us = last_us
 
 
 @dataclass
@@ -77,11 +117,16 @@ class RealtimeHistory:
     ) -> None:
         if removed_ids:
             self._items = [it for it in self._items if it.get("id") not in removed_ids]
+        by_id = {
+            it["id"]: (idx, it) for idx, it in enumerate(self._items) if it.get("id") is not None
+        }
         by_call_id = {
-            it["call_id"]: idx
+            it["call_id"]: (idx, it)
             for idx, it in enumerate(self._items)
             if it.get("type") == "function_call" and it.get("call_id")
         }
+        consumed: set[int] = set()
+        ordered: list[tuple[int | None, dict[str, Any]]] = []
         for raw in items:
             item = copy.deepcopy(raw)
             iid = item.get("id")
@@ -92,14 +137,36 @@ class RealtimeHistory:
                 and not item.get("speeches")
             ):
                 item["speeches"] = list(self._user_speech_by_id[iid])
-            if (
-                item.get("type") == "function_call"
-                and item.get("call_id") in by_call_id
-                and all(existing.get("id") != iid for existing in self._items)
-            ):
-                self._items[by_call_id[item["call_id"]]] = item
-                continue
-            self.upsert_item(item)
+            matched: tuple[int, dict[str, Any]] | None = None
+            if iid is not None and iid in by_id:
+                matched = by_id[iid]
+            elif item.get("type") == "function_call" and item.get("call_id") in by_call_id:
+                matched = by_call_id[item["call_id"]]
+            if matched is not None:
+                old_idx, existing = matched
+                consumed.add(old_idx)
+                if "parts" in existing and "parts" not in item:
+                    item["parts"] = existing["parts"]
+                if "speeches" in existing and "speeches" not in item:
+                    item["speeches"] = existing["speeches"]
+                ordered.append((old_idx, item))
+            else:
+                ordered.append((None, item))
+        # Preserve any server-only items not mentioned in ``items`` relative to matched items.
+        rebuilt: list[dict[str, Any]] = []
+        extra_after: dict[int | None, list[dict[str, Any]]] = {}
+        last_consumed: int | None = None
+        for idx, existing in enumerate(self._items):
+            if idx in consumed:
+                last_consumed = idx
+            else:
+                extra_after.setdefault(last_consumed, []).append(existing)
+        rebuilt.extend(extra_after.get(None, ()))
+        for matched_idx, item in ordered:
+            rebuilt.append(item)
+            if matched_idx is not None:
+                rebuilt.extend(extra_after.get(matched_idx, ()))
+        self._items = rebuilt
 
     @property
     def raw_items(self) -> list[dict[str, Any]]:
@@ -190,4 +257,10 @@ class RealtimeHistory:
         return fc_id
 
 
-__all__ = ["AssistantItem", "RealtimeHistory"]
+__all__ = [
+    "AssistantItem",
+    "RealtimeHistory",
+    "RealtimeResponse",
+    "ServerTimelineEvent",
+    "_RealtimeSchedule",
+]

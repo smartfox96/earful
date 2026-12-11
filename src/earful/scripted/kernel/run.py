@@ -24,7 +24,15 @@ from ..case import (
     declared_faults,
     stalls_applied,
 )
-from ..clock import VirtualTimeLoop, left_the_clock, now_us, patch_report, run_real, run_virtual
+from ..clock import (
+    VirtualTimeLoop,
+    left_the_clock,
+    now_us,
+    patch_report,
+    refresh_clock_patches,
+    run_real,
+    run_virtual,
+)
 from ..http import virtual_http
 from ..result import RunEvidence, RunResult
 from ..service_standin import install_effect_targets
@@ -59,7 +67,7 @@ def run(
         began_us = 0 if on_virtual_clock else now_us()
         ledger = Ledger(
             now_us if on_virtual_clock else lambda: now_us() - began_us,
-            buffer_before_start=bool(case.http),
+            buffer_before_start=True,
         )
         errors = [
             f"{name} reads the wall clock and could not be given the virtual one"
@@ -95,14 +103,21 @@ def run(
             install_effect_targets(case.effects)
             http = stack.enter_context(virtual_http(case.http, context))
             ports = await stack.enter_async_context(build(case, context))
+            if on_virtual_clock:
+                for name in refresh_clock_patches():
+                    msg = f"{name} reads the wall clock and could not be given the virtual one"
+                    if msg not in errors:
+                        errors.append(msg)
             record_start(context, case, seed, framework, ports.config())
             http.flush_pre_start()
-            own_end = await drive(case, drain, context, ports)
-            ledger.append("harness", "history.final", **ports.history())
             bound = 3 * drain.drain_timeout  # the adapter reports what it waited on within it
-            closed, _ = await within(ports.close(), bound)
-            if not closed and not errors:
-                errors.append(f"the framework did not close within {bound:g} s")
+            try:
+                own_end = await drive(case, drain, context, ports)
+                ledger.append("harness", "history.final", **ports.history())
+            finally:
+                closed, _ = await within(ports.close(), bound)
+                if not closed and not errors:
+                    errors.append(f"the framework did not close within {bound:g} s")
 
         context.executor_calls = loop.executor_calls if isinstance(loop, VirtualTimeLoop) else None
         errors += left_the_clock(loop)

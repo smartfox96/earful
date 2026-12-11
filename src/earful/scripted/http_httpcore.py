@@ -13,6 +13,7 @@ from typing import Any
 from . import patches
 from .escape_hints import sync_http
 from .http_server import Connection, Server
+from .socket_guard import live_sockets_allowed
 
 _REFUSED = ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
 _RESET = ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")
@@ -110,7 +111,11 @@ def install_httpcore(
             server.error(f"{client} uds={path!r} is refused: Earful answers HTTP over TCP")
         )
 
+    orig_sync_send = mod.Client._send_single_request
+
     def refuse_sync(_client: Any, request: Any) -> Any:
+        if live_sockets_allowed():
+            return orig_sync_send(_client, request)
         detail = f"synchronous {client}.Client cannot run on the virtual clock"
         message = server.error(sync_http(detail, client, request.method, str(request.url)))
         raise mod.ConnectError(message, request=request)
