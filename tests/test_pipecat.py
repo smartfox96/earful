@@ -1246,7 +1246,9 @@ def test_pipecat_help_shows_each_public_function_as_a_function_of_the_adapter():
         function = getattr(pc, name)
         assert inspect.isfunction(function) and function.__doc__
         assert (function.__module__, function.__qualname__) == ("earful.pipecat.api", name)
-    assert "source: 'str | Case | Callable[[], Case]'" in str(inspect.signature(pc.run))
+    assert "source: 'str | Case | Callable[[], Case] | ScenarioBase[Any]'" in str(
+        inspect.signature(pc.run)
+    )
 
 
 def test_the_command_writes_none_of_pipecats_debug_log(tmp_path, monkeypatch):

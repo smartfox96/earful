@@ -93,7 +93,7 @@ def run(
             faults,
             origin,
             asyncio.Event(),
-            allow_app_errors=case.allow_app_errors,
+            allow_app_errors=tuple(case.allow_app_errors),
         )
         async with AsyncExitStack() as stack:
             stack.enter_context(patches.scope())  # first in, so the last undone
@@ -111,8 +111,8 @@ def run(
             record_start(context, case, seed, framework, ports.config())
             http.flush_pre_start()
             bound = 3 * drain.drain_timeout  # the adapter reports what it waited on within it
+            own_end = await drive(case, drain, context, ports)
             try:
-                own_end = await drive(case, drain, context, ports)
                 ledger.append("harness", "history.final", **ports.history())
             finally:
                 closed, _ = await within(ports.close(), bound)

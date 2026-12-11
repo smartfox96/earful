@@ -332,7 +332,7 @@ livekit_status = "Supported"
 livekit_detail = "aiohttp, httpx and httpx2 run whole against a server on the run's clock that answers each route with a scripted response or a durable backend write."
 livekit_proof = ["tests/test_http.py", "tests/test_livekit_entrypoint.py::test_http_routes_judge_unmodified_booking_retries"]
 pipecat_status = "Supported"
-pipecat_detail = "Unmodified aiohttp and httpx2 tool calls run whole against a server on the virtual clock, and retries are judged."
+pipecat_detail = "Unmodified aiohttp, httpx and httpx2 tool calls run whole against a server on the virtual clock, and retries are judged."
 pipecat_proof = ["tests/test_http.py", "tests/test_pipecat_entrypoint.py::test_http_routes_judge_unmodified_booking_retries"]
 
 [[capability]]

@@ -128,7 +128,7 @@ class RealtimeHistory:
         consumed: set[int] = set()
         ordered: list[tuple[int | None, dict[str, Any]]] = []
         for raw in items:
-            item = copy.deepcopy(raw)
+            item: dict[str, Any] = dict(copy.deepcopy(raw))
             iid = item.get("id")
             if (
                 item.get("type") == "message"

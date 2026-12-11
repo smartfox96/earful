@@ -37,9 +37,7 @@ class _VirtualRoomService:
 
     async def remove_participant(self, request: Any = None) -> None:
         identity = seams.request_identity(request)
-        for sid, p in list(self._room.remote_participants.items()):
-            if p.identity == identity:
-                del self._room.remote_participants[sid]
+        self._room.disconnect_remote(identity)
 
     async def update_participant(self, request: Any = None) -> Any:
         return None

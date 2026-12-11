@@ -433,3 +433,6 @@ def pytest_runtest_makereport(
         lines = [f"the evidence could not be written: {type(exc).__name__}: {exc}"]
     if lines:
         report.sections.append(("earful", "\n".join(lines)))
+
+
+__all__ = ["Earful", "earful"]

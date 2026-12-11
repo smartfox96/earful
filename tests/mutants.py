@@ -9328,7 +9328,7 @@ MUTANTS = [
     Mutant(
         "pipecat: the public registration tap drops new handlers",
         "src/earful/pipecat/seams/registrations.py",
-        "                tools[name] = _Registration(name, original, direct, kwargs)\n",
+        "                    tools[name] = _Registration(name, original, direct, kwargs)\n",
         "",
         first="llm_service_registration_tap_and_extensions",
     ),

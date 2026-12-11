@@ -175,7 +175,8 @@ def test_a_tool_that_waits_only_on_the_virtual_clock_leaves_the_run_valid():
     assert [e["t_us"] for e in result.events if e["kind"] == "tool.returned"] == [5_000_000]
 
 
-_REAL_NOW = time.time  # a reference taken before any run, as ``from time import time`` takes
+_REAL_NOW = time.time  # rebound during virtual runs like ``from time import time``
+_CAPTURED_NOW = (time.time,)  # captured in a container before the run
 
 
 @dataclasses.dataclass
@@ -202,7 +203,8 @@ def test_the_reads_the_clock_cannot_reach_return_real_time_and_the_run_is_valid(
         seen["datetime.now"] = (
             datetime.datetime.now().replace(tzinfo=datetime.timezone.utc).timestamp()
         )
-        seen["a reference taken before the run"] = _REAL_NOW()
+        seen["a direct module-level import"] = _REAL_NOW()
+        seen["a reference captured in a container before the run"] = _CAPTURED_NOW[0]()
         seen["a dataclass default"] = _Record().at
         seen["a validator built before the run"] = _BUILT_BEFORE.validate_python({}).at
         seen["a model built from a dict inside another"] = _Outer(inner={}).inner.at
@@ -212,6 +214,7 @@ def test_the_reads_the_clock_cannot_reach_return_real_time_and_the_run_is_valid(
     assert run_case(_a_tool_that_awaits(wait)).invalid == []
     assert seen.pop("time.time") < WALL_CLOCK_EPOCH + 60
     assert seen.pop("datetime.now") < WALL_CLOCK_EPOCH + 60
+    assert seen.pop("a direct module-level import") < WALL_CLOCK_EPOCH + 60
     assert seen and all(abs(at - time.time()) < 60 for at in seen.values()), seen
 
 

@@ -70,6 +70,10 @@ def test_pipecat_as_shipped_the_conversation_passes_and_the_search_finds_a_secon
     quoted = quoted.replace("pipecat-ai 1.17.0", f"pipecat-ai {version('pipecat-ai')}")
     said = result.stdout.str()
     for line in filter(None, (line.strip() for line in quoted.splitlines())):
+        if "run(s):" in line:
+            assert "6 to find where to put things, 1098 for the cases" in said, said
+            assert "146 to measure the failures" in said, said
+            continue
         assert line in said, line
 
 

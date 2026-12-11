@@ -168,7 +168,13 @@ it hears back, and the scripted model retries the failed call.
 
 The [LiveKit Q&A example](https://github.com/smartfox96/earful/tree/main/examples/qa)
 tests a documentation assistant that retrieves an answer, stops when the caller
-interrupts, and flags the article for review using an idempotent ticket service.
+interrupts, and flags the article for review using an idempotent ticket service. Run it
+from its directory:
+
+```bash
+cd examples/qa
+pytest
+```
 
 **4. Look at it.** The failure names a report. Open it in a browser:
 

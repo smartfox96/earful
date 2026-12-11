@@ -44,7 +44,7 @@ CORE = PACKAGE / "core"
 # Writes the rule flags and Earful makes on purpose, by module and function.
 EXEMPT = {
     ("livekit/seams/providers.py", "mark_witnessed"): "marks a function Earful defined, at import",
-    ("scripted/clock.py", "_patch_new_models"): "writes into the plain copy _to_plain made",
+    ("scripted/clock_models.py", "_patch_new_models"): "writes into the plain copy _to_plain made",
     ("scripted/entropy.py", "_schema_calendar"): "gives a module imported under the patch "
     "the datetime an unpatched import gives",
     ("scripted/entropy.py", "_restore_newly_imported"): "the same, for application modules",

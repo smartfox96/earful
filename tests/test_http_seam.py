@@ -68,23 +68,36 @@ def _family(name):
 
 @pytest.mark.parametrize("family", ["aiohttp", "httpx"])
 def test_unmatched_http_names_the_caller_and_suggests_a_route_for_each_kind(family):
+    from earful.core.backend import current_tool
+
     client = _family(family)
 
     async def scenario():
         run = _context()
         with virtual_http([], run):
-            urls = ("https://bistro.example/book?token=secret", "https://otel.example/v1/traces")
+            calls = (
+                ("https://bistro.example/book?token=secret", 1),
+                ("https://otel.example/v1/traces", None),
+            )
             if family == "aiohttp":
                 async with client.ClientSession() as session:
-                    for url in urls:
-                        async with session.post(url) as response:
-                            assert response.status == 404
-                            assert await response.text() == run.errors[-1]
+                    for url, tool in calls:
+                        tok = current_tool.set(tool)
+                        try:
+                            async with session.post(url) as response:
+                                assert response.status == 404
+                                assert await response.text() == run.errors[-1]
+                        finally:
+                            current_tool.reset(tok)
             else:
                 async with client.AsyncClient() as session:
-                    for url in urls:
-                        response = await session.post(url)
-                        assert response.status_code == 404 and response.text == run.errors[-1]
+                    for url, tool in calls:
+                        tok = current_tool.set(tool)
+                        try:
+                            response = await session.post(url)
+                            assert response.status_code == 404 and response.text == run.errors[-1]
+                        finally:
+                            current_tool.reset(tok)
         return run.errors
 
     write, telemetry = run_virtual(scenario)

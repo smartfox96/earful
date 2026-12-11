@@ -9,7 +9,7 @@ import types
 import typing
 from collections.abc import Callable, Iterator, Mapping
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, TypeVar, cast
 
 import livekit.agents as lk
 from livekit.agents import llm as lk_llm
@@ -26,6 +26,7 @@ from . import seams
 from .tool_output import expects_reply, hands_over, model_text, unwrap_value
 
 _CONTEXT_PARAM = "earful_run_context"
+F = TypeVar("F", bound=Callable[..., Any])
 
 
 class ToolWitness:
@@ -251,9 +252,7 @@ def _witness_callable(
     return wrapper
 
 
-def witnessed(
-    fn: Callable[..., Any], *, name: str | None = None, effect: Effect | None = None
-) -> Callable[..., Any]:
+def witnessed(fn: F, *, name: str | None = None, effect: Effect | None = None) -> F:
     """Wrap an async tool so that each call in a run is recorded. Wrapping twice is a no-op.
     With ``effect``, a call in a run makes that write in place of calling ``fn``.
     Raises ``TypeError`` for a function that is not async."""
@@ -267,8 +266,8 @@ def witnessed(
             effect=effect,
             raw_tool=isinstance(fn, lk_llm.RawFunctionTool),
         )
-        return type(fn)(wrapped, fn.info)  # type: ignore[arg-type]
-    return _witness_callable(fn, name=name, effect=effect)
+        return cast("F", type(fn)(wrapped, fn.info))  # type: ignore[arg-type]
+    return cast("F", _witness_callable(fn, name=name, effect=effect))
 
 
 def effect_tool(
@@ -278,13 +277,13 @@ def effect_tool(
     key: str | Callable[[Arguments], str | None] | None = None,
     result: Callable[[str, Arguments], Any] | None = None,
     latency: float = 0.0,
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+) -> Callable[[F], F]:
     """Declare that a call of the decorated tool is one durable write for ``intent``.
     The arguments are those of ``earful.core.backend.Effect``. In a run the write is made
     in place of the tool's body. Raises ``TypeError`` on a tool that is already witnessed."""
     declared = Effect(intent, payload=payload, key=key, result=result, latency=latency)
 
-    def decorate(fn: Callable[..., Any]) -> Callable[..., Any]:
+    def decorate(fn: F) -> F:
         if seams.is_witnessed(fn):
             raise TypeError(
                 f"{seams.display_name(fn)!r} is already witnessed: "

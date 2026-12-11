@@ -254,7 +254,7 @@ def test_init_does_not_write_over_a_file_and_writes_where_it_is_told(here, capsy
             if importlib.util.find_spec("pipecat")
             else "is not a class of agent",
         ),
-        ("json:JSONDecoder", "for a livekit-agents agent class or a Pipecat bot function"),
+        ("json:JSONDecoder", "accepts `module:Class`"),
     ],
 )
 def test_what_does_not_name_a_class_of_agent_is_refused(here, capsys, reference, why):

@@ -95,9 +95,11 @@ occurrence (by speech, utterance or turn number).
 
 | Fault | What the backend does | What the caller is told |
 | --- | --- | --- |
-| `backend.error` | Rejects the write at its latency. Nothing commits | `BackendError` |
-| `backend.timeout` | Commits the write at its latency, as it would without the fault | `BackendTimeout`, after `us` |
-| `backend.drop` | Loses the write. Nothing commits | `BackendTimeout`, after `us` |
+| `backend.error` | Rejects the write at its latency. Nothing commits (`us` must be null) | `BackendError` (or route `error_status` over HTTP) |
+| `backend.timeout` | Commits the write at its latency, as it would without the fault (`us` required; refused on HTTP routes) | `BackendTimeout`, after `us` |
+| `backend.drop` | Loses the write. Nothing commits (`us` required) | `BackendTimeout` after `us` (or HTTP close without answer) |
+| `backend.stall` | HTTP routes only: reads the request and never answers; commits at read only when `applied=True` (`us` must be null) | Client's own timeout |
+| `backend.applied_then_error` | HTTP routes only: applies the write and answers with the route's error status (`us` must be null) | Route `error_status` |
 
 A timeout has two orders. With a latency shorter than the wait, the write commits and the
 caller is then told it timed out. With a longer latency, the caller is told first and the
@@ -123,7 +125,9 @@ abandons a write when its caller goes away is the `backend.drop` fault on that w
 | `tts.burst` | Utterance | Releases all synthesized audio at `ttfb_us` with no inter-chunk pacing |
 | `tts.stall` | Utterance | Pauses audio synthesis by `us` after the first 20 ms chunk |
 | `tts.reconnect_delay` | Reconnect | Stalls synthesis by `us` before resuming after an interruption |
-| `http.connection_reset` | Matched HTTP request | Disconnects before sending if `us` is null. With a time, a durable write stays in flight after the client loses its connection |
+| `http.connection_reset` | Matched HTTP request | Disconnects before reading if `us` is null; with a time `us`, applies a durable write at read and closes cleanly after `us` |
+| `http.connection_aborted` | Matched HTTP request | Applies a durable write at read and resets the connection after `us` (`us` required) |
+| `http.connection_refused` | HTTP connection attempt | Fails the connect attempt at the seam with the client's connect error (`us` must be null) |
 | `turn.early_eou` | Turn | Signals end-of-turn `us` early |
 | `turn.late_eou` | Turn | Delays end-of-turn detection by `us` |
 

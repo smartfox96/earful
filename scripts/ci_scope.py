@@ -96,6 +96,7 @@ RULES = (
     ("compat/lk-*.lock.txt", "its release"),
     ("compat/pc-*.lock.txt", "pipecat"),
     ("src/earful/pipecat/**", "pipecat"),
+    ("examples/conftest.py", "core"),
     ("examples/pipecat_booking/**", "pipecat"),
     ("examples/pipecat_qa/**", "pipecat"),
     ("tests/golden/pc-*", "pipecat"),

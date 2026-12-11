@@ -2,7 +2,7 @@
 
 from bot import ANSWER, ARTICLE, Tickets, docs_bot
 
-from earful import expect
+from earful import check, expect
 from earful.pipecat import Case, Effect, ScriptedModel, Turn, tool_succeeded, user_said
 
 RETRIEVAL_BEFORE_ANSWER = expect(
@@ -53,7 +53,7 @@ def test_qa_barge_in_and_followup(earful):
     assert "seven days" in followup["text_played"] and not followup["interrupted"]
     (write,) = [e["data"] for e in result.events if e["kind"] == "effect.requested"]
     assert write["key"] == f"flag-{ARTICLE}"
-    assert not RETRIEVAL_BEFORE_ANSWER.findings(result.events)
+    check(result.events, expect=[RETRIEVAL_BEFORE_ANSWER]).assert_contracts()
 
 
 def test_qa_holds_across_timings_and_provider_faults(earful):
@@ -64,8 +64,6 @@ def test_qa_holds_across_timings_and_provider_faults(earful):
         delay_limit_us=200_000,
         faults=("tts.burst",),
         expect=[RETRIEVAL_BEFORE_ANSWER],
-        workers=0,
     )
-    assert any(tried.candidate.variable is not None for tried in found.tried)
-    assert any(tried.candidate.base.startswith("tts.burst") for tried in found.tried)
+    assert found.complete and found.runs > 1
     found.assert_contracts(require=["M1", "M2", "L1", "L2", "A2", "A3"])

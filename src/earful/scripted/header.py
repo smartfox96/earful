@@ -3,11 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from types import ModuleType
 from typing import Any
 
 from ..core.backend import Effect
 from ..core.timebase import to_us
 from .case import Case, declared_intents, encode_fault
+
+
+def _target_label(target: tuple[Any, str] | str) -> str:
+    if isinstance(target, str):
+        return target
+    owner, attr = target
+    if isinstance(owner, type):
+        return f"{owner.__module__}:{owner.__qualname__}.{attr}"
+    if isinstance(owner, ModuleType):
+        return f"{owner.__name__}:{attr}"
+    cls = type(owner)
+    return f"{cls.__module__}:{cls.__qualname__}.{attr}"
 
 
 def declarations(
@@ -52,7 +65,11 @@ def declarations(
                 **(
                     {
                         "replaces_body": False,
-                        **({"target": declared.target} if declared.target is not None else {}),
+                        **(
+                            {"target": _target_label(declared.target)}
+                            if declared.target is not None
+                            else {}
+                        ),
                     }
                     if declared.target is not None or declared.run_body
                     else {}

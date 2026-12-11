@@ -52,8 +52,9 @@ def _resolve(reference: str) -> tuple[str, str, Any]:
         return module, name, target
     if not (inspect.isclass(target) and issubclass(target, lk.Agent)):
         raise ValueError(
-            f"{reference} is not a class of agent (a subclass of livekit.agents.Agent). "
-            "`earful init` writes a test for a livekit-agents agent class or a Pipecat bot function"
+            f"{reference} is not a class of agent (a subclass of livekit.agents.Agent), a "
+            "LiveKit AgentServer/WorkerOptions, or an async entrypoint. `earful init` accepts "
+            "`module:Class`, `module:function` or `path/to/file.py:name`"
         )
     return module, name, target
 
@@ -255,7 +256,7 @@ def scaffold(
                 else f"from {module} import {prewarm_name}"
             )
     else:
-        imports = file.imports(directory, alias=ref if ref != name else None)
+        imports = list(file.imports(directory, alias=ref if ref != name else None))
         if prewarm_name is not None and prewarm_ref is not None:
             if imports and imports[-1].startswith("from "):
                 prefix = imports[-1].partition(" import ")[0]

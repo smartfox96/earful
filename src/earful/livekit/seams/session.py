@@ -385,44 +385,45 @@ def patch_background_audio() -> Iterator[None]:
     except ImportError:
         PlayHandle = None  # type: ignore[assignment,misc]
 
-    def _init(
-        self: Any,
-        *,
-        ambient_sound: Any = NOT_GIVEN,
-        thinking_sound: Any = NOT_GIVEN,
-        stream_timeout_ms: int = 200,
-    ) -> None:
-        _ = stream_timeout_ms
-        self._ambient_sound = ambient_sound if ambient_sound is not NOT_GIVEN else None
-        self._thinking_sound = thinking_sound if thinking_sound is not NOT_GIVEN else None
-        self.publication = None
-        self._play_tasks = []
-        self._ambient_handle = None
-        self._thinking_handle = None
+    class _BackgroundAudioPatch:
+        def __init__(
+            self,
+            *,
+            ambient_sound: Any = NOT_GIVEN,
+            thinking_sound: Any = NOT_GIVEN,
+            stream_timeout_ms: int = 200,
+        ) -> None:
+            _ = stream_timeout_ms
+            self._ambient_sound = ambient_sound if ambient_sound is not NOT_GIVEN else None
+            self._thinking_sound = thinking_sound if thinking_sound is not NOT_GIVEN else None
+            self.publication = None
+            self._play_tasks: list[Any] = []
+            self._ambient_handle = None
+            self._thinking_handle = None
 
-    async def _start(self: Any, *_args: Any, **_kwargs: Any) -> None:
-        _ = self
+        async def start(self, *_args: Any, **_kwargs: Any) -> None:
+            _ = self
 
-    def _play(self: Any, *_args: Any, **_kwargs: Any) -> Any:
-        _ = self
-        if PlayHandle is not None:
-            try:
-                asyncio.get_running_loop()
-                handle = PlayHandle()
-                handle._mark_playout_done()
-                return handle
-            except RuntimeError:
-                pass
-        return _StubPlayHandle()
+        def play(self, *_args: Any, **_kwargs: Any) -> Any:
+            _ = self
+            if PlayHandle is not None:
+                try:
+                    asyncio.get_running_loop()
+                    handle = PlayHandle()
+                    handle._mark_playout_done()
+                    return handle
+                except RuntimeError:
+                    pass
+            return _StubPlayHandle()
 
-    async def _aclose(self: Any) -> None:
-        _ = self
+        async def aclose(self) -> None:
+            _ = self
 
     with (
-        patches.attribute(bap_cls, "__init__", _init),
-        patches.attribute(bap_cls, "start", _start),
-        patches.attribute(bap_cls, "play", _play),
-        patches.attribute(bap_cls, "aclose", _aclose),
+        patches.attribute(bap_cls, "__init__", _BackgroundAudioPatch.__init__),
+        patches.attribute(bap_cls, "start", _BackgroundAudioPatch.start),
+        patches.attribute(bap_cls, "play", _BackgroundAudioPatch.play),
+        patches.attribute(bap_cls, "aclose", _BackgroundAudioPatch.aclose),
     ):
         yield
 

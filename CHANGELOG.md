@@ -8,8 +8,38 @@ formats have versions of their own
 
 ## [Unreleased]
 
-## [1.0.1] - 2026-12-10
+## [1.0.1] - 2026-12-11
 
+- Support official Pipecat `async def bot(runner_args: RunnerArguments)` entrypoints with
+  virtualized `create_transport(runner_args, transport_params)` (preserving configured VAD
+  and turn analyzers), `VirtualTransport` lifecycle events (`on_client_ready`,
+  `on_participant_joined`), `WorkerRunner` signal/`auto_end=False` lifecycle handling,
+  quiet `earful init` with direct-function schemas, `Case.check()`, and full `RunResult`
+  diagnostics parity.
+- Support LiveKit in-process `Toolset`s (including `EndCallTool`), `ToolFlag.CANCELLABLE`
+  built-in task tools on 1.9.x, `BackgroundAudioPlayer` virtualization, `AgentServer` /
+  `WorkerOptions` entrypoints with automatic `prewarm` extraction and `silero.VAD.load`
+  stubbing, SIP participant / room metadata and disconnect fidelity, `Agent.update_options`,
+  exact `ToolResult` / `BaseException` return semantics, and stacked `@effect_tool` /
+  `@witnessed` decorators; refuse `MCPToolset` and unsupported session/agent options by
+  name.
+- Harden core checking, search and reporting: pre-split TTS markup/markdown/emoji
+  projection across M1/A3/`expect.word_played`, `semantic_vad` / `turn.late_eou` M2 timing,
+  same-instant STT/tool-return and sliding-window `ContextPolicy` edge cases, strict
+  `METAMORPHIC/noise-invariance` and `retry-idempotency` reduction invariants, fresh-process
+  confirmation of shrunk failures, `Effect` body-replacement vs target/run_body badges in
+  ledgers and HTML reports, and bounded HTML payload rendering.
+- Isolate host system proxies (`urllib.request.getproxies` and all `*_PROXY` env vars) and
+  `AF_UNIX` connects during virtual runs, rebind direct `from time import ...` references
+  without breaking `freezegun`/`time_machine` in mixed pytest suites, normalize virtual
+  HTTP URLs and redact secret query parameters, make `earful init` package-aware for `src/`
+  layouts, and harden `earful record` for multi-provider OpenAI-compatible endpoints
+  (`User-Agent`, Azure query URLs, `--api-key`, local endpoints, SSE edge cases, and
+  barge-in context sanitization).
+- Export `Bundle`, `Comparison`, `CrossCheck`, `Plan`, and `Earful` in the typed public
+  surface (`py.typed`), widen `Case.speeches` / `Case.allow_app_errors` to covariant
+  `Sequence`, preserve decorator signatures on `@witnessed` / `@effect_tool`, and isolate
+  sibling `examples/*` directories when run from the repository root.
 - Scrub host `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` environment variables
   inside virtual runs, refuse explicit proxy and WebSocket upgrade requests by name with
   fix hints, widen idempotent HTTP retry attribution, and render `retry_of` in text, JSON
@@ -46,8 +76,12 @@ formats have versions of their own
 - Confirm search failures and bundle replays in fresh processes. Fix clock and entropy
   determinism, turn placement, and several verdict and adapter edge cases.
 - Serve virtual HTTP at the transport layer, including streamed or multipart bodies,
-  connection faults and client-owned timeouts. Report uncaught application errors with
-  a dedicated exit status.
+  connection faults and client-owned timeouts. Report internal Earful errors with
+  dedicated exit status `4` (while uncaught application errors are recorded as
+  `app.raised` / exit `3` or setup refusals exit `2`).
+- Note: recorded ledger hashes changed in `1.0.1` due to `TranscriptSynchronizer` rate
+  alignment, `Effect` metadata (`replaces_body` / `target`), realtime commit timing, and
+  adapter parity updates.
 
 ## [1.0.0] - 2026-12-04
 

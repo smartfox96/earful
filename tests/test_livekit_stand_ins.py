@@ -22,11 +22,8 @@ _JOB_CONTEXT_15 = {
     "add_sip_participant",
     "inference_executor",
     "make_session_report",
-    "primary_session",
     "session_directory",
-    "tagger",
     "token_claims",
-    "worker_id",
 }
 _JOB_CONTEXT_18 = _JOB_CONTEXT_15 | {"inference_headers"}
 _JOB_CONTEXT_191 = _JOB_CONTEXT_18 | {"create_participant_token"}
@@ -147,7 +144,7 @@ def test_a_modelled_method_takes_every_argument_the_real_one_takes(index, unmode
 def test_reading_a_member_not_modelled_makes_the_run_invalid_by_name():
     errors: list[str] = []
     ctx = VirtualJobContext()
-    with failures_into(errors), pytest.raises(NotModelled, match="JobContext.worker_id"):
-        ctx.worker_id  # noqa: B018 - the read is the test
-    assert errors == ["JobContext.worker_id is not modelled"]
+    with failures_into(errors), pytest.raises(NotModelled, match="JobContext.session_directory"):
+        ctx.session_directory  # noqa: B018 - the read is the test
+    assert errors == ["JobContext.session_directory is not modelled"]
     assert getattr(ctx.room, "num_participants", None) is None  # what hasattr sees

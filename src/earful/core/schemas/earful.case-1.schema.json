@@ -159,7 +159,7 @@
               "client.duplicate_write",
               "session.close_with_write_pending"
             ],
-            "description": "backend.*: backend write rejection, timeout, or drop. stt.*: trailing interim or revised final transcript. tts.*: dropped word alignment events or reconnection stall. turn.*: early or late end-of-turn perturbation."
+            "description": "Fault kind across all 22 supported backend, HTTP, provider (stt/llm/tts/turn) and lifecycle faults."
           },
           "nth": {
             "type": "integer",
@@ -172,7 +172,7 @@
               "null"
             ],
             "minimum": 0,
-            "description": "Fault timing parameter in microseconds (wait, delay, or cutoff). Null for backend.error and optional for tts.drop_word_events."
+            "description": "Fault timing parameter in microseconds (wait, delay, or cutoff). Must be null for backend.error, backend.stall, backend.applied_then_error, http.connection_refused, llm.tool_only and tts.burst; optional for http.connection_reset, tts.drop_word_events, llm.cancelled_stream, user.mid_speech_hangup, client.duplicate_write and session.close_with_write_pending; required for all other fault kinds."
           },
           "applied": {
             "type": "boolean",
