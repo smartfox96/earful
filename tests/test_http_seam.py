@@ -5,6 +5,7 @@ import asyncio
 import gzip
 import importlib.util
 import json
+import sys
 from importlib import import_module
 
 import pytest
@@ -12,7 +13,6 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from earful.core.backend import EffectBackend
-from earful.core.checker.view import UNORDERED_HTTP_CLIENTS
 from earful.core.ledger import Ledger
 from earful.scripted.clock import left_the_clock, now_us, run_virtual
 from earful.scripted.http import HttpRoute, virtual_http
@@ -149,7 +149,7 @@ async def _aiohttp_features(aiohttp, run):
         try:
             async with s.get("/slow", timeout=aiohttp.ClientTimeout(total=1)):
                 pass
-        except TimeoutError as exc:
+        except asyncio.TimeoutError as exc:
             out["total timeout"] = (type(exc).__name__, loop.time() - start)
         start = loop.time()
         try:
@@ -365,8 +365,8 @@ def test_the_write_order_of_each_client_release_is_the_one_the_checker_assumes(n
     """A1 at an exact tie is 'cannot judge' for a client whose request reaches the server after
     its caller's step: measured here on the installed release."""
     assert len(INSTALLED_CLIENTS) >= 2
-    expected = "after the step" if name in UNORDERED_HTTP_CLIENTS else "in the step"
-    assert _order(import_module(name)) == expected
+    deferred = name == "httpx" or (name == "aiohttp" and sys.version_info < (3, 12))
+    assert _order(import_module(name)) == ("after the step" if deferred else "in the step")
 
 
 def test_a_release_without_the_seams_name_is_refused_with_the_name(monkeypatch):

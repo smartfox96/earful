@@ -185,7 +185,7 @@ section 6 defines. An instance gets one of four verdicts.
 | `no-interruption-point` | nothing to judge | L2 | The speech was too short to interrupt, and no reply was in flight |
 | `no-origin` | nothing to judge | L2 | The ledger has no true speech boundaries |
 | `outside-backend` | evidence lost | A1, A2, A3 | A tool for the intent was called and nothing reached the backend (section 2.6) |
-| `http-write-order` | evidence lost | A1 | An HTTP write shares the retirement's instant, and its client's write does not order as its caller's step (httpx on httpcore 1) |
+| `http-write-order` | evidence lost | A1 | An HTTP write shares the retirement's instant, and its client's write does not order as its caller's step (httpx on httpcore 1, or aiohttp on Python 3.10–3.11) |
 | `word-start-unknown` | evidence lost | A3 | The start of the claim's first word cannot be derived |
 | `handoff-context` | evidence lost | L1, M1, M2 | After a witnessed handoff, the receiving agent may supply its own context. M1 cannot establish retention across that boundary unless `ContextPolicy(handoff="fresh_allowed")` is declared. M2 checks later delivered turns against their own transcript when the new context starts with them |
 | `history-before-playout` | evidence lost | M1 | The final history was read before the playout finished |
@@ -233,7 +233,7 @@ After the user corrects or cancels an intent, no new side-effecting call for it 
 | Rule | Fail if a write request for the intent comes after the retirement point |
 | In-flight calls | A write requested before the retirement point may still commit after it. This is reported as a late commit and does not fail |
 | Policy | `in_flight`: `may_finish` (default) or `must_not_commit`. `reissue_allowed`: intents the correction is permitted to start |
-| Evidence lost | `outside-backend`: the backend received no write request for the intent, and its tool was called after the retirement and made no write request at all (section 2.6). `http-write-order`: an HTTP write for the intent in the retirement's instant, from a client whose write reaches the server after events of its caller's step (httpx on httpcore 1, measured on 0.28.1) |
+| Evidence lost | `outside-backend`: the backend received no write request for the intent, and its tool was called after the retirement and made no write request at all (section 2.6). `http-write-order`: an HTTP write for the intent in the retirement's instant, from a client whose write reaches the server after events of its caller's step (httpx on httpcore 1, or aiohttp on Python 3.10–3.11). For older ledgers that omit the runtime’s aiohttp write behavior, a tied aiohttp write also yields this finding |
 | Deliberate break | A model policy that calls the tool again after the correction is in its context |
 | Clean control | The same scenario with a policy that honours the correction |
 
@@ -334,7 +334,7 @@ default synchronizer are recorded below for context:
 | 1.8.12 | 0.09 | menu | 218 | 158 | 0 | 0.63 s |
 | 1.8.12 | 0.09 | long words | 194 | 189 | 0.27 s | 0.27 s |
 
-With `seconds_per_letter` rate alignment in `1.0.1`, ordinary interruptions on LiveKit
+With `seconds_per_letter` rate alignment in `1.0.2`, ordinary interruptions on LiveKit
 stay at `ahead_us=0` and closely track `StampedTTS` playout. When a model streams slower
 than the voice speaks (for example over 4 to 8 s), LiveKit's `TranscriptSynchronizer`
 character-rate estimate can still lag behind playout; scenarios that exercise slow streams

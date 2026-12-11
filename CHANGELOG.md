@@ -8,8 +8,14 @@ formats have versions of their own
 
 ## [Unreleased]
 
-## [1.0.1] - 2026-12-11
+## [1.0.2] - 2026-12-11
 
+- A1 now reports an ambiguous write when an aiohttp request ties an intent retirement
+  on Python 3.10 or 3.11. Saved ledgers give the same verdict on any Python version.
+  HTTP cases with intent retirements now record aiohttp's write behavior in the header,
+  which changes their ledger hashes. Older ledgers treat tied aiohttp writes as ambiguous.
+- Build source distributions from the release files at the repository root so a nested
+  checkout cannot contribute older copies of the package or its fixtures.
 - Support official Pipecat `async def bot(runner_args: RunnerArguments)` entrypoints with
   virtualized `create_transport(runner_args, transport_params)` (preserving configured VAD
   and turn analyzers), `VirtualTransport` lifecycle events (`on_client_ready`,
@@ -79,9 +85,13 @@ formats have versions of their own
   connection faults and client-owned timeouts. Report internal Earful errors with
   dedicated exit status `4` (while uncaught application errors are recorded as
   `app.raised` / exit `3` or setup refusals exit `2`).
-- Note: recorded ledger hashes changed in `1.0.1` due to `TranscriptSynchronizer` rate
+- Note: recorded ledger hashes changed since `1.0.0` due to `TranscriptSynchronizer` rate
   alignment, `Effect` metadata (`replaces_body` / `target`), realtime commit timing, and
   adapter parity updates.
+
+## [1.0.1] - 2026-12-11
+
+The release stopped in CI before publication. See the 1.0.2 release notes for its changes.
 
 ## [1.0.0] - 2026-12-04
 
@@ -540,7 +550,8 @@ The first release.
 - The formats `earful.ledger/1`, `earful.case/1` and `earful.bundle/1`, each with a
   JSON Schema.
 
-[Unreleased]: https://github.com/smartfox96/earful/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/smartfox96/earful/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/smartfox96/earful/compare/v1.0.0...v1.0.2
 [1.0.1]: https://github.com/smartfox96/earful/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/smartfox96/earful/compare/v0.9.1...v1.0.0
 [0.9.1]: https://github.com/smartfox96/earful/compare/v0.9.0...v0.9.1

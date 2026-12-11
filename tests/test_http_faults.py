@@ -179,7 +179,10 @@ def test_every_row_gives_each_client_the_measured_result(family):
 
     got = run_virtual(every, seed=0, inline_default_executor=True)
     expected = (ROWS / f"{family}.txt").read_text().splitlines()
-    assert "\n".join(got).splitlines() == expected
+    timeout = _name(asyncio.TimeoutError())
+    assert "\n".join(got).splitlines() == [
+        line.replace("builtins.TimeoutError", timeout) for line in expected
+    ]
 
 
 def _loopback() -> socket.socket:

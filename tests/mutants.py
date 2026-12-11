@@ -18,6 +18,13 @@ class Mutant:
 
 MUTANTS = [
     Mutant(
+        "A1: a tied aiohttp write with unknown scheduling is treated as ordered",
+        "src/earful/core/checker/view.py",
+        'return self.header.get("aiohttp_eager_writes") is not True',
+        'return self.header.get("aiohttp_eager_writes") is False',
+        first="a1_cannot_judge_an_http_write_tied_with_a_retirement",
+    ),
+    Mutant(
         "init: an unsupported application class is diagnosed as a missing framework",
         "src/earful/_cli/ops.py",
         "        if named is not None:\n",

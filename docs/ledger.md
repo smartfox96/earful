@@ -99,7 +99,7 @@ with ordinals, and replaces nothing else; see Hashing.
 
 | Kind | Fields |
 | --- | --- |
-| `run.start` | `case`, `seed`, `framework` (`name`, `version`, optional `support`), `witnesses` (the parts of Earful that recorded this run), `clock` (`virtual`, or `real` for a control run), `scenario` (below), `contracts` (contract id to policy values; a contract that is absent uses its defaults). Always the first event |
+| `run.start` | `case`, `seed`, `framework` (`name`, `version`, optional `support`), `witnesses` (the parts of Earful that recorded this run), `clock` (`virtual`, or `real` for a control run), `scenario` (below), `contracts` (contract id to policy values; a contract that is absent uses its defaults). HTTP cases with an intent retirement also record `aiohttp_eager_writes`, which says whether aiohttp starts its write task immediately on the recording runtime. Always the first event |
 | `history.final` | `read_from`, `items` (context items, below): the framework's chat history, read back once the framework has ended. Framework state, usable only as a judged record |
 | `run.end` | `stamp_errors`, `executor_calls`, `underruns`, `harness_errors`, `framework_warnings`. Optional: `closed` (`t_us`, `reason`), when the framework ended the conversation on its own before Earful asked it to, with the reason it gave; `pending`, the application's tasks and timers still running at the end, each as `task` or `timer` and its qualified name; `unapplied`, each delay or fault the header declares for an occurrence the run never reached; `stalled`, true when the run did not settle within the drain timeout; `stalled_reason`, diagnostic note describing what remained active when the run stalled. Always the last event. See Validity |
 

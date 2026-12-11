@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -48,6 +49,10 @@ def record_start(
     scenario: dict[str, Any],
 ) -> None:
     """Append the ``run.start`` ledger event."""
+    # A1 needs the recording runtime's write order when an HTTP write ties a retirement.
+    ordering = {}
+    if case.http and any(speech.retires for speech in case.speeches):
+        ordering["aiohttp_eager_writes"] = sys.version_info >= (3, 12)
     context.ledger.append(
         "harness",
         "run.start",
@@ -58,6 +63,7 @@ def record_start(
         clock="virtual" if context.virtual else "real",
         scenario=scenario,
         contracts=case.contracts,
+        **ordering,
     )
 
 
