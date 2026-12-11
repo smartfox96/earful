@@ -1639,6 +1639,10 @@
           "type": "integer",
           "description": "Seed for every random choice in the run."
         },
+        "aiohttp_eager_writes": {
+          "type": "boolean",
+          "description": "Whether aiohttp starts its write task immediately on the recording runtime. Recorded for HTTP cases with intent retirements."
+        },
         "framework": {
           "description": "The framework under test.",
           "type": "object",

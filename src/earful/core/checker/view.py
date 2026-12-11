@@ -26,10 +26,6 @@ from .records import (
 )
 from .wording import spoken_words_of
 
-# Client libraries whose request reaches the server after a same-instant event of the
-# caller's step: httpx on httpcore 1 (measured on 0.28.1); aiohttp and httpx2 order as the step.
-UNORDERED_HTTP_CLIENTS = ("httpx",)
-
 
 @dataclass(frozen=True)
 class Shown:
@@ -301,7 +297,10 @@ class View(Playing):
         as its caller's step does: measured for each client release (tests/test_http_seam.py)."""
         request = self.http_requests.get(effect.requested["data"].get("http", -1))
         client = "" if request is None else str(request["data"].get("client", ""))
-        return client.split(" ")[0] in UNORDERED_HTTP_CLIENTS
+        family = client.partition(" ")[0]
+        if family == "aiohttp":
+            return self.header.get("aiohttp_eager_writes") is not True
+        return family == "httpx"
 
     @cached_property
     def invocation_of(self) -> dict[str, ToolInvocation]:

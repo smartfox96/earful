@@ -1,6 +1,6 @@
 [project]
 name = "earful"
-version = "1.0.1"
+version = "1.0.2"
 description = "Deterministic regression tests for real-time voice agents"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -57,18 +57,18 @@ packages = ["src/earful"]
 # Everything the tests read, so that they run from an unpacked source distribution.
 [tool.hatch.build.targets.sdist]
 include = [
-    "src",
-    "tests",
-    "docs",
-    "examples",
-    "skills",
-    "scripts",
-    "compat",
-    ".github",
-    ".pre-commit-config.yaml",
-    "*.md",
-    "LICENSE",
-    "NOTICE",
+    "/src",
+    "/tests",
+    "/docs",
+    "/examples",
+    "/skills",
+    "/scripts",
+    "/compat",
+    "/.github",
+    "/.pre-commit-config.yaml",
+    "/*.md",
+    "/LICENSE",
+    "/NOTICE",
 ]
 
 [tool.pytest.ini_options]

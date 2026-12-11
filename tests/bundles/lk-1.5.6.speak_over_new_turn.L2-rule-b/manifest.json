@@ -1,10 +1,10 @@
 {
   "clock": "virtual",
   "environment": {
-    "earful": "1.0.0",
+    "earful": "1.0.2",
     "livekit": "1.1.5",
     "livekit-agents": "1.5.6",
-    "packages": "9e8876586bc903c11aa11ef04d4c3f9eb3fb7b0a5255314e11c41b205457e198",
+    "packages": "3247d90170171b6b7611d3bf31bd32c4e954f0c355191d5e833c44b81b0a016b",
     "platform": "Darwin-arm64",
     "python": "3.13.12"
   },
@@ -44,7 +44,7 @@
   "reduction": {
     "complete": true,
     "differences": [],
-    "runs": 49,
+    "runs": 48,
     "steps": [
       "kept 0 of 1 differences from the author's scenario"
     ]

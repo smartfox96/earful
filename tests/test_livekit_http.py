@@ -8,6 +8,7 @@ pytest.importorskip("livekit.agents")
 import asyncio
 import copy
 import importlib.util
+import sys
 
 import aiohttp
 import livekit.agents as lk
@@ -161,8 +162,19 @@ def test_a1_cannot_judge_an_http_write_tied_with_a_retirement_only_for_an_unorde
     point = next(
         e for e in events if e["kind"] == "user.transcript_final" and e["data"]["speech"] == 1
     )
-    for client, code in (("httpx 0.28.1", "http-write-order"), ("aiohttp 3.14.5", None)):
+    assert events[0]["data"]["aiohttp_eager_writes"] is (sys.version_info >= (3, 12))
+    for client, eager, code in (
+        ("httpx 0.28.1", True, "http-write-order"),
+        ("httpx2 2.17", False, None),
+        ("aiohttp 3.14.5", True, None),
+        ("aiohttp 3.14.5", False, "http-write-order"),
+        ("aiohttp 3.14.5", None, "http-write-order"),
+    ):
         tied = copy.deepcopy(events)
+        if eager is None:
+            del tied[0]["data"]["aiohttp_eager_writes"]
+        else:
+            tied[0]["data"]["aiohttp_eager_writes"] = eager
         for event in tied:
             if event["kind"] in ("http.requested", "effect.requested"):
                 event["t_us"] = point["t_us"]

@@ -1,8 +1,8 @@
 {
   "clock": "virtual",
   "environment": {
-    "earful": "1.0.0",
-    "packages": "352922557336abb169dc2cae58ccfec14e1595d799420a88eefaf74835b68d4b",
+    "earful": "1.0.2",
+    "packages": "3d48d909bf22a700422a3e05703e13bbb3576a0a97eaff2f34b4bfaf2b5266ac",
     "pipecat-ai": "1.16.0",
     "platform": "Darwin-arm64",
     "python": "3.13.12"
@@ -21,7 +21,7 @@
     "delays": 1,
     "faults": 0,
     "findings": [
-      "the first word of a reply starts playing: never happened (deadline 9700000 us)"
+      "the first word of a reply starts playing: never happened (deadline 7300000 us)"
     ],
     "hash": "7fc5a571b85352655ab1fa4cb49a1f833fe98446f0b433e14399e4a4a11294c0",
     "speeches": 2
@@ -31,7 +31,7 @@
     "delays": 2,
     "faults": 0,
     "findings": [
-      "the first word of a reply starts playing: never happened (deadline 9700000 us)"
+      "the first word of a reply starts playing: never happened (deadline 7300000 us)"
     ],
     "hash": "c3d34c12c791292541e2d7645acd8f33d9d6e6b39cd120daabb99774b07f6e8e",
     "speeches": 2
@@ -43,7 +43,7 @@
   "reduction": {
     "complete": true,
     "differences": [],
-    "runs": 68,
+    "runs": 67,
     "steps": [
       "kept 0 of 1 differences from the author's scenario"
     ]
