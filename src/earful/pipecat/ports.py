@@ -56,6 +56,7 @@ def _history(
             s.model.error_results,
             s.model.memory,
             cancelled_calls=s.model.cancelled_calls | s.witness.cancelled_call_ids,
+            failed_calls=s.witness.failed_call_ids,
         ),
     }
 

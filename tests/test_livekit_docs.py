@@ -62,7 +62,7 @@ def test_help_shows_each_public_function_as_a_function_of_the_adapter():
         assert inspect.isfunction(function) and shown.startswith(said) and function.__doc__
         assert pickle.loads(pickle.dumps(function)) is function
     assert str(inspect.signature(adapter.run)) == (
-        "(source: 'str | Case | Callable[[], Case]', *, "
+        "(source: 'str | Case | Callable[[], Case] | ScenarioBase[Any]', *, "
         "data: 'dict[str, Any] | None' = None, seed: 'int | None' = None) -> 'RunResult'"
     )
 

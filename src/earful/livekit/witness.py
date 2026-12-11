@@ -44,6 +44,10 @@ def _check_handover(
     if raised is not None:
         watch_agent(agent, raised, handles)
     if allow_provider_substitution and substituted is not None and turn_detector is not None:
+        refusal = options.agent_refusal(agent, session, entrypoint=True)
+        if refusal is not None:
+            errors.append(f"an agent that became active during the run: {refusal}")
+            return
         substitute_agent_providers(agent, substituted, turn_detector)
         return
     refusal = options.agent_refusal(agent, session)

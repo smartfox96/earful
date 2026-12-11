@@ -12,6 +12,7 @@ from pipecat.frames.frames import (
     LLMContextFrame,
     LLMFullResponseStartFrame,
     LLMSetToolsFrame,
+    LLMUpdateSettingsFrame,
     StartFrame,
     TranscriptionFrame,
 )
@@ -55,6 +56,7 @@ class PipecatRealtimeBridge:
         self._ws: _InMemoryRealtimeWebSocket | None = None
         self._timeline_task: asyncio.Task[None] | None = None
         self._advertised: set[str] = set()
+        self._effective_tools: Any = None
         self._registrations: seams.Registrations
         self._last_call: int | None = None
         self._last_speech: int | None = None
@@ -82,30 +84,57 @@ class PipecatRealtimeBridge:
         )
         self._prepare_tools(advertised)
         self._publish_tools()
+        seams.wrap_missing_function_handler(self.service, self._note_missing_call)
         seams.attach_realtime_transport(self.service, self._connect, self._disconnect)
         self._wrap_frames()
 
+    def _note_missing_call(self, call_id: str) -> None:
+        self._missing_calls.add(call_id)
+        self._witness.failed_call_ids.add(call_id)
+
     def _publish_tools(self) -> None:
+        effective = (
+            self._effective_tools
+            if self._effective_tools is not None
+            else seams.advertised_tools(self._context)
+        )
         self._witness.publish(
             self._registrations.names(self.service) | self._advertised,
-            seams.advertised_tools(self._context),
+            effective,
         )
 
     def _prepare_tools(self, advertised: Any) -> None:
         if not advertised:
             advertised = normalize_tool_list(self.service.settings.session_properties)
+        self._effective_tools = advertised
         self._advertised = set(self._witness.advertised(advertised))
         self._advertised.difference_update(seams.builtin_tool_names(self.service))
 
     def _wrap_frames(self) -> None:
         def _make_process(orig_process: Any) -> Any:
             async def process_frame(frame: Frame, direction: FrameDirection) -> None:
+                updated_tools = False
                 if isinstance(frame, LLMContextFrame):
                     self._prepare_tools(frame.context.tools)
+                    updated_tools = True
                 elif isinstance(frame, LLMSetToolsFrame):
                     self._prepare_tools(normalize_tool_list(frame))
+                    updated_tools = True
+                elif isinstance(frame, LLMUpdateSettingsFrame):
+                    props = (
+                        frame.delta.session_properties
+                        if frame.delta is not None and hasattr(frame.delta, "session_properties")
+                        else (
+                            frame.settings.get("session_properties")
+                            if isinstance(frame.settings, dict)
+                            else None
+                        )
+                    )
+                    if props is not None and hasattr(props, "tools") and props.tools:
+                        self._prepare_tools(normalize_tool_list(props))
+                        updated_tools = True
                 await orig_process(frame, direction)
-                if isinstance(frame, (LLMContextFrame, LLMSetToolsFrame)):
+                if updated_tools:
                     self._advertised = {
                         name for name in self._advertised if self.service.has_function(name)
                     }

@@ -19,11 +19,13 @@ Earful is a test tool. It runs on a developer's machine or in CI, with the permi
 whoever starts it.
 
 **A scenario is code, and so is a bundle.** `earful run`, `earful search`,
-`earful crosscheck`, `earful init` and the pytest fixture import and run the Python
-module they are given as `module:name`. A kept bundle names its scenario the same way,
-and `earful replay` imports that module from the directory the command runs in. Treat
-a bundle someone sends you as you would a test file they send you: read it before you
-run it.
+`earful crosscheck`, `earful diff`, `earful record`, `earful init` and the pytest fixture
+import and run the Python module or file they are given as `module:name` or
+`path/to/file.py:name`. `earful record` also makes outbound HTTP requests to `--base-url`
+(or `OPENAI_BASE_URL` / OpenAI's API) to record live model completions. A kept bundle
+names its scenario as `module:name`, and `earful replay` imports that module from the
+directory the command runs in. Treat a bundle someone sends you as you would a test file
+they send you: read it before you run it.
 
 In scope:
 

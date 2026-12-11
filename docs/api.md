@@ -15,18 +15,22 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `AspectDiff` | yes | | |
 | `BackendError` | yes | yes | yes |
 | `BackendTimeout` | yes | yes | yes |
+| `Bundle` | yes | yes | yes |
 | `Case` | | yes | yes |
 | `CaseRefused` | yes | yes | yes |
 | `CassetteRecorder` | yes | yes | yes |
 | `Claim` | | yes | yes |
 | `ClockedSink` | | yes | |
+| `Comparison` | yes | yes | yes |
 | `Condition` | | yes | yes |
 | `Context` | | yes | yes |
 | `ContextPolicy` | yes | yes | yes |
 | `ContractFailure` | yes | yes | yes |
+| `CrossCheck` | yes | yes | yes |
 | `DIFF_ASPECTS` | yes | | |
 | `Delay` | | yes | yes |
 | `DiffResult` | yes | | |
+| `Earful` | yes | | |
 | `Effect` | yes | yes | yes |
 | `Ends` | | | yes |
 | `Expectation` | yes | yes | yes |
@@ -40,6 +44,7 @@ needs pipecat-ai. A test imports from the adapter of the framework its agent use
 | `MetamorphicFinding` | yes | | |
 | `MetamorphicReport` | yes | | |
 | `NoRule` | yes | yes | yes |
+| `Plan` | yes | yes | yes |
 | `Policy` | | yes | yes |
 | `Predicate` | yes | yes | yes |
 | `RecordedModel` | yes | yes | yes |
@@ -135,12 +140,15 @@ and every run calls it first.
 | `max_endpointing_delay` | `6.0` | The session's endpointing `max_delay` |
 | `drain_delay` | `5.0` | How long the run goes on after the last transcript, or after a hangup. Without a hangup the run then waits, within `drain_timeout`, until the agent is quiet (no tool running, no reply generated or played), every backend write under way has its outcome and every L1 deadline has passed. The session is then asked to finish and close |
 | `drain_timeout` | `30.0` | How long the agent has to fall quiet, and the session to close. A run still busy `drain_timeout` after the scenario records `stalled` on `run.end` and fails `L1/stalled`; a write with no outcome, or a loop that never waits, makes the run invalid. An L1 deadline later than it is not waited for (`run-ended`) |
-| `entrypoint` | `None` | Unmodified async `entrypoint(ctx)` callable or `module:function` reference. Runs inside an in-memory `JobContext` and `Room`, substituting providers (including `RealtimeModel`) in place. Mutually exclusive with `agent` |
-| `prewarm` | `None` | Sync or async worker initializer, supplied as a callable or `module:function`. The entrypoint can read its results from `ctx.proc.userdata` |
+| `entrypoint` | `None` | Unmodified async `entrypoint(ctx)` callable, `AgentServer`/`WorkerOptions` instance, or `module:function` reference. Runs inside an in-memory `JobContext` and `Room`, substituting providers (including `RealtimeModel`) in place. Mutually exclusive with `agent` |
+| `prewarm` | `None` | Sync or async worker initializer, supplied as a callable or `module:function`. Automatically extracted from an `AgentServer`/`WorkerOptions` entrypoint when omitted. The entrypoint can read its results from `ctx.proc.userdata` |
 | `room_name` | `'earful-room'` | Virtual room name supplied to `entrypoint(ctx)` |
+| `room_metadata` | `''` | Virtual room metadata string supplied on `ctx.room.metadata` |
 | `job_metadata` | `''` | Job metadata string supplied on `ctx.job.metadata` |
 | `participant_identity` | `'caller'` | Identity of the virtual remote participant |
+| `participant_metadata` | `''` | Metadata string on the virtual remote participant |
 | `participant_attributes` | `{}` | Attributes dict on the virtual remote participant |
+| `participant_kind` | `None` | Explicit participant kind constant (e.g. `PARTICIPANT_KIND_SIP`), or `None` to infer SIP when `participant_attributes` has `sip.*` keys |
 | `sink` | `ClockedSink` | The class of the audio output. A subclass models a faulty output |
 | `session_kwargs` | `{}` | Further `AgentSession` options, of those [`compatibility.md`](compatibility.md#the-options-earful-models-on-livekit) lists. Any other is refused |
 | `scripted_turns` | `True` | Earful uses separate scripted providers and silence-based turn detection. The result describes the session. Setting this to `False` refuses a session whose turn detector Earful cannot run. |
@@ -180,7 +188,7 @@ LiveKit.
 | `drain_delay` | `5.0` | How long the run goes on after the last transcript, or after a hangup. Without a hangup the run then waits as on LiveKit, and the pipeline is sent an `EndFrame` |
 | `drain_timeout` | `30.0` | How long the bot has to fall quiet, and the pipeline to end. A run still busy `drain_timeout` after the scenario records `stalled` on `run.end` and fails `L1/stalled`; a write with no outcome, or a loop that never waits, makes the run invalid |
 | `pipeline` | `None` | A function from `Ends` to the pipeline's processors in order, or to a `Pipeline` of them. `None` runs Earful's standard seven ([`pipecat.md`](pipecat.md#your-own-pipeline)) |
-| `entrypoint` | `None` | Unmodified async `run_bot(transport, runner_args)` (or 1-arg `run_bot(transport)`) callable or `module:function` reference. Virtualizes transport, STT/LLM/TTS, VAD, turn analyzer and `OpenAIRealtimeLLMService` in place. Mutually exclusive with `bot` |
+| `entrypoint` | `None` | Unmodified async `run_bot(transport, runner_args)`, 1-arg `run_bot(transport)`, or `bot(runner_args)` (using `create_transport`) callable or `module:function` reference. Virtualizes transport, STT/LLM/TTS, VAD, turn analyzer and `OpenAIRealtimeLLMService` in place. Mutually exclusive with `bot` |
 | `runner_args_body` | `{}` | Initial `runner_args.body` payload passed to `entrypoint` |
 | `session_id` | `'earful-session'` | Session identifier supplied on `runner_args.session_id` |
 
@@ -243,9 +251,9 @@ A fault declared for one backend write or provider event
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `of` | required | Backend: `'backend.error'`, `'backend.timeout'`, `'backend.drop'`, `'backend.stall'`, `'backend.applied_then_error'`. HTTP: `'http.connection_reset'`, `'http.connection_aborted'`, `'http.connection_refused'`. Provider: `'stt.trailing_interim'`, `'stt.revise'`, `'tts.drop_word_events'`, `'tts.reconnect_delay'`, `'turn.early_eou'`, `'turn.late_eou'`. On an HTTP route each is what a server does ([`testing.md`](testing.md#running-an-existing-application-with-http)) |
+| `of` | required | Backend: `'backend.error'`, `'backend.timeout'`, `'backend.drop'`, `'backend.stall'`, `'backend.applied_then_error'`. HTTP: `'http.connection_reset'`, `'http.connection_aborted'`, `'http.connection_refused'`. Provider: `'stt.trailing_interim'`, `'stt.revise'`, `'llm.stall'`, `'llm.cancelled_stream'`, `'llm.tool_only'`, `'tts.drop_word_events'`, `'tts.burst'`, `'tts.stall'`, `'tts.reconnect_delay'`, `'turn.early_eou'`, `'turn.late_eou'`. Lifecycle: `'user.mid_speech_hangup'`, `'client.duplicate_write'`, `'session.close_with_write_pending'`. On an HTTP route each is what a server does ([`testing.md`](testing.md#running-an-existing-application-with-http)) |
 | `nth` | required | Which occurrence, counted from 1 |
-| `seconds` | `None` | Fault timing parameter in seconds (caller wait for backend timeout/drop, offset or delay for provider faults). Refused for `'backend.error'`, optional for `'tts.drop_word_events'` |
+| `seconds` | `None` | Fault timing parameter in seconds (wait, delay, or cutoff). Must be `None` for `'backend.error'`, `'backend.stall'`, `'backend.applied_then_error'`, `'http.connection_refused'`, `'llm.tool_only'`, `'tts.burst'`; optional for `'http.connection_reset'`, `'tts.drop_word_events'`, `'llm.cancelled_stream'`, `'user.mid_speech_hangup'`, `'client.duplicate_write'`, `'session.close_with_write_pending'`; required for all other fault kinds |
 | `applied` | `False` | `'backend.stall'` only: the server applies the write at read |
 
 ### `ContextPolicy`, `mark_context` and `context_op`
@@ -577,12 +585,12 @@ nothing patched. Such a run is never valid evidence, and `cross_check` is the us
 | `harness_errors` | both | The errors Earful's own simulation recorded |
 | `report` | both | The `Report` of checking the ledger |
 | `assert_contracts` | both | A method, below |
-| `versions` | LiveKit | The releases of livekit-agents and livekit, the Python and the platform |
-| `clock` | LiveKit | The pydantic fields the virtual clock was given to, and those it could not be |
-| `stamp_errors` | LiveKit | Audio samples that reached the output altered |
-| `executor_calls` | LiveKit | Pieces of work the run handed to a thread pool |
+| `versions` | both | The releases of the framework (`livekit-agents` / `pipecat-ai`), Python and platform |
+| `clock` | both | The pydantic fields the virtual clock was given to, and those it could not be |
+| `stamp_errors` | both | Audio samples that reached the output altered |
+| `executor_calls` | both | Pieces of work the run handed to a thread pool |
 | `underruns` | LiveKit | Times playout ran ahead of its audio |
-| `framework_warnings` | LiveKit | The warnings livekit-agents logged during the run, whatever level its loggers are set to |
+| `framework_warnings` | both | The warnings the framework logged during the run, whatever level its loggers are set to |
 
 ```python
 class RunResult:
@@ -946,10 +954,13 @@ A `Break` has the `predicate`, how many `candidates` break it, whether it breaks
 was changed in it, the checker's `details` for that example, and `instants_only`.
 `run(scenario, data=one.example)` runs the example again.
 
-### `Replay`
+### `Plan`, `Bundle` and `Replay`
 
-`keep` returns an `earful.core.bundle.Bundle`: its `directory`, `manifest`, `predicate`,
-the `minimal` and `original` cases, and `ledger(which)`.
+`Plan` is passed to `explore(..., planned=...)` before candidates run: its `candidates`,
+`placements`, `faults`, `pairs`, `profiles` and `text()` summarize the scheduled search.
+
+`keep` returns a `Bundle` (`earful.core.bundle.Bundle`): its `directory`, `manifest`,
+`predicate`, the `minimal` and `original` cases, and `ledger(which)`.
 
 `replay` returns an `earful.core.bundle.Replay`
 ([`search.md`](search.md#6-the-bundle-earfulbundle1), Replaying).
@@ -981,11 +992,12 @@ The allowed drift for `cross_check`.
 | `time_us` | `100000` | Time difference between corresponding events, measured from the first user audio |
 | `words` | `1` | Difference in how many words an interrupted segment played |
 
-### `CrossCheck`
+### `CrossCheck` and `Comparison`
 
-What `cross_check` returns: `agrees`, `unusable`, the `virtual` ledger, the `real`
-ledgers, one comparison for each real-clock run in `comparisons`, the `tolerance`, and
-the methods `lines()` and `to_json()`.
+`cross_check` returns a `CrossCheck`: `agrees`, `unusable`, the `virtual` ledger, the
+`real` ledgers, one `Comparison` per real-clock run in `comparisons` (with `agrees`,
+`differences`, `largest_drift_us`, `verdicts`, `unusable`), the `tolerance`, and the
+methods `lines()` and `to_json()`.
 
 ## Ledgers without a framework
 
@@ -1102,6 +1114,7 @@ Set `OPENAI_API_KEY` before invoking it. `OPENAI_BASE_URL` sets the default endp
 | `-o FILE`, `--output FILE` | Write the cassette to this path |
 | `--model MODEL` | Model identifier. Default `gpt-4o-mini` |
 | `--base-url URL` | OpenAI-compatible API base URL |
+| `--api-key KEY` | API key for the live model endpoint (overrides `OPENAI_API_KEY`) |
 | `--seed N` | Scenario seed. Default 0 |
 
 ### `earful search`
@@ -1195,8 +1208,9 @@ text ([`report.md`](report.md)). It needs no framework.
 
 ## The pytest plugin
 
-Installing Earful registers the plugin. It adds the `earful` fixture and three options
-([`testing.md`](testing.md#8-with-pytest)).
+Installing Earful registers the plugin. It adds the `earful` fixture (an `Earful`
+instance, also exported from `earful` and `earful.pytest_plugin` for type annotations)
+and three options ([`testing.md`](testing.md#8-with-pytest)).
 
 | Option | Meaning |
 | --- | --- |

@@ -215,6 +215,7 @@ _EXAMPLES = {
     "compat/lk-*.lock.txt": "compat/lk-1.5.6.lock.txt",
     "compat/pc-*.lock.txt": "compat/pc-1.16.0.lock.txt",
     "src/earful/pipecat/**": "src/earful/pipecat/clock.py",
+    "examples/conftest.py": "examples/conftest.py",
     "examples/pipecat_booking/**": "examples/pipecat_booking/test_bot.py",
     "examples/pipecat_qa/**": "examples/pipecat_qa/test_qa.py",
     "tests/golden/pc-*": "tests/golden/pc-1.16.0.x.jsonl",

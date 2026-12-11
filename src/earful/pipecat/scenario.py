@@ -38,7 +38,7 @@ _PLAIN: dict[str, tuple[str, type]] = {
 
 SETTINGS = (*_TIMES, *_PLAIN)
 
-Source = str | Case | Callable[[], Case]
+Source = "str | Case | Callable[[], Case] | Scenario"
 
 
 def _copied(case: Case) -> Case:

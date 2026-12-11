@@ -113,11 +113,12 @@ what the user said, with `user_said`, which reads only the latest turn.
 
 ## The same words twice
 
-When a framework generates a reply again and the script gives the same words, the voice
-cannot tell which copy it spoke. The checker then reads the run every way the ledger
-allows and reports the reading that fails least
-([`contracts.md`](contracts.md#25-when-the-ledger-allows-more-than-one-reading)). Where
-which copy was spoken matters to the test, give the two replies different words.
+In `earful.ledger/2`, every synthesized utterance and remembered assistant message carries
+explicit lineage (`call`, `part`, `handle` on `tts.synthesized`, and `parts` on assistant
+messages) rather than matching words back to replies
+([`contracts.md`](contracts.md#25-utterance-lineage)). Repeated replies with identical
+words therefore stay distinct. Giving distinct replies distinct wording still makes
+timelines and failure reports easier to read.
 
 ## How long the model takes
 

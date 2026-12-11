@@ -16,6 +16,7 @@ from ..core.witnessing import harness_error
 from ..scripted.env import VIRTUAL_ENV_DEFAULTS, VirtualEnv
 from ..scripted.kernel.ports import Ended
 from . import seams
+from .virtual_api import VirtualAPI
 
 
 class NotModelled(CaseRefused, AttributeError):
@@ -146,6 +147,17 @@ class VirtualParticipant(_StandIn):
         self.name = name
 
 
+@dataclass
+class _VirtualLocalParticipant(VirtualParticipant):
+    _models = "LocalParticipant"
+    kind: int = field(default_factory=lambda: seams.participant_kind("agent"))
+    _room: VirtualRoom | None = field(default=None, repr=False)
+
+    async def publish_dtmf(self, *, code: int, digit: str) -> None:
+        if self._room is not None:
+            self._room.published_dtmf.append({"code": code, "digit": digit})
+
+
 class VirtualRoom(_StandIn):
     """Deterministic in-memory LiveKit Room with event emitter, participants, and capture logs."""
 
@@ -155,28 +167,44 @@ class VirtualRoom(_StandIn):
         self,
         *,
         name: str = "earful-room",
+        room_metadata: str = "",
         participant_identity: str = "caller",
+        participant_metadata: str = "",
         participant_attributes: dict[str, str] | None = None,
+        participant_kind: int | None = None,
         on_close: Callable[[str], None] | None = None,
         ledger: Ledger | None = None,
     ) -> None:
         self.name = name
-        self.metadata = ""
+        self.metadata = room_metadata
         self._sid = "RM_earful"
         self._connected = False
         self._on_close = on_close
         self._ledger = ledger
         self._handlers: dict[str, list[Callable[..., Any]]] = {}
         self.published_data: list[dict[str, Any]] = []
+        self.published_dtmf: list[dict[str, Any]] = []
         self.rpc_calls: list[dict[str, Any]] = []
-        self.local_participant = VirtualParticipant(
+        self.local_participant: VirtualParticipant = _VirtualLocalParticipant(
             identity="agent", sid="PA_agent", name="agent", _room=self
+        )
+        attrs = dict(participant_attributes or {})
+        resolved_kind = (
+            participant_kind
+            if participant_kind is not None
+            else (
+                seams.participant_kind("sip")
+                if any(k.startswith("sip.") for k in attrs)
+                else seams.participant_kind("standard")
+            )
         )
         caller = VirtualParticipant(
             identity=participant_identity,
             sid="PA_caller",
             name=participant_identity,
-            attributes=dict(participant_attributes or {}),
+            metadata=participant_metadata,
+            attributes=attrs,
+            kind=resolved_kind,
             _room=self,
         )
         self.remote_participants: dict[str, VirtualParticipant] = {caller.identity: caller}
@@ -225,79 +253,22 @@ class VirtualRoom(_StandIn):
         for fn in list(self._handlers.get(event, ())):
             fn(*args)
 
-    async def disconnect(self, *, reason: Any = "CLIENT_INITIATED") -> None:
+    def disconnect_remote(self, identity: str | None = None) -> None:
+        for key, participant in list(self.remote_participants.items()):
+            if identity is None or participant.identity == identity:
+                del self.remote_participants[key]
+                self.emit("participant_disconnected", participant)
+
+    async def disconnect(self, *, reason: Any = None) -> None:
         if not self._connected:
             return
         self._connected = False
+        actual_reason = seams.client_initiated_reason() if reason is None else reason
         if self._ledger is not None and self._ledger.events:
             self._ledger.append("framework", "fw.room_disconnected", room=self.name)
-        self.emit("disconnected", reason)
+        self.emit("disconnected", actual_reason)
         if self._on_close is not None:
             self._on_close("room_disconnected")
-
-
-class _VirtualRoomService:
-    def __init__(
-        self, room: VirtualRoom, ledger: Ledger | None, on_close: Callable[[str], None] | None
-    ) -> None:
-        self._room = room
-        self._ledger = ledger
-        self._on_close = on_close
-        self.deleted_rooms: list[str] = []
-
-    async def delete_room(self, request: Any = None) -> Any:
-        name = seams.request_room(request, self._room.name)
-        self.deleted_rooms.append(str(name))
-        if self._ledger is not None and self._ledger.events:
-            self._ledger.append("framework", "fw.room_deleted", room=str(name))
-        self._room.set_connected(False)
-        if self._on_close is not None:
-            self._on_close("room_deleted")
-        return None
-
-    async def list_participants(self, request: Any = None) -> Any:
-        return type(
-            "ListParticipantsResponse",
-            (),
-            {"participants": list(self._room.remote_participants.values())},
-        )()
-
-    async def remove_participant(self, request: Any = None) -> None:
-        identity = seams.request_identity(request)
-        for sid, p in list(self._room.remote_participants.items()):
-            if p.identity == identity:
-                del self._room.remote_participants[sid]
-
-    async def update_participant(self, request: Any = None) -> Any:
-        return None
-
-
-class _VirtualSIPService:
-    def __init__(self, ledger: Ledger | None) -> None:
-        self._ledger = ledger
-        self.transfers: list[dict[str, Any]] = []
-
-    async def transfer_sip_participant(self, request: Any = None) -> None:
-        info = seams.sip_transfer_fields(request)
-        self.transfers.append(info)
-        if self._ledger is not None and self._ledger.events:
-            self._ledger.append("framework", "fw.sip_transferred", **info)
-
-    async def create_sip_participant(self, request: Any = None) -> Any:
-        return None
-
-
-class VirtualAPI:
-    """In-memory LiveKitAPI stub exposing ``room`` and ``sip`` services."""
-
-    def __init__(
-        self, room: VirtualRoom, ledger: Ledger | None, on_close: Callable[[str], None] | None
-    ) -> None:
-        self.room = _VirtualRoomService(room, ledger, on_close)
-        self.sip = _VirtualSIPService(ledger)
-
-    async def aclose(self) -> None:
-        pass
 
 
 @dataclass
@@ -314,6 +285,7 @@ class _VirtualJob:
     enable_redaction: bool = False
     agent_name: str = ""
     dispatch_id: str = ""
+    attributes: dict[str, str] = field(default_factory=dict)
     state: _VirtualJobState = field(default_factory=_VirtualJobState)
 
 
@@ -340,9 +312,12 @@ class VirtualJobContext(_StandIn):
         self,
         *,
         room_name: str = "earful-room",
+        room_metadata: str = "",
         job_metadata: str = "",
         participant_identity: str = "caller",
+        participant_metadata: str = "",
         participant_attributes: dict[str, str] | None = None,
+        participant_kind: int | None = None,
         ledger: Ledger | None = None,
         on_close: Callable[[str], None] | None = None,
     ) -> None:
@@ -350,14 +325,21 @@ class VirtualJobContext(_StandIn):
         self._on_close = on_close
         self.room = VirtualRoom(
             name=room_name,
+            room_metadata=room_metadata,
             participant_identity=participant_identity,
+            participant_metadata=participant_metadata,
             participant_attributes=participant_attributes,
+            participant_kind=participant_kind,
             on_close=on_close,
             ledger=ledger,
         )
         self.job = _VirtualJob(
             metadata=job_metadata,
-            room=type("RoomInfo", (), {"name": room_name, "sid": "RM_earful", "metadata": ""})(),
+            room=type(
+                "RoomInfo",
+                (),
+                {"name": room_name, "sid": "RM_earful", "metadata": room_metadata},
+            )(),
         )
         self.proc = _VirtualProc()
         self.api = VirtualAPI(self.room, ledger, on_close)
@@ -368,9 +350,25 @@ class VirtualJobContext(_StandIn):
         self._session_host: Any = None
         self._telemetry_state: Any = None
         self._info = _VirtualJobInfo()
+        self._tagger = seams.make_tagger()
         self._shutdown_callbacks: list[Callable[..., Any]] = []
         self._shutdown_reason: str = ""
         self._closed_future: asyncio.Future[Ended] | None = None
+
+    @property
+    def worker_id(self) -> str:
+        return self._info.worker_id
+
+    @property
+    def primary_session(self) -> Any:
+        return self._primary_agent_session
+
+    def attach_session(self, session: Any) -> None:
+        self._primary_agent_session = session
+
+    @property
+    def tagger(self) -> Any:
+        return self._tagger
 
     def is_fake_job(self) -> bool:
         return True
@@ -394,7 +392,12 @@ class VirtualJobContext(_StandIn):
     async def wait_for_participant(
         self, *, identity: str | None = None, kind: Any = None
     ) -> VirtualParticipant:
-        kinds = None if kind is None else set(kind if isinstance(kind, list) else [kind])
+        self.room.set_connected(True)
+        kinds = (
+            None
+            if kind is None
+            else set(kind if isinstance(kind, (list, tuple, set, frozenset)) else [kind])
+        )
         for participant in self.room.remote_participants.values():
             if (identity is None or participant.identity == identity) and (
                 kinds is None or participant.kind in kinds

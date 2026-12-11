@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import Any
@@ -16,8 +17,13 @@ def dry_boot(
     try:
         run(case, require_valid=False)
     except Exception as exc:
+        why = " ".join(str(exc).split())
         if writes:
-            why = " ".join(str(exc).split())
             raise ValueError(f"could not discover writes during entrypoint startup: {why}") from exc
+        print(
+            f"earful: warning: startup stopped before tool discovery completed "
+            f"({type(exc).__name__}: {why})",
+            file=sys.stderr,
+        )
     finally:
         observe.reset(token)

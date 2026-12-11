@@ -1,19 +1,11 @@
-"""In-memory Pipecat execution container: VirtualEnv, VirtualTransport, FakeRunnerArguments,
-ScriptedTurnAnalyzer, and in-place pipeline service virtualization."""
+"""In-memory Pipecat execution container and in-place pipeline service virtualization."""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
-from pipecat.audio.turn.base_turn_analyzer import (
-    BaseTurnAnalyzer,
-    BaseTurnParams,
-    EndOfTurnState,
-)
-from pipecat.frames.frames import Frame
 from pipecat.pipeline.pipeline import Pipeline, PipelineSink, PipelineSource
 from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -22,12 +14,10 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMUserAggregator,
 )
 from pipecat.processors.audio.vad_processor import VADProcessor
-from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
-from pipecat.runner.types import RunnerArguments
+from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.services.llm_service import LLMService
 from pipecat.services.stt_service import STTService
 from pipecat.services.tts_service import TTSService
-from pipecat.transports.base_transport import BaseTransport
 from pipecat.turns.user_stop.speech_timeout_user_turn_stop_strategy import (
     SpeechTimeoutUserTurnStopStrategy,
 )
@@ -37,163 +27,30 @@ from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
 
 from ..core.ledger import Ledger
 from ..core.search import CaseRefused
-from ..core.timebase import to_seconds, to_us
+from ..core.timebase import to_us
 from ..scripted.env import VIRTUAL_ENV_DEFAULTS, VirtualEnv
 from ..scripted.settings import Replaced, substituted
 from . import seams
 from .pipeline import format_start_strategy, pipeline_shape
 from .providers import ScriptedLLM, ScriptedSTT, ScriptedUser, StampedTTS
 from .sink import ClockedOutput
+from .transport import (
+    FakeRunnerArguments,
+    ScriptedTurnAnalyzer,
+    VirtualClient,
+    VirtualTransport,
+    _PassThrough,
+    describe_service,
+)
 
-
-class VirtualClient(dict[str, Any]):
-    """Client/participant payload supporting both dict-key and attribute access."""
-
-    def __init__(self, client_id: str, session_id: str) -> None:
-        super().__init__(
-            id=client_id,
-            client_id=client_id,
-            session_id=session_id,
-            user_name="caller",
-            info={"userName": "caller", "sessionId": session_id},
-        )
-
-    def __getattr__(self, name: str) -> Any:
-        try:
-            return self[name]
-        except KeyError as exc:
-            raise AttributeError(name) from exc
-
-
-@dataclass
-class FakeRunnerArguments(RunnerArguments):
-    """Virtual ``RunnerArguments`` passed to unmodified ``run_bot(transport, runner_args)``."""
-
-    transport_type: str = field(default="virtual", kw_only=True)
-
-
-class VirtualTransport(BaseTransport):
-    """In-memory ``BaseTransport`` backed by Earful's ``ScriptedUser`` and ``ClockedOutput``."""
-
-    _EVENTS = (
-        "on_client_connected",
-        "on_client_disconnected",
-        "on_app_message",
-        "on_first_participant_joined",
-        "on_participant_left",
-        "on_client_ready",
-    )
-
-    def __init__(
-        self,
-        user: ScriptedUser,
-        output: ClockedOutput,
-        *,
-        session_id: str = "earful-session",
-        client_id: str = "virtual-client",
-    ) -> None:
-        super().__init__(name="EarfulVirtualTransport")
-        self._user = user
-        self._output = output
-        self._client = VirtualClient(client_id, session_id)
-        for name in self._EVENTS:
-            seams.register_transport_event(self, name, sync=True)
-
-    def input(self) -> FrameProcessor:
-        return self._user
-
-    def output(self) -> FrameProcessor:
-        return self._output
-
-    def get_client_id(self, client: Any) -> str:
-        return seams.client_id(client, self._client["id"])
-
-    async def capture_participant_transcription(self, *_args: Any, **_kwargs: Any) -> None:
-        pass
-
-    async def capture_participant_audio(self, *_args: Any, **_kwargs: Any) -> None:
-        pass
-
-    async def fire_connected(self) -> None:
-        await seams.call_event(self, "on_client_connected", self._client)
-        await seams.call_event(self, "on_first_participant_joined", self._client)
-
-    async def fire_disconnected(self) -> None:
-        await seams.call_event(self, "on_client_disconnected", self._client)
-        await seams.call_event(self, "on_participant_left", self._client, "left")
-
-    async def fire_app_message(self, message: Any) -> None:
-        await seams.call_event(self, "on_app_message", message, self._client)
-
-
-class ScriptedTurnAnalyzer(BaseTurnAnalyzer):
-    """Deterministic zero-thread ``BaseTurnAnalyzer`` for virtualized turn stop strategies."""
-
-    def __init__(
-        self,
-        *,
-        sample_rate: int | None = None,
-        ledger: Ledger | None = None,
-        early_eou: dict[int, int] | None = None,
-        late_eou: dict[int, int] | None = None,
-    ) -> None:
-        super().__init__(sample_rate=sample_rate)
-        self._turn_params = BaseTurnParams()
-        self._triggered = False
-        self._ledger = ledger
-        self._early = dict(early_eou or {})
-        self._late = dict(late_eou or {})
-        self._turns = 0
-
-    @property
-    def speech_triggered(self) -> bool:
-        return self._triggered
-
-    @property
-    def params(self) -> BaseTurnParams:
-        return self._turn_params
-
-    def append_audio(self, buffer: bytes, is_speech: bool) -> EndOfTurnState:
-        if is_speech:
-            self._triggered = True
-        return EndOfTurnState.INCOMPLETE
-
-    async def analyze_end_of_turn(self) -> tuple[EndOfTurnState, Any]:
-        self._turns += 1
-        if self._turns in self._early:
-            us = self._early[self._turns]
-            if self._ledger is not None:
-                self._ledger.append(
-                    "world", "provider.fault_injected", of="turn.early_eou", nth=self._turns, us=us
-                )
-            return EndOfTurnState.COMPLETE, None
-        if self._turns in self._late:
-            us = self._late[self._turns]
-            if self._ledger is not None:
-                self._ledger.append(
-                    "world", "provider.fault_injected", of="turn.late_eou", nth=self._turns, us=us
-                )
-            if us > 0:
-                await asyncio.sleep(to_seconds(us))
-            return EndOfTurnState.COMPLETE, None
-        return EndOfTurnState.COMPLETE, None
-
-    def clear(self) -> None:
-        self._triggered = False
-
-
-class _PassThrough(FrameProcessor):
-    """Replaces audio-only processors (such as ``VADProcessor``) without dropping frames."""
-
-    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
-        await super().process_frame(frame, direction)
-        await self.push_frame(frame, direction)
-
-
-def describe_service(service: object) -> str:
-    cls_name = type(service).__name__
-    model = seams.service_model(service)
-    return f"{cls_name}({model})" if model else cls_name
+_REFUSED_START_STRATEGIES = frozenset({"ExternalUserTurnStartStrategy"})
+_REFUSED_STOP_STRATEGIES = frozenset(
+    {
+        "ExternalUserTurnStopStrategy",
+        "EagerUserTurnStopStrategy",
+        "ClassifierUserTurnStopStrategy",
+    }
+)
 
 
 def _walk_processors(root: FrameProcessor) -> Iterator[FrameProcessor]:
@@ -222,7 +79,7 @@ class _Substitution:
         self.replaced: list[Replaced] = []
         self.carried: dict[str, Any] = {}
 
-    def _refuse(self, member: FrameProcessor) -> CaseRefused:
+    def refuse(self, member: FrameProcessor) -> CaseRefused:
         holder = _holder(self._outer, member)
         where = f"inside a {type(holder).__name__}" if holder is not None else "out of reach"
         return CaseRefused(
@@ -232,12 +89,12 @@ class _Substitution:
 
     def replace(self, where: str, old: FrameProcessor, new: FrameProcessor) -> None:
         if not seams.replace_in_pipeline(self._outer, old, new):
-            raise self._refuse(old)
+            raise self.refuse(old)
         self.override(where, describe_service(old))
 
     def insert_after(self, anchor: FrameProcessor, new: FrameProcessor) -> None:
         if not seams.insert_after_in_pipeline(self._outer, anchor, new):
-            raise self._refuse(anchor)
+            raise self.refuse(anchor)
 
     def override(self, where: str, what: str) -> None:
         self.replaced.append(Replaced(where, what))
@@ -247,6 +104,15 @@ def _unique_services(services: Iterator[Any]) -> list[Any]:
     return list({id(service): service for service in services}.values())
 
 
+def _refuse_foreign_extensions(service: Any) -> None:
+    foreign = [name for name in seams.extensions(service) if name != "AsyncToolLLMExtension"]
+    if foreign:
+        raise CaseRefused(
+            f"entrypoint attaches the LLM extension {foreign[0]}, which can change what the "
+            "model's replies say on their way out; Earful scripts the model"
+        )
+
+
 def _stand_in_llm(
     subs: _Substitution,
     app_llm: LLMService,
@@ -254,6 +120,7 @@ def _stand_in_llm(
     registrations: seams.Registrations,
     context: LLMContext,
 ) -> None:
+    _refuse_foreign_extensions(app_llm)
     registrations.copy(app_llm, model, context.tools)
     seams.copy_event_handlers(app_llm, model)
     subs.carried.update(seams.carry_llm_settings(app_llm, model))
@@ -278,6 +145,23 @@ def _stand_in_tts(
         subs.override("tts.word_timestamps", f"{describe_service(app_tts)} gives {gives}")
 
 
+def _refuse_unsupported_strategies(user_agg: LLMUserAggregator) -> None:
+    strategies = seams.turn_controller(user_agg).user_turn_strategies
+    if type(strategies).__name__ == "ExternalUserTurnStrategies":
+        raise CaseRefused(
+            "ExternalUserTurnStrategies delegates turn boundaries outside the pipeline, "
+            "which Earful does not model"
+        )
+    for strat in strategies.start or ():
+        name = type(strat).__name__
+        if name in _REFUSED_START_STRATEGIES:
+            raise CaseRefused(f"{name} is not supported in Earful entrypoint runs")
+    for strat in strategies.stop or ():
+        name = type(strat).__name__
+        if name in _REFUSED_STOP_STRATEGIES:
+            raise CaseRefused(f"{name} is not supported in Earful entrypoint runs")
+
+
 @dataclass(frozen=True)
 class VirtualizedPipeline:
     """The result of inspecting and virtualizing an entrypoint's ``PipelineWorker``."""
@@ -292,6 +176,7 @@ class VirtualizedPipeline:
     session_override: dict[str, Any]
     options: dict[str, Any]
     realtime_service: Any = None
+    has_downstream_tts: bool = False
 
 
 def virtualize_pipeline(
@@ -306,17 +191,23 @@ def virtualize_pipeline(
     default_vad_start: float,
     default_vad_stop: float,
     default_speech_timeout: float = 0.6,
+    override_stop_timeout: float | None = None,
+    transport_vad: tuple[Any | None, float | None, float | None, Any | None] | None = None,
     word_timestamps: bool | None = None,
     ledger: Ledger | None = None,
-    early_eou: dict[int, int] | None = None,
     late_eou: dict[int, int] | None = None,
 ) -> VirtualizedPipeline:
     outer = seams.worker_pipeline(worker)
     all_procs = list(_walk_processors(outer))
 
-    realtime_procs = [p for p in all_procs if seams.is_realtime_llm(p)]
+    realtime_procs = _unique_services(p for p in all_procs if seams.is_realtime_llm(p))
     realtime_service: Any = None
     if realtime_procs:
+        if len(realtime_procs) > 1:
+            raise CaseRefused(
+                "entrypoint pipeline contains a second realtime LLM "
+                f"({type(realtime_procs[1]).__name__}); Earful scripts one per pipeline"
+            )
         if not seams.is_openai_realtime_llm(realtime_procs[0]):
             raise CaseRefused(
                 f"{type(realtime_procs[0]).__name__} is an unsupported speech-to-speech model; "
@@ -348,14 +239,52 @@ def virtualize_pipeline(
 
     subs = _Substitution(outer)
     vad_procs = [p for p in all_procs if isinstance(p, VADProcessor)]
+    has_downstream_tts = False
 
     if realtime_service is not None:
+        if _holder(outer, realtime_service) is not None:
+            raise subs.refuse(realtime_service)
+        _refuse_foreign_extensions(realtime_service)
+        other_llms = _unique_services(
+            p
+            for p in all_procs
+            if isinstance(p, LLMService) and p is not realtime_service and p is not model
+        )
+        if other_llms:
+            raise CaseRefused(
+                f"entrypoint pipeline combines {type(realtime_service).__name__} with a second "
+                f"LLMService ({type(other_llms[0]).__name__}); Earful scripts one LLM per pipeline"
+            )
+        other_stts = [p for p in all_procs if isinstance(p, STTService) and p is not stt]
+        if other_stts:
+            raise CaseRefused(
+                f"entrypoint pipeline combines {type(realtime_service).__name__} with STTService "
+                f"({type(other_stts[0]).__name__}); Earful models realtime input on the realtime "
+                "service directly"
+            )
+        app_ttss = _unique_services(
+            p for p in all_procs if isinstance(p, TTSService) and p is not voice
+        )
+        if len(app_ttss) > 1:
+            raise CaseRefused(
+                f"entrypoint pipeline contains a second TTSService ({type(app_ttss[1]).__name__}); "
+                "Earful scripts one TTSService per pipeline"
+            )
+        if app_ttss:
+            if not seams.realtime_outputs_text_only(realtime_service):
+                raise CaseRefused(
+                    f"entrypoint pipeline combines audio-modality "
+                    f"{type(realtime_service).__name__} with TTSService "
+                    f"({type(app_ttss[0]).__name__}); set output_modalities=['text'] to pair "
+                    "realtime text output with a downstream voice"
+                )
+            _stand_in_tts(subs, app_ttss[0], voice, word_timestamps)
+            has_downstream_tts = True
         subs.override("realtime_llm", describe_service(realtime_service))
         seams.zero_realtime_handoff_delay(user_agg)
         if not seams.realtime_turn_detection_disabled(realtime_service):
             user_input.disable_local_vad()
     else:
-        # Replace STT, LLM, TTS, and any standalone VADProcessor in place.
         app_stts = [p for p in all_procs if isinstance(p, STTService) and p is not stt]
         app_llms = _unique_services(
             p for p in all_procs if isinstance(p, LLMService) and p is not model
@@ -397,6 +326,8 @@ def virtualize_pipeline(
 
     vad_start, vad_stop = default_vad_start, default_vad_stop
     found: list[tuple[Any, Any, Any]] = []
+    if transport_vad is not None and transport_vad[0] is not None:
+        found.append((transport_vad[0], transport_vad[1], transport_vad[2]))
     for vad_proc in vad_procs:
         subs.replace("vad", vad_proc, _PassThrough())
         found.append(seams.processor_vad(vad_proc))
@@ -413,8 +344,11 @@ def virtualize_pipeline(
 
     if completion := seams.virtualize_turn_completion(user_agg, default_speech_timeout):
         subs.override("turn_completion", completion)
+    _refuse_unsupported_strategies(user_agg)
 
-    # Virtualize any TurnAnalyzerUserTurnStopStrategy (e.g. SmartTurn) on the user aggregator.
+    if override_stop_timeout is not None:
+        seams.set_stop_timeout(user_agg, override_stop_timeout)
+
     for strategy in seams.turn_analyzer_strategies(user_agg):
         analyzer = ScriptedTurnAnalyzer(ledger=ledger, late_eou=late_eou)
         old_analyzer = seams.replace_turn_analyzer(strategy, analyzer)
@@ -423,19 +357,25 @@ def virtualize_pipeline(
         user_input.clear_late_eou()
     named = substituted(subs.replaced)
 
-    # Read effective turn strategy and timing metadata for the run header.
     user_params = seams.aggregator_params(user_agg)
     strategies = seams.turn_controller(user_agg).user_turn_strategies
     start_names = [format_start_strategy(s) for s in (strategies.start or [])]
     stop_list = list(strategies.stop or [])
     stop_names = [type(s).__name__ for s in stop_list]
+    speech_strat = next(
+        (s for s in stop_list if isinstance(s, SpeechTimeoutUserTurnStopStrategy)), None
+    )
 
     if any(isinstance(s, TurnAnalyzerUserTurnStopStrategy) for s in stop_list):
-        min_ep_us = 0
-        turn_end_us = to_us(vad_stop)
+        if speech_strat is not None and seams.stop_mode(user_agg) == "all":
+            min_ep_us = to_us(float(seams.speech_timeout(speech_strat)))
+            turn_end_us = to_us(vad_stop) + min_ep_us
+        else:
+            min_ep_us = 0
+            turn_end_us = to_us(vad_stop)
         turn_det: str | None = named.get("turn_analyzer", "ScriptedTurnAnalyzer")
-    elif stop_list and isinstance(stop_list[0], SpeechTimeoutUserTurnStopStrategy):
-        speech_timeout = float(seams.speech_timeout(stop_list[0]))
+    elif speech_strat is not None:
+        speech_timeout = float(seams.speech_timeout(speech_strat))
         min_ep_us = to_us(speech_timeout)
         turn_end_us = to_us(vad_stop) + min_ep_us
         turn_det = None
@@ -472,6 +412,7 @@ def virtualize_pipeline(
         session_override=session_override,
         options=options,
         realtime_service=realtime_service,
+        has_downstream_tts=has_downstream_tts,
     )
 
 

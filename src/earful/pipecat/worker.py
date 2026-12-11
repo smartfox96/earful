@@ -26,6 +26,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from ..core.backend import EffectBackend
 from ..core.ledger import Ledger
+from ..core.search import CaseRefused
 from ..scripted.ceilings import cancel
 from ..scripted.kernel.ports import Ended, FinalHistory, RunPorts
 from ..scripted.kernel.run import RunContext
@@ -137,6 +138,7 @@ def build_scripted(
         faults=faults,
         allow_dynamic_tools=allow_dynamic_tools,
     )
+    seams.wrap_missing_function_handler(model, model.note_missing_call)
     voice = StampedTTS(
         ledger,
         model.replies,
@@ -226,6 +228,8 @@ def build_plan(
     # Manual summary frames reach this aggregator even when automatic summaries are off.
     attach_summary_guard(plan.assistant, witness)
     model.witness_tools(context.tools)
+    if witness.refusal is not None:
+        raise CaseRefused(witness.refusal)
     header = _header(case, witness.names, plan.options, word_timestamps=s.voice.word_timestamps)
     history = summarize(context.get_messages(), {}, None)
     if history:
@@ -292,6 +296,7 @@ def worker_ports(
     disconnect: Callable[[], Awaitable[None]],
     history: Callable[[], FinalHistory],
     active_task: Callable[[], asyncio.Future[Any] | None],
+    on_close_runner: Callable[[], Awaitable[None]] | None = None,
     rt_server: ScriptedRealtimeServer | None = None,
 ) -> RunPorts:
     """Assemble ``RunPorts`` shared across direct ``bot=`` and ``entrypoint=`` Pipecat runs."""
@@ -303,6 +308,8 @@ def worker_ports(
         task = active_task()
         if task is not None and not task.done():
             await worker.cancel()
+            if on_close_runner is not None:
+                await on_close_runner()
             await asyncio.wait({task}, timeout=case.drain_timeout)
             if not task.done():
                 cancel(task)

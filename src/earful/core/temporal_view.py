@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from .checker.playing import audio_started_heard, word_heard
+from .checker.wording import _unsynthesized_tail, project_word_span, strip_tts_markup
 
 if TYPE_CHECKING:
     from .temporal_trace import Formula
@@ -33,8 +34,10 @@ class Trace:
         seg_started_us: dict[int, int] = {}
 
         claims_by_call: dict[int, list[tuple[str, int, int]]] = {}
-        stamps_by_call: dict[int, list[tuple[int, list[int]]]] = {}
+        reply_text_by_call: dict[int, str] = {}
+        stamps_by_call: dict[int, list[tuple[int, list[int], list[str]]]] = {}
         stamp_to_word: dict[int, str] = {}
+        stamp_to_reply: dict[int, str] = {}
         for e in raw_events:
             kind, data = e["kind"], e["data"]
             if kind == "llm.request":
@@ -42,7 +45,8 @@ class Trace:
             elif kind == "playout.started":
                 seg_started_us[int(data["segment"])] = int(e["t_us"])
             elif kind == "llm.response":
-                call = data["call"]
+                call = int(data["call"])
+                reply_text_by_call[call] = str(data.get("text", ""))
                 claims = data.get("claims") or ()
                 if claims:
                     claims_by_call[call] = [
@@ -50,21 +54,39 @@ class Trace:
                     ]
             elif kind == "tts.synthesized":
                 stamps = [int(s) for s in data.get("stamps", ())]
-                words = list(data.get("words") or str(data.get("text", "")).split())
+                words = [str(w) for w in (data.get("words") or str(data.get("text", "")).split())]
+                call_val = data.get("call")
+                rkey = (
+                    f"reply {int(call_val)}"
+                    if call_val is not None
+                    else f"utterance {int(data['utterance'])}"
+                )
                 for stamp, word in zip(stamps, words, strict=False):
-                    stamp_to_word[stamp] = str(word)
-                if data.get("call") is not None:
-                    stamps_by_call.setdefault(int(data["call"]), []).append(
-                        (int(data["part"]), stamps)
+                    stamp_to_word[stamp] = word
+                    stamp_to_reply[stamp] = rkey
+                if call_val is not None:
+                    stamps_by_call.setdefault(int(call_val), []).append(
+                        (int(data["part"]), stamps, words)
                     )
 
         stamp_to_intents: dict[int, set[str]] = {}
         for call, claim_list in claims_by_call.items():
             parts = sorted(stamps_by_call.get(call, ()))
-            ordered_stamps = [stamp for _part, stamps in parts for stamp in stamps]
-            for intent, _first, last in claim_list:
-                if 0 <= last < len(ordered_stamps):
-                    stamp_to_intents.setdefault(ordered_stamps[last], set()).add(intent)
+            ordered_stamps = [stamp for _part, stamps, _words in parts for stamp in stamps]
+            ordered_words = [w for _part, _stamps, words in parts for w in words]
+            raw_text = reply_text_by_call.get(call, "")
+            if raw_text and ordered_words:
+                raw_words = strip_tts_markup(raw_text).split()
+                spoken_words = ordered_words + _unsynthesized_tail(ordered_words, raw_words)
+            else:
+                spoken_words = ordered_words
+            for intent, first, last in claim_list:
+                if raw_text and spoken_words:
+                    _p_first, p_last = project_word_span(raw_text, spoken_words, first, last)
+                else:
+                    p_last = last
+                if 0 <= p_last < len(ordered_stamps):
+                    stamp_to_intents.setdefault(ordered_stamps[p_last], set()).add(intent)
 
         # Build timeline merging real ledger events with per-word playout completion points
         # at their exact words_completed_us[pos] timestamps, clipped to what the user heard.
@@ -72,6 +94,7 @@ class Trace:
             tuple[tuple[int, int, int, int], Event, set[str], tuple[str, str] | None]
         ] = []
         seen_stamps: set[int] = set()
+        reply_built: dict[str, list[str]] = {}
         for e in raw_events:
             kind, data = e["kind"], e["data"]
             t_us, seq = int(e["t_us"]), int(e["seq"])
@@ -80,13 +103,15 @@ class Trace:
                 completed = [int(t) for t in data.get("words_completed_us", ())]
                 fallback_words = str(data.get("text_played", "")).split()
                 if words_played:
-                    prev_prefix = ""
-                    built: list[str] = []
+                    seg_key = f"segment {int(data.get('segment', -1))}"
                     for pos, stamp in enumerate(words_played):
                         w_t = completed[pos] if pos < len(completed) else t_us
                         if not word_heard(w_t, hangup_us) or stamp in seen_stamps:
                             continue
                         seen_stamps.add(stamp)
+                        rkey = stamp_to_reply.get(stamp, seg_key)
+                        built = reply_built.setdefault(rkey, [])
+                        prev_prefix = " ".join(built)
                         word_text = stamp_to_word.get(
                             stamp, fallback_words[pos] if pos < len(fallback_words) else ""
                         )
@@ -104,7 +129,6 @@ class Trace:
                         entries.append(
                             ((w_t, seq, 0, pos), synth, intents, (prev_prefix, curr_prefix))
                         )
-                        prev_prefix = curr_prefix
                 elif data.get("text_played"):
                     seg_start = seg_started_us.get(int(data.get("segment", -1)))
                     if (

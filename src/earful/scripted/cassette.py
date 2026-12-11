@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+from .env import VIRTUAL_ENV_DEFAULTS, is_proxy_env
 from .model import Claim, Policy, Reply, ToolCall
 from .openai_chat import openai_chat_completer
+from .patches import Patches
 from .playbook import Context, NoRule
 from .socket_guard import allow_live_sockets
 
@@ -49,7 +53,12 @@ def canonicalize_context(
     return out
 
 
-_PUNCT = ".,!?;:\"'()[]"
+_PUNCT = ".,!?;:\"'()[]“”‘’—–…"
+_TYPO = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "—": "-", "–": "-", "…": "..."})
+
+
+def _norm_word(token: str) -> str:
+    return token.translate(_TYPO).strip(_PUNCT).casefold()
 
 
 def _claims(items: list[dict[str, Any]], answer: Reply, spec: Claims | None) -> Reply:
@@ -62,12 +71,12 @@ def _claims(items: list[dict[str, Any]], answer: Reply, spec: Claims | None) -> 
     else:
         words = answer.text.split()
         # Match phrases at word boundaries while retaining the exact audible word indices.
-        heard = [word.strip(_PUNCT).casefold() for word in words]
+        heard = [_norm_word(word) for word in words]
         inferred = tuple(
             Claim(intent, start, start + len(phrase) - 1)
             for intent, phrases in spec.items()
             for phrase in dict.fromkeys(
-                tuple(w for w in (tok.strip(_PUNCT).casefold() for tok in p.split()) if w)
+                tuple(w for w in (_norm_word(tok) for tok in p.split()) if w)
                 for p in ((phrases,) if isinstance(phrases, str) else phrases)
             )
             if phrase
@@ -191,15 +200,37 @@ class RecordedModel:
         )
 
 
+@contextlib.contextmanager
+def _live_host_env(host_env: dict[str, str]) -> Iterator[None]:
+    """Temporarily restore host proxy variables and real provider keys during live recording."""
+    own = Patches()
+    try:
+        for key, value in host_env.items():
+            if is_proxy_env(key) or key in VIRTUAL_ENV_DEFAULTS:
+                own.setitem(os.environ, key, value)
+        for key in VIRTUAL_ENV_DEFAULTS:
+            if key not in host_env and os.environ.get(key) == VIRTUAL_ENV_DEFAULTS[key]:
+                own.delitem(os.environ, key)
+        yield
+    finally:
+        own.undo()
+
+
 class CassetteRecorder:
     """Use a completer during a run and save the replies it supplied."""
 
     def __init__(
-        self, completer: Policy, *, claims: Claims | None = None, model_name: str = "live-llm"
+        self,
+        completer: Policy,
+        *,
+        claims: Claims | None = None,
+        model_name: str = "live-llm",
+        host_env: Mapping[str, str] | None = None,
     ) -> None:
         self.completer = completer
         self.claims = claims
         self.model_name = model_name
+        self._host_env = dict(os.environ) if host_env is None else dict(host_env)
         self.entries: list[dict[str, Any]] = []
         self._replies: dict[str, Reply] = {}
 
@@ -207,7 +238,7 @@ class CassetteRecorder:
         context = canonicalize_context(items)
         exact = _canonical(context)
         if exact not in self._replies:
-            with allow_live_sockets():
+            with allow_live_sockets(), _live_host_env(self._host_env):
                 raw_reply = self.completer(items)
             answer = _claims(items, raw_reply, self.claims)
             # Tool IDs are assigned by the adapter on each request, including repeated contexts.

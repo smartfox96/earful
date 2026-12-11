@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import functools
 import inspect
+import types
 import typing
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, TypeVar, cast
 
 import livekit.agents as lk
 from livekit.agents import llm as lk_llm
@@ -22,90 +23,10 @@ from ..scripted.ceilings import cancel
 from ..scripted.discovery import observe
 from ..scripted.service_standin import effect_target
 from . import seams
+from .tool_output import expects_reply, hands_over, model_text, unwrap_value
 
 _CONTEXT_PARAM = "earful_run_context"
-
-
-def _plain(value: Any) -> bool:
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return True
-    if isinstance(value, dict):
-        return all(isinstance(k, str) and _plain(v) for k, v in value.items())
-    if isinstance(value, (list, tuple)):
-        return all(_plain(v) for v in value)
-    return False
-
-
-def _unwrap_value(value: Any) -> Any:
-    value = seams.unwrap_tool_result(value)
-    if isinstance(value, tuple):
-        return tuple(_unwrap_value(item) for item in value)
-    if isinstance(value, list):
-        return [_unwrap_value(item) for item in value]
-    return value
-
-
-def _shown(output: Any) -> tuple[Any, bool] | None:
-    """What livekit-agents makes of a tool's return value: the value it shows the model, and
-    whether an agent came with it. None for several agents, which releases answer differently."""
-    output = seams.unwrap_tool_result(output)
-    if isinstance(output, lk.Agent):
-        return None, True
-    if not isinstance(output, (list, tuple, set, frozenset)):
-        return output, False
-    items = [seams.unwrap_tool_result(item) for item in output]
-    agents = [item for item in items if isinstance(item, lk.Agent)]
-    others = [item for item in items if not isinstance(item, lk.Agent)]
-    if len(agents) > 1:
-        return None
-    if isinstance(output, (set, frozenset)) and len(others) > 1:
-        return frozenset(others), bool(agents)  # in no stable order, so with no stable text
-    if not agents:
-        return others, False
-    return (others[0] if len(others) == 1 else others or None), True
-
-
-def model_text(value: Any) -> str | None:
-    """The text livekit-agents shows the model for a tool's return value, or None for a
-    value whose ``str`` is not a stable function of its content."""
-    parts = _shown(value)
-    if parts is None:
-        return None
-    shown, _ = parts
-    if shown is None:
-        return ""
-    if not _plain(shown):
-        return None
-    return str(shown)
-
-
-def hands_over(output: Any) -> bool:
-    """Whether a tool's return value hands the session to another agent."""
-    parts = _shown(output)
-    return parts is not None and parts[1]
-
-
-def expects_reply(outcome: Any) -> bool:
-    """Whether livekit-agents gives the model another call after a tool ends this way.
-    A tool that returns nothing or only an agent, or raises ``StopResponse``, asks for silence."""
-    if isinstance(outcome, lk.StopResponse):
-        return False
-    direct = seams.reply_required(outcome)
-    if direct is not None:
-        return bool(direct)
-    if isinstance(outcome, (list, tuple, set, frozenset)):
-        for item in outcome:
-            req = seams.reply_required(item)
-            if req is not None:
-                return bool(req)
-    parts = _shown(outcome)
-    if parts is None:
-        return True
-    shown, _ = parts
-    if shown is None:
-        return False
-    required = seams.reply_required(shown)
-    return True if required is None else bool(required)
+F = TypeVar("F", bound=Callable[..., Any])
 
 
 class ToolWitness:
@@ -169,7 +90,7 @@ class ToolWitness:
             "tool.returned",
             tool=tool,
             name=name,
-            output=json_value(_unwrap_value(output)),
+            output=json_value(unwrap_value(output)),
             text=model_text(output),
             expects_reply=expects_reply(output),
             **({"handoff": True} if hands_over(output) else {}),
@@ -214,18 +135,23 @@ def uninstall(token: Any) -> None:
 
 
 def _is_run_context(hint: Any) -> bool:
-    origin = typing.get_origin(hint) or hint
-    return isinstance(origin, type) and issubclass(origin, lk.RunContext)
+    origin = typing.get_origin(hint)
+    if origin is typing.Annotated:
+        args = typing.get_args(hint)
+        return bool(args) and _is_run_context(args[0])
+    if origin in (typing.Union, types.UnionType):
+        return any(_is_run_context(arg) for arg in typing.get_args(hint))
+    candidate = origin or hint
+    return isinstance(candidate, type) and issubclass(candidate, lk.RunContext)
 
 
-def witnessed(
-    fn: Callable[..., Any], *, name: str | None = None, effect: Effect | None = None
+def _witness_callable(
+    fn: Callable[..., Any],
+    *,
+    name: str | None = None,
+    effect: Effect | None = None,
+    raw_tool: bool = False,
 ) -> Callable[..., Any]:
-    """Wrap an async tool so that each call in a run is recorded. Wrapping twice is a no-op.
-    With ``effect``, a call in a run makes that write in place of calling ``fn``.
-    Raises ``TypeError`` for a function that is not async."""
-    if seams.is_witnessed(fn):
-        return fn
     if inspect.isfunction(fn) and not inspect.iscoroutinefunction(fn):
         raise TypeError("witnessed tools must be async functions")
 
@@ -257,12 +183,9 @@ def witnessed(
         context = bound.pop(declared, None) if declared is not None else injected
         if receiver is not None:
             bound.pop(receiver, None)
-        if (
-            isinstance(fn, lk_llm.RawFunctionTool)
-            and isinstance(bound.get("raw_arguments"), dict)
-            and len(bound) == 1
-        ):
-            bound = dict(bound["raw_arguments"])
+        if raw_tool and isinstance(bound.get("raw_arguments"), dict):
+            raw_args = bound.pop("raw_arguments")
+            bound = {**bound, **raw_args}
         call = seams.function_call(context)
         # The name the model called the tool by, which may differ from the function's.
         called_as = seams.called_name(call) or tool_name
@@ -272,7 +195,8 @@ def witnessed(
 
         async def _refuse_update(*_a: Any, **_kw: Any) -> None:
             msg = f"tool {called_as!r} called RunContext.update(), which Earful does not model"
-            witness.refusal = msg
+            if witness.refusal is None:
+                witness.refusal = msg
             raise CaseRefused(msg)
 
         try:
@@ -291,15 +215,20 @@ def witnessed(
             witness.cancelled(tool, called_as)
             raise
         except SystemExit as exc:
-            witness.refusal = f"tool {called_as!r} called sys.exit({exc.code!r})"
+            msg = f"tool {called_as!r} called sys.exit({exc.code!r})"
+            if witness.refusal is None:
+                witness.refusal = msg
             witness.raised(tool, called_as, exc)
-            raise RuntimeError(witness.refusal) from exc
+            raise RuntimeError(msg) from exc
         except BaseException as exc:
             witness.raised(tool, called_as, exc)
             raise
         finally:
             current_tool.reset(token)
-        witness.returned(tool, called_as, result)
+        if isinstance(result, BaseException):
+            witness.raised(tool, called_as, result)
+        else:
+            witness.returned(tool, called_as, result)
         return result
 
     # The call id comes from RunContext: a tool that declares none is shown with one.
@@ -323,6 +252,24 @@ def witnessed(
     return wrapper
 
 
+def witnessed(fn: F, *, name: str | None = None, effect: Effect | None = None) -> F:
+    """Wrap an async tool so that each call in a run is recorded. Wrapping twice is a no-op.
+    With ``effect``, a call in a run makes that write in place of calling ``fn``.
+    Raises ``TypeError`` for a function that is not async."""
+    if seams.is_witnessed(fn):
+        return fn
+    if isinstance(fn, (lk_llm.FunctionTool, lk_llm.RawFunctionTool)):
+        inst = seams.tool_instance(fn)
+        wrapped = _witness_callable(
+            seams.tool_func(fn) if inst is None else fn,
+            name=name or fn.info.name,
+            effect=effect,
+            raw_tool=isinstance(fn, lk_llm.RawFunctionTool),
+        )
+        return cast("F", type(fn)(wrapped, fn.info))  # type: ignore[arg-type]
+    return cast("F", _witness_callable(fn, name=name, effect=effect))
+
+
 def effect_tool(
     intent: str,
     *,
@@ -330,13 +277,13 @@ def effect_tool(
     key: str | Callable[[Arguments], str | None] | None = None,
     result: Callable[[str, Arguments], Any] | None = None,
     latency: float = 0.0,
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+) -> Callable[[F], F]:
     """Declare that a call of the decorated tool is one durable write for ``intent``.
     The arguments are those of ``earful.core.backend.Effect``. In a run the write is made
     in place of the tool's body. Raises ``TypeError`` on a tool that is already witnessed."""
     declared = Effect(intent, payload=payload, key=key, result=result, latency=latency)
 
-    def decorate(fn: Callable[..., Any]) -> Callable[..., Any]:
+    def decorate(fn: F) -> F:
         if seams.is_witnessed(fn):
             raise TypeError(
                 f"{seams.display_name(fn)!r} is already witnessed: "
@@ -353,8 +300,24 @@ def declared_effect(tool: Any) -> Effect | None:
     return found if isinstance(found, Effect) else None
 
 
+def iter_function_tools(tools: Any) -> Iterator[Any]:
+    """Yield every ``FunctionTool`` / ``RawFunctionTool``, descending into ``Toolset``s."""
+    for tool in tools or ():
+        if seams.is_toolset(tool):
+            yield from iter_function_tools(tool.tools)
+        elif isinstance(tool, (lk_llm.FunctionTool, lk_llm.RawFunctionTool)):
+            yield tool
+
+
 def witness_tool(tool: Any) -> Any:
-    """A recording copy of a framework function tool; any other tool is returned as is."""
+    """Return a recording copy of a function tool or toolset; refuse unsupported toolsets."""
+    if (reason := seams.toolset_refusal(tool)) is not None:
+        if (active_witness := _witness.get()) is not None and active_witness.refusal is None:
+            active_witness.refusal = reason
+        raise CaseRefused(reason)
+    if seams.is_toolset(tool):
+        seams.replace_toolset_tools(tool, [witness_tool(inner) for inner in tool.tools])
+        return tool
     if not isinstance(tool, (lk_llm.FunctionTool, lk_llm.RawFunctionTool)):
         return tool
     if collect := observe.get():
@@ -365,13 +328,12 @@ def witness_tool(tool: Any) -> Any:
             f"tool {tool.info.name!r} sets on_duplicate={on_dup!r}, which Earful does not model; "
             "only on_duplicate='allow' is supported"
         )
-        if (active_witness := _witness.get()) is not None:
+        if (active_witness := _witness.get()) is not None and active_witness.refusal is None:
             active_witness.refusal = msg
         raise CaseRefused(msg)
     if seams.is_witnessed(tool):
         return tool
-    # The constructor ``function_tool`` uses, so the copy keeps the tool's info on every release.
-    return type(tool)(witnessed(tool, name=tool.info.name), tool.info)  # type: ignore[arg-type]
+    return witnessed(tool, name=tool.info.name)
 
 
 def tool_names(offered: list[Any]) -> set[str]:
@@ -379,11 +341,7 @@ def tool_names(offered: list[Any]) -> set[str]:
 
 
 def _tool_effects(tools: list[Any]) -> dict[str, Effect | None]:
-    return {
-        t.info.name: declared_effect(t)
-        for t in tools
-        if isinstance(t, (lk_llm.FunctionTool, lk_llm.RawFunctionTool))
-    }
+    return {t.info.name: declared_effect(t) for t in iter_function_tools(tools)}
 
 
 def _wrap_agent_update_tools(agent: lk.Agent) -> None:
@@ -433,9 +391,8 @@ def unwitnessed(tools: list[Any]) -> list[str]:
     """The function tools among ``tools`` whose calls would not be recorded."""
     return sorted(
         t.info.name
-        for t in tools
-        if isinstance(t, (lk_llm.FunctionTool, lk_llm.RawFunctionTool))
-        and not seams.is_witnessed(t)
+        for t in iter_function_tools(tools)
+        if not seams.is_witnessed(t) and not seams.is_builtin_cancellable_tool(t)
     )
 
 

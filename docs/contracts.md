@@ -90,7 +90,7 @@ no verdict for any contract.
 All five are decided from the ledger alone, by one function
 (`earful.core.schema.validity`); `docs/ledger.md` lists what each reads.
 
-### 2.5 When the ledger allows more than one reading
+### 2.5 Utterance lineage
 
 In `earful.ledger/1`, synthesized utterances and remembered messages were matched back to
 replies by their words, and identical words forced the checker to search over candidate
@@ -312,9 +312,12 @@ length: two words can be 0.2 s or 1.2 s.
 | Deliberate break | A sink that tells the framework playback has started 2.5 seconds before it begins to play, as an output with an unannounced buffer would, while recording the truth |
 | Clean control | The unmodified sink |
 
-The one-second defaults come from a measurement. The framework estimates how much text
-was spoken, and the sink counts samples. `scripts/contracts_m1_sweep.py` interrupts a
-reply at every 50 ms, for four sentences, and reports the drift:
+The one-second defaults come from a measurement. Earful aligns LiveKit's
+`TranscriptSynchronizer` character rate to the case's `seconds_per_letter` setting so
+normal interruptions stay at `ahead_us=0` without systematic drift ahead of playout.
+`scripts/contracts_m1_sweep.py` interrupts a reply at every 50 ms across sentences and
+speaking rates to measure residual drift; historical measurements on the pre-alignment
+default synchronizer are recorded below for context:
 
 | livekit-agents | Seconds per letter | Sentence | Interruption points | Exact | Most behind | Most ahead |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -331,17 +334,14 @@ reply at every 50 ms, for four sentences, and reports the drift:
 | 1.8.12 | 0.09 | menu | 218 | 158 | 0 | 0.63 s |
 | 1.8.12 | 0.09 | long words | 194 | 189 | 0.27 s | 0.27 s |
 
-1.6.5 gives the same figures as 1.8.12. With the 0.4 s model stream (`duration=0.4`) used in
-that sweep, the framework's memory of an interrupted reply is exact at most interruption
-points and otherwise within about 0.7 s of what was played, in either direction, depending
-on the sentence and on how fast the voice speaks. When a model streams slower than the voice
-speaks (for example over 4 to 8 s), LiveKit's `TranscriptSynchronizer` character-rate
-estimate can lag up to about 1.3 s behind `StampedTTS` playout; scenarios that exercise slow
-streams widen `behind_us` accordingly. Counted in words that is anywhere from four words
-behind to two ahead, so the tolerance is in audio time. With one second each way an ordinary
-interruption passes. A reply remembered in full after two seconds of playout fails, and so
-does one that is not remembered at all. A scenario that needs exact agreement sets both
-tolerances to 0.
+With `seconds_per_letter` rate alignment in `1.0.1`, ordinary interruptions on LiveKit
+stay at `ahead_us=0` and closely track `StampedTTS` playout. When a model streams slower
+than the voice speaks (for example over 4 to 8 s), LiveKit's `TranscriptSynchronizer`
+character-rate estimate can still lag behind playout; scenarios that exercise slow streams
+widen `behind_us` accordingly. Because word lengths vary widely, the tolerance is in audio
+time. With one second each way an ordinary interruption passes, while a reply remembered in
+full after two seconds of playout fails and one not remembered at all fails. A scenario
+that needs exact agreement sets both tolerances to 0.
 
 The scripted voice gives each word audio in proportion to its letters. A voice that gives
 every word the same length is unlike any real one, and makes the framework's estimate look
@@ -515,12 +515,11 @@ Each is a choice with a reasonable alternative, recorded with its reason.
    decision time would make the framework a witness in its own case and let a late
    decision pass. Failures that depend on Earful's model of the threshold are marked
    `reference_in_doubt`.
-6. **M1's tolerance is audio time, with a default.** Over four sentences and three
-   speaking rates with a 0.4 s model stream, the framework's memory is from four words
-   behind to two ahead of what was played, and within about 0.7 s (slower model streams
-   that pace below speech speed can widen character-rate lag to about 1.3 s, where scenarios
-   widen `behind_us`). Exact agreement fails ordinary interruptions on every release, and a
-   tolerance in words is too loose for short words and too tight for long ones. The measured
+6. **M1's tolerance is audio time, with a default.** LiveKit's `TranscriptSynchronizer` is
+   aligned to the case's `seconds_per_letter` rate so normal interruptions stay at
+   `ahead_us=0`; slower model streams or non-aligned voices can still lag behind playout
+   (scenarios exercising slow streams widen `behind_us`). A tolerance in words is too loose
+   for short words and too tight for long ones, so the bound is in audio time. The measured
    drift is reported on every instance.
 7. **M1's deliberate break is an output that starts late.** A misreported playback
    position breaks nothing: the framework does not use the position an output reports to
@@ -571,14 +570,13 @@ Each is a choice with a reasonable alternative, recorded with its reason.
     virtual clock and tells a user nothing about their agent. In rule d the exception covers
     only a call for a later turn, so a follow-up call that drops its tool's result is
     caught.
-19. **Identical words are read the kindest way** (section 2.5). A framework can generate a
-    reply again for the same turn, and a scripted model gives the same words. Which copy
-    was voiced or kept cannot be observed, in the ledger or in production, and nothing a
-    user hears depends on it. The ledger names every candidate, the checker checks every
-    reading, and a run fails only if every reading does. Choosing the earliest or the
-    latest copy would be a guess. Leaving such a reply unobservable would leave M1
-    unobservable in 134 of 3 168 swept runs on livekit-agents 1.8.12, L1 in 51 and A3
-    in 10.
+19. **Explicit utterance lineage eliminates ambiguity for repeated words** (section 2.5). A
+    framework can generate a reply again for the same turn, and a scripted model gives the
+    same words. In `earful.ledger/2`, every `tts.synthesized` event carries `(call, part,
+    handle)` lineage, every playout segment references `utterance` ordinals, and every
+    remembered assistant message carries `parts` mapping character spans back to `call` or
+    `utterance`. That keeps repeated replies distinct without guessing or searching over
+    candidate readings.
 20. **Speech that resumes within the VAD's silence window is one segment.** A VAD hears it
     as one speech. Refusing such scenarios would put the moments around a turn's commit
     out of reach: a user who speaks again half a second after stopping does so as the turn
@@ -610,12 +608,13 @@ Each is a choice with a reasonable alternative, recorded with its reason.
     milestone was not yet due. M1 and A3 count what had played by the hangup. Counting
     everything the sink consumed would pass an output that plays a confirmation to nobody
     and a history that records it as said.
-26. **A reading has to be possible in time, and a verdict says when the reading decides
-    it** (section 2.5). The scripted voice names a reply as a candidate from its first
-    token on, and the checker drops a candidate named earlier, since a ledger may come
-    from an adapter that names candidates some other way. A verdict that another reading
-    makes worse carries `reading_split`. Reporting the verdicts of every reading leaves
-    the comparison to whoever reads the report.
+26. **Lineage is recorded at the source, and uncorrelated transforms must be declared**
+    (section 2.5). Because `earful.ledger/2` binds every synthesized utterance and
+    remembered message span to its originating `call` or `utterance` (generation, utterance
+    and playout lineage), the checker evaluates a single deterministic reading. If an
+    application rewrites or injects context items without preserving lineage, declaring the
+    transform via `ContextPolicy` or `mark_context` / `context_op` distinguishes intentional
+    transforms from `undeclared-context-transform`.
 27. **M2 holds a tool item to the call the model made.** Rule f compares a tool item with
     the model's call. Rule e covers tool items, and holds a reply to come before a turn
     that began after its playout finished. The summary lists what is checked and the "Not

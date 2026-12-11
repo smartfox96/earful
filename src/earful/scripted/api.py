@@ -23,7 +23,7 @@ from .case import WorkersUnavailable
 from .cassette import Claims
 from .kernel.run import REAL_CLOCK_TIMEOUT
 from .model import Reply
-from .scenario import isolated_runner, same_scenario, seeded
+from .scenario import ScenarioBase, isolated_runner, same_scenario, seeded
 from .turns import record_case, turn_cache
 from .world import Turn
 
@@ -86,7 +86,7 @@ class AdapterAPI(Generic[Case, RunResult]):
 
     def run(
         self,
-        source: str | Case | Callable[[], Case],
+        source: str | Case | Callable[[], Case] | ScenarioBase[Any],
         *,
         data: dict[str, Any] | None = None,
         seed: int | None = None,
@@ -109,7 +109,7 @@ class AdapterAPI(Generic[Case, RunResult]):
 
     def record(
         self,
-        source: str | Case | Callable[[], Case],
+        source: str | Case | Callable[[], Case] | ScenarioBase[Any],
         output: Path | str | None = None,
         *,
         model: str = "gpt-4o-mini",
@@ -136,7 +136,7 @@ class AdapterAPI(Generic[Case, RunResult]):
 
     def explore(
         self,
-        source: str | Case | Callable[[], Case],
+        source: str | Case | Callable[[], Case] | ScenarioBase[Any],
         *,
         data: dict[str, Any] | None = None,
         seed: int | None = None,
@@ -286,7 +286,7 @@ class AdapterAPI(Generic[Case, RunResult]):
 
     def cross_check(
         self,
-        source: str | Case | Callable[[], Case],
+        source: str | Case | Callable[[], Case] | ScenarioBase[Any],
         *,
         data: dict[str, Any] | None = None,
         seed: int | None = None,
@@ -390,7 +390,7 @@ class AdapterAPI(Generic[Case, RunResult]):
 
     def metamorphic(
         self,
-        source: str | Case | Callable[[], Case],
+        source: str | Case | Callable[[], Case] | ScenarioBase[Any],
         *,
         data: dict[str, Any] | None = None,
         seed: int | None = None,
@@ -416,8 +416,8 @@ class AdapterAPI(Generic[Case, RunResult]):
 
     def diff(
         self,
-        source_a: str | Case | Callable[[], Case],
-        source_b: str | Case | Callable[[], Case],
+        source_a: str | Case | Callable[[], Case] | ScenarioBase[Any],
+        source_b: str | Case | Callable[[], Case] | ScenarioBase[Any],
         *,
         data: dict[str, Any] | None = None,
         seed: int | None = None,

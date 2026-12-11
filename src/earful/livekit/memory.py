@@ -90,7 +90,13 @@ def serving(handles: Handles, *, voice: bool) -> tuple[int, int] | None:
     return None if handle is None else (handles.number(handle), seams.steps(handle))
 
 
-def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> None:
+def watch_agent(
+    agent: Any,
+    raised: Raised,
+    handles: Handles | None = None,
+    *,
+    on_update_options: Any = None,
+) -> None:
     """Bind reply/voice node context vars and capture exceptions escaping agent override hooks."""
     if seams.is_agent_watched(agent):
         return
@@ -123,6 +129,7 @@ def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> N
         ("on_enter", False),
         ("on_exit", False),
         ("on_user_turn_completed", False),
+        ("on_user_turn_exceeded", False),
         ("stt_node", True),
         ("transcription_node", True),
     ):
@@ -133,6 +140,16 @@ def watch_agent(agent: Any, raised: Raised, handles: Handles | None = None) -> N
                 hook_name,
                 raised.wrap(orig, where=f"{agent_name}.{hook_name}", stream=is_stream),
             )
+
+    if on_update_options is not None:
+
+        def _make_update_options(orig_update: Any) -> Any:
+            def _update_options(*args: Any, **kwargs: Any) -> Any:
+                return on_update_options(agent, agent_name, orig_update, *args, **kwargs)
+
+            return _update_options
+
+        seams.wrap_agent_update_options(agent, _make_update_options)
 
 
 def watch_session_events(session: Any, raised: Raised) -> None:

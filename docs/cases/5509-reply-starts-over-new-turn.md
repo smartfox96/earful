@@ -22,6 +22,7 @@ Classification: framework defect. The maintainers accepted the report and merged
 | 1.8.12 | pass | not reproduced |
 | 1.8.13 | pass | not reproduced |
 | 1.9.0 | pass | not reproduced |
+| 1.9.1 | pass | not reproduced |
 
 Every row is the same case run through the same checker. `src/earful/core/` contains no
 reference to this issue.
@@ -135,4 +136,4 @@ on its own.
   and the backend are the same scripted ones.
 - The case produces the behaviour the issue describes. It does not use the reporter's
   agent.
-- The case runs on the seven supported releases. 1.5.7 is the first of them that passes.
+- The case runs on the eight supported releases. 1.5.7 is the first of them that passes.

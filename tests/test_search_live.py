@@ -56,9 +56,11 @@ def side_by_side(*args):
 
 @pytest.fixture(scope="module", autouse=True)
 def _workers():
+    global _POOL
     yield
     if _POOL is not None:
         _POOL.shutdown()
+        _POOL = None
 
 
 def interruptions(reference, **options):

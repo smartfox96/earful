@@ -22,8 +22,8 @@ last column links to where the term is explained.
 | claim | A span of a scripted reply that tells the user an intent succeeded | [`contracts.md`](contracts.md#a3-truthful-confirmation) |
 | backchannel | A user speech that acknowledges and does not take the floor | [`contracts.md`](contracts.md#4-what-the-test-author-declares) |
 | delay | How long one model call, one first audio or one backend write takes, declared as data | [`search.md`](search.md#1-a-case-is-data-earfulcase1) |
-| fault | Something declared to go wrong: a backend write failure (`backend.error`, `backend.timeout`, `backend.drop`) or a provider fault (`stt.*`, `tts.*`, `turn.*`) | [`search.md`](search.md#faults) |
-| provider fault | A declared STT, TTS or end-of-turn perturbation (`stt.trailing_interim`, `stt.revise`, `tts.drop_word_events`, `tts.reconnect_delay`, `turn.early_eou`, `turn.late_eou`) | [`search.md`](search.md#faults) |
+| fault | Something declared to go wrong: a backend fault (`backend.*`), HTTP fault (`http.*`), provider fault (`stt.*`, `llm.*`, `tts.*`, `turn.*`) or lifecycle fault (`user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`) | [`search.md`](search.md#faults) |
+| provider fault | A declared STT, LLM, TTS, HTTP or end-of-turn perturbation (`stt.*`, `llm.*`, `tts.*`, `http.*`, `turn.*`) | [`search.md`](search.md#faults) |
 | `commit first` | A `backend.timeout` in which the write commits before its caller is told it timed out | [`search.md`](search.md#faults) |
 | `commit later` | A `backend.timeout` in which the caller is told first and the write commits afterwards | [`search.md`](search.md#faults) |
 | hangup | The moment the user leaves. The session is closed then | [`search.md`](search.md#hangup) |
@@ -57,7 +57,7 @@ last column links to where the term is explained.
 | rule | A named part of a contract that a failed verdict cites, written `CONTRACT/RULE`, as in `M2/rule d` | [`testing.md`](testing.md#4-one-run) |
 | finding | One reason a verdict is not a plain pass: the rule that broke, with its detail | [`contracts.md`](contracts.md#5-verdicts) |
 | flag | A qualification on a verdict, such as `judged_on_final_history` or `silenced_by_a_tool` | [`contracts.md`](contracts.md#5-verdicts) |
-| reading | In `earful.ledger/1`, one candidate assignment of identical words to replies; replaced by explicit lineage in `earful.ledger/2` | [`contracts.md`](contracts.md#25-when-the-ledger-allows-more-than-one-reading) |
+| reading | In `earful.ledger/1`, one candidate assignment of identical words to replies; replaced by explicit lineage in `earful.ledger/2` | [`contracts.md`](contracts.md#25-utterance-lineage) |
 | stalled | A run that failed to settle within `drain_timeout`, failing `L1/stalled` | [`contracts.md`](contracts.md#l1-progress) |
 | expectation | A custom temporal property built with `earful.expect` and checked alongside the seven contracts as `expect/<name>` | [`contracts.md`](contracts.md#11-custom-temporal-expectations-metamorphic-relations-and-diffs) |
 | metamorphic | A zero-config relational check (`noise-invariance`, `retry-idempotency`) over a scenario | [`contracts.md`](contracts.md#11-custom-temporal-expectations-metamorphic-relations-and-diffs) |

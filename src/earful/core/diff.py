@@ -447,10 +447,14 @@ def diff_runs(
         target_aspects = tuple(a for a in chosen if any(d.aspect == a for d in diffs)) or chosen
         budget = 80 if max_runs is None else max(1, max_runs - max(runner_a.runs, runner_b.runs))
 
+        both_valid = (
+            runner_a.ledger(found_case) is not None and runner_b.ledger(found_case) is not None
+        )
+
         def _holds(cand: cases.Case) -> bool:
             (ev_a,), (ev_b,) = ledgers([cand])
             if ev_a is None or ev_b is None:
-                return (ev_a is None) != (ev_b is None)
+                return False if both_valid else (ev_a is None) != (ev_b is None)
             return bool(compare_ledgers(ev_a, ev_b, aspects=target_aspects))
 
         reduced = reduce_case(found_case, _holds, author=case, max_runs=budget)

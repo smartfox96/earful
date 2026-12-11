@@ -15,6 +15,7 @@ from pipecat.frames.frames import (
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMTextFrame,
+    LLMUpdateSettingsFrame,
 )
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection
@@ -160,16 +161,28 @@ class ScriptedLLM(LLMService):
         self._advertised = self._witness.advertised(advertised)
         for name, handler in self._advertised.items():
             if name in self._explicit and handler != self._explicit[name]:
+                owner = "entrypoint" if self._allow_dynamic_tools else "bot()"
                 self._witness.refusal = (
-                    f"bot() registered {name!r} ahead of a different handler advertised "
-                    "by the pipeline; Pipecat would call the bot's handler in its place"
+                    f"{owner} registered {name!r} ahead of a different handler advertised "
+                    f"by the pipeline; Pipecat would call {owner}'s handler in its place"
                 )
                 break
         self._publish_tools(advertised)
 
+    def note_missing_call(self, call_id: str) -> None:
+        if call_id:
+            self._missing_calls.add(call_id)
+            self._witness.failed_call_ids.add(call_id)
+
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         if not isinstance(frame, LLMContextFrame):
             await super().process_frame(frame, direction)
+            if (
+                isinstance(frame, LLMUpdateSettingsFrame)
+                and frame.service is not None
+                and frame.service is not self
+            ):
+                return
             await self.push_frame(frame, direction)
             return
         self.witness_tools(frame.context.tools)
@@ -233,6 +246,7 @@ class ScriptedLLM(LLMService):
             self.error_results,
             None,
             cancelled_calls=self.cancelled_calls | self._witness.cancelled_call_ids,
+            failed_calls=self._witness.failed_call_ids,
         )
         self._ledger.append(
             "llm",
@@ -284,6 +298,7 @@ class ScriptedLLM(LLMService):
             self.error_results,
             None if is_side else self.memory,
             cancelled_calls=self.cancelled_calls | self._witness.cancelled_call_ids,
+            failed_calls=self._witness.failed_call_ids,
         )
         extra: dict[str, Any] = {"side": True} if is_side else {}
         self._ledger.append(

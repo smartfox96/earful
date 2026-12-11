@@ -62,7 +62,7 @@ async def stream_openai_events(
                 "output_index": 0,
                 "item": msg_item,
             }
-            server.commit_assistant_item(resp)
+            committed_item = False
             yield {
                 "event_id": server.next_event_id(),
                 "type": "conversation.item.added",
@@ -97,6 +97,9 @@ async def stream_openai_events(
                     )
                     sent_word_transcript = False
                     async for piece in pacer.chunks(pcm, _on_pacing_fault):
+                        if not committed_item:
+                            committed_item = True
+                            server.commit_assistant_item(resp)
                         if keep_transcript and not sent_word_transcript:
                             sent_word_transcript = True
                             yield {
@@ -119,6 +122,9 @@ async def stream_openai_events(
                             "delta": b64,
                         }
                 else:
+                    if not committed_item:
+                        committed_item = True
+                        server.commit_assistant_item(resp)
                     yield {
                         "event_id": server.next_event_id(),
                         "type": "response.output_text.delta",

@@ -123,57 +123,79 @@ know the application makes. The generated retry test then requires A2, A3 and L1
 
 ## Rules for writing one
 
-1. **Read the agent first.** Use its real tool names and argument names in `call=` and
-   `effects=`. A scenario that names a tool the agent does not have is refused.
-2. **The model is scripted.** Rules are tried in order and the first that holds replies,
+1. **Sync pytest functions only.** Write `def test_...(earful):` — never `async def test_...(earful):`, even in repositories with `asyncio_mode = "auto"`. Earful runs its own virtual-time event loop inside each `earful.run` / `earful.explore` call.
+2. **Read the agent first.** Use its real tool names and argument names in `call=` and
+   `effects=`. A scenario whose `Case.intents` or `HttpRoute.tools` names a tool the agent
+   does not have is refused; an unknown tool name in `Case.effects` is reported in
+   `run.end`'s unapplied list (and triggers a warning from `run()`), not refused pre-run.
+3. **Update `REQUIRED = [...]` after `earful init`.** `earful init` without `--write` sets
+   `REQUIRED = ["L1"]`. Once you declare writes, claims, or barge-in turns, update
+   `REQUIRED = [...]` / `require=` to include `"A2"` (durable writes), `"A3"` (claims), and
+   `"L2"` (barge-in interruptions).
+4. **The model is scripted.** Rules are tried in order and the first that holds replies,
    so put the rule for a later state (a tool result) before the rule for an earlier one
    (what the user said). Always end with `.otherwise(...)`: a context no rule matches
    makes the run invalid. Conditions: `user_said`, `user_ever_said`, `tool_returned`,
    `tool_succeeded`, `tool_failed`, combined with `&`, `|`, `~`, or any function of the
-   `Context`.
-3. **Every durable write must reach Earful's backend**, or contracts A1 to A3 have
+   `Context`. For `RecordedModel`, set `OPENAI_API_KEY=...` (or pass `--api-key` to
+   `earful record`), optionally supply `fallback=ScriptedModel()...` for unrecorded
+   contexts during search, and pass `claims=...` so A3 can judge live replies.
+5. **Every durable write must reach Earful's backend**, or contracts A1 to A3 have
    nothing to judge. Pick one way for each tool that writes:
-   - For async HTTP, declare `HttpRoute(..., intent="intent")` in `Case.http`.
-   - For an async service helper, use `Effect("intent", target="module:Client.method")`.
-     The stand-in records the write and the tool body runs as written.
-   - For a tool with local state updates, use `Effect("intent", run_body=True)`.
-     Earful records the write before the body runs. The body must keep its work local.
-   - For a tool whose only job is a durable write, use `Effect("intent")`. Earful
-     replaces the entire body with one write.
-   - If the agent accepts a service argument, pass a stand-in whose method does
-     `return await effect("intent", payload)` (`from earful import effect`), declare `intents=[Intent("intent")]` on the case, and build the
-     agent with `agent=lambda: SupportAgent(FakeService())`. The tool's own code runs.
-4. **`claims=["intent"]`** goes on a reply that tells the user the write succeeded.
+   - **Async HTTP (`HttpRoute`):** intercepts async aiohttp, `httpx.AsyncClient`, and
+     `httpx2` (sync requests, gRPC, and WebSockets must use `Effect(target=...)` or
+     `Effect`). Every async HTTP call made during the run — including startup auth or
+     config fetches — needs a matching `HttpRoute`. URL patterns match scheme + host +
+     path without `?query` (inspect `req.query` inside `response=` or `key=`).
+     `HttpRoute` reads `Idempotency-Key` by default and needs `Case(backend_mode="keyed")`
+     to deduplicate POST/PATCH retries. Keep client timeouts shorter than
+     `Case.drain_timeout`, or `backend.stall` faults will surface `L1/stalled`.
+   - **Async service helper (`Effect(target=...)`):** use
+     `Effect("intent", target="pkg.mod:Client.write", key=..., result=...)` so the real
+     tool body runs as written. By default the stand-in returns the receipt string `"R1"`
+     unless `result=lambda receipt, args: ...` is provided; the arguments dict in `key=`,
+     `payload=`, and `result=` binds to **`Client.write`'s parameters** (excluding
+     self/cls), not the tool's parameters.
+   - **Local state updates (`Effect(run_body=True)`):** Earful records the write before
+     the tool body runs. Keep the body's work local.
+   - **Body replacement (`Effect("intent")`):** Earful replaces the entire tool body with
+     one durable write.
+   - **Injected fake service:** if the agent accepts a service argument, pass a stand-in
+     whose method does `return await effect("intent", payload)` (`from earful import effect`),
+     declare `intents=[Intent("intent")]`, and construct `agent=lambda: SupportAgent(FakeService())`.
+6. **`claims=["intent"]`** goes on a reply that tells the user the write succeeded.
    Leave it off a reply that only says the agent is trying.
-5. **Times are seconds** from the first audio frame. Speeches must not overlap. A second
-   `UserSpeech` that starts while the agent is talking is an interruption.
-6. **Never call a real service, model or network** from a scenario. Tool bodies that do
-   must be declared as effects or handed a stand-in.
-7. **Unmodified entrypoints and realtime speech-to-speech:** pass `entrypoint=` to `Case`
+7. **Times and `Turn(..., barge_in=...)`.** `UserSpeech` times are seconds from the first
+   audio frame and must not overlap. `Turn(..., barge_in=0.4)` anchors on the first
+   playout after the prior turn (including tool filler speech), and the reply must last
+   longer than `barge_in + min_interruption_duration` to trigger an interruption.
+8. **Never call a real service, model or network** from a scenario. Tool bodies that do
+   must be declared as effects, HTTP routes, or handed a stand-in.
+9. **Unmodified entrypoints and realtime speech-to-speech:** pass `entrypoint=` to `Case`
    instead of `agent=` — e.g. `Case(name="refund", entrypoint=my_entrypoint)` or a
    `"module:entrypoint"` string — to run your real LiveKit entrypoint function inside an
    in-memory room and job context. Earful substitutes STT, LLM, TTS, VAD, turn detectors
    and LiveKit RealtimeModel sessions in place and checks realtime truncations under M1.
-8. **Intentional context transformations:** if the agent trims history, redacts text,
-   injects synthetic turns or starts fresh on handoff, pass `ContextPolicy` on `Case`
-   (such as `context_policy=ContextPolicy(window="sliding", min_kept_turns=2)` or
-   `ContextPolicy(handoff="fresh_allowed")`) or annotate edited items inline with
-   `mark_context` / `context_op`, so M1 and M2 do not report
-   `M1/undeclared-context-transform` or `M2/undeclared-context-transform`.
-9. **Custom temporal expectations, provider faults, metamorphic checks and diffs:**
-   - Build trace rules with `expect` (for example
-     `expect("refund-done", expect.eventually(expect.effect_committed("refund")))`) and
-     pass `expect=[...]` to `check` or `explore`.
-   - Inject STT, LLM, TTS, end-of-turn and lifecycle faults (`llm.stall`,
-     `llm.cancelled_stream`, `llm.tool_only`, `tts.burst`, `tts.stall`,
-     `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`)
-     with `explore(refund, fault_profile="all")` (or `--fault-profile providers` /
-     `--fault-profile lifecycle` / `--fault-profile all`). Adjust voice chunk pacing with
-     `tts_synthesis_rate=` on `Case` (default `2.0`).
-   - Run zero-config `noise-invariance` and `retry-idempotency` checks with
-     `metamorphic(refund)` or `explore(refund, metamorphic=True)`.
-   - Compare two scenarios, two ledgers or two Python environments with
-     `diff(old_refund, new_refund)` or `earful diff module:old module:new`.
+10. **Intentional context transformations:** if the agent trims history, redacts text,
+    injects synthetic turns or starts fresh on handoff, pass `ContextPolicy` on `Case`
+    (such as `context_policy=ContextPolicy(window="sliding", min_kept_turns=2)` or
+    `ContextPolicy(handoff="fresh_allowed")`) or annotate edited items inline with
+    `mark_context` / `context_op`, so M1 and M2 do not report
+    `M1/undeclared-context-transform` or `M2/undeclared-context-transform`.
+11. **Custom temporal expectations, provider faults, metamorphic checks and diffs:**
+    - Build trace rules with `expect` (for example
+      `expect("refund-done", expect.eventually(expect.effect_committed("refund")))`) and
+      pass `expect=[...]` to `check` or `explore`.
+    - Inject STT, LLM, TTS, end-of-turn and lifecycle faults (`llm.stall`,
+      `llm.cancelled_stream`, `llm.tool_only`, `tts.burst`, `tts.stall`,
+      `user.mid_speech_hangup`, `client.duplicate_write`, `session.close_with_write_pending`)
+      with `explore(refund, fault_profile="all")` (or `--fault-profile providers` /
+      `--fault-profile lifecycle` / `--fault-profile all`). Adjust voice chunk pacing with
+      `tts_synthesis_rate=` on `Case` (default `2.0`).
+    - Run zero-config `noise-invariance` and `retry-idempotency` checks with
+      `metamorphic(refund)` or `explore(refund, metamorphic=True)`.
+    - Compare two scenarios, two ledgers or two Python environments with
+      `diff(old_refund, new_refund)` or `earful diff module:old module:new`.
 
 `Effect("intent", key=lambda args: f"refund-{args['order']}")` sends an idempotency
 key; with `Case(backend_mode="keyed")` the backend then honours it.
@@ -284,8 +306,12 @@ Use the ID in `allow=` or `--keep`.
 | `L2/rule b` | Spoke over user turn |
 | `A2/outside-backend` | Tool wrote outside backend |
 
-A failing test writes each run's ledger and an HTML report under `.earful/`, and the
-failure output says where. A failed metamorphic relation saves its case and ledger. A divergent diff saves the shared input and a ledger and report for each implementation. Open the report to see the timeline. A search failure also
+A failing pytest `earful` test writes each run's ledger and `.earful/<test>/*.html` report
+automatically, and the failure output prints their paths. From the CLI, `earful search`
+saves a reproducing bundle with `--keep RULE --out DIR` and renders HTML with
+`earful report DIR` (or `earful report ledger.jsonl`). A failed metamorphic relation saves
+its case and ledger; a divergent diff saves the shared input and a ledger and report for
+each implementation. Open the HTML report to inspect the timeline. A search failure also
 names what was changed to reach it, such as `backend.timeout 1`: the first backend write
 timed out for its caller. The fix belongs in the agent, unless the scenario declared
 something untrue. `assert_contracts(allow=["L2/rule b"])` lets one named rule break.
@@ -297,8 +323,10 @@ Earful's backend, fails the run as a broken rule does, and
 `assert_contracts(allow=["A2/outside-backend"])` lets it.
 
 `earful run module:function`, `earful search module:function` and
-`earful diff module:a module:b` do the same from the command line. An `InvalidRun` is a
-fault in the scenario, often a context the model has no rule for. It says nothing about
-the agent.
+`earful diff module:a module:b` do the same from the command line. CLI exit codes:
+`0` clean, `1` contract failure (or divergence), `2` scenario/argument refused, `3` no
+verdict / invalid evidence (such as `app.raised` or an unmatched model context), `4`
+internal Earful error. An `InvalidRun` is a fault in the scenario or an uncaught
+application error, not a contract verdict.
 
 Full guide: https://github.com/smartfox96/earful/blob/main/docs/testing.md

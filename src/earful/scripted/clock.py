@@ -11,16 +11,26 @@ import logging
 import sys
 import threading
 import time
-import weakref
-from collections.abc import Callable, Coroutine, Iterator, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Coroutine, Iterator
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import ceilings, patches
 from .ceilings import _AutojumpSelector, finish
+from .clock_models import (
+    _LOOKED_AT,  # noqa: F401
+    _PATCHED,  # noqa: F401
+    _REPORT,
+    ClockPatchReport,
+    _patch_new_models,  # noqa: F401
+    patched_model_clocks,
+    refresh_models,
+)
+from .clock_models import patch_report as _patch_report
 from .entropy import (
     _REAL_DATE,
     _REAL_DATETIME,
+    _rebind_module_globals,
+    _restore_newly_imported,
     _VirtualDate,
     _VirtualDatetime,
     patch_entropy,
@@ -40,7 +50,6 @@ if TYPE_CHECKING:
     from concurrent.futures import Executor
     from contextvars import Context
 
-    from pydantic import BaseModel
     from typing_extensions import TypeVarTuple, Unpack
 
     Ts = TypeVarTuple("Ts")  # ``typing`` has TypeVarTuple only from Python 3.11
@@ -211,35 +220,52 @@ def _virtual_loop() -> VirtualTimeLoop | None:
     return loop if isinstance(loop, VirtualTimeLoop) else None
 
 
+def _fallback_time(attr: str, wrapper: Callable[[], T], real: Callable[[], T]) -> T:
+    current = getattr(time, attr)
+    return real() if current is wrapper else current()
+
+
 def _now() -> float:
     loop = _virtual_loop()
-    return WALL_CLOCK_EPOCH + loop.wall_read() if loop is not None else _REAL_TIME()
+    if loop is not None:
+        return WALL_CLOCK_EPOCH + loop.wall_read()
+    return _fallback_time("time", _now, _REAL_TIME)
 
 
 def _perf() -> float:
     loop = _virtual_loop()
-    return loop.perf_read() if loop is not None else _REAL_PERF()
+    if loop is not None:
+        return loop.perf_read()
+    return _fallback_time("perf_counter", _perf, _REAL_PERF)
 
 
 def _now_ns() -> int:
     loop = _virtual_loop()
-    return int(_now() * 1e9) if loop is not None else _REAL_TIME_NS()
+    if loop is not None:
+        return int(_now() * 1e9)
+    return _fallback_time("time_ns", _now_ns, _REAL_TIME_NS)
 
 
 def _perf_ns() -> int:
     # livekit-agents orders the speeches it schedules at one instant by this read.
     loop = _virtual_loop()
-    return loop.read_ns() if loop is not None else _REAL_PERF_NS()
+    if loop is not None:
+        return loop.read_ns()
+    return _fallback_time("perf_counter_ns", _perf_ns, _REAL_PERF_NS)
 
 
 def _monotonic() -> float:
     loop = _virtual_loop()
-    return loop.time() if loop is not None else _REAL_MONOTONIC()
+    if loop is not None:
+        return loop.time()
+    return _fallback_time("monotonic", _monotonic, _REAL_MONOTONIC)
 
 
 def _monotonic_ns() -> int:
     loop = _virtual_loop()
-    return loop.time_us() * 1000 if loop is not None else _REAL_MONOTONIC_NS()
+    if loop is not None:
+        return loop.time_us() * 1000
+    return _fallback_time("monotonic_ns", _monotonic_ns, _REAL_MONOTONIC_NS)
 
 
 # The functions of the time module a run reads from the loop, and what stands in for each.
@@ -259,108 +285,20 @@ _VIRTUAL_FOR: dict[Any, Callable[[], Any]] = {
 }
 
 
-@dataclass
-class ClockPatchReport:
-    """What the patch covers in this process. Recorded in the run manifest."""
-
-    # Model fields whose default captured a real clock, now read from the virtual one.
-    model_fields: list[str] = field(default_factory=list)
-    # Such fields that could not be patched. A run with any is not valid evidence.
-    unpatched: list[str] = field(default_factory=list)
-    otel_patched: bool = False
-
-
-def _to_plain(obj: Any) -> Any:
-    if isinstance(obj, Mapping):
-        return {k: _to_plain(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_to_plain(v) for v in obj]
-    return obj
-
-
-def _model_node(schema: dict[str, Any]) -> dict[str, Any]:
-    node = schema
-    while node.get("type") != "model":
-        node = node["schema"]
-    return node
-
-
-_PATCHED: dict[type[BaseModel], tuple[Any, Any]] = {}
-_LOOKED_AT: weakref.WeakSet[type[BaseModel]] = weakref.WeakSet()
-_REPORT = ClockPatchReport()
-
-
-def _models() -> Iterator[type[BaseModel]]:
-    from pydantic import BaseModel
-
-    seen: set[type[BaseModel]] = set()
-    stack: list[type[BaseModel]] = [BaseModel]
-    while stack:
-        for model in stack.pop().__subclasses__():
-            if model not in seen:
-                seen.add(model)
-                stack.append(model)
-                yield model
-
-
-def _patch_new_models() -> None:
-    # A field with default_factory=time.time holds the real function: patching time.time misses it.
-    if sys.modules.get("pydantic") is None:
-        return  # no model exists before pydantic is imported
-    from pydantic_core import SchemaValidator
-
-    unpatched = []
-    for model in _models():
-        if model in _LOOKED_AT:
-            continue
-        fields = {
-            name: _VIRTUAL_FOR[info.default_factory]
-            for name, info in model.model_fields.items()
-            if info.default_factory in _VIRTUAL_FOR
-        }
-        names = [f"{model.__module__}.{model.__qualname__}.{name}" for name in fields]
-        if fields:
-            try:
-                # A model whose build pydantic deferred has no validator to replace yet.
-                if not model.__pydantic_complete__:
-                    model.model_rebuild()
-                schema = _to_plain(model.__pydantic_core_schema__)
-                node = _model_node(schema)
-                for name, factory in fields.items():
-                    node["schema"]["fields"][name]["schema"]["default_factory"] = factory
-                patched = SchemaValidator(schema, node.get("config"), _use_prebuilt=False)
-            except Exception:  # noqa: BLE001  (whatever the reason, the field reads a real clock)
-                unpatched += names
-                continue  # looked at again on the next run, in case it can be built then
-            _PATCHED[model] = (patched, model.__pydantic_validator__)
-            _REPORT.model_fields = sorted([*_REPORT.model_fields, *names])
-        _LOOKED_AT.add(model)
-    _REPORT.unpatched = sorted(unpatched)
-
-
 def patch_report() -> ClockPatchReport:
     """What the patch covers in this process, as of the last run that was started."""
-    return _REPORT
+    return _patch_report()
 
 
-def _point_factories(own: patches.Patches, model: type[BaseModel]) -> None:
-    # model_construct builds a default from the field itself, without the validator.
-    for info in model.__pydantic_fields__.values():
-        if info.default_factory in _VIRTUAL_FOR:
-            own.setattr(info, "default_factory", _VIRTUAL_FOR[info.default_factory])
+def refresh_clock_patches() -> list[str]:
+    """Patch any Pydantic models imported lazily during startup and return unpatched fields."""
+    return refresh_models(_VIRTUAL_FOR)
 
 
 @contextlib.contextmanager
 def _patched_model_clocks() -> Iterator[None]:
-    _patch_new_models()
-    own = patches.Patches()
-    try:
-        for model, (patched, _original) in _PATCHED.items():
-            own.setattr(model, "__pydantic_validator__", patched)
-            _point_factories(own, model)
+    with patched_model_clocks(_VIRTUAL_FOR):
         yield
-    finally:
-        own.undo()
 
 
 def _virtual_wall_ts() -> float | None:
@@ -368,26 +306,41 @@ def _virtual_wall_ts() -> float | None:
     return None if loop is None else WALL_CLOCK_EPOCH + loop.wall_read()
 
 
+_TIME_REBINDS: list[tuple[object, object]] = [
+    (_REAL_TIME, _now),
+    (_REAL_TIME_NS, _now_ns),
+    (_REAL_PERF, _perf),
+    (_REAL_PERF_NS, _perf_ns),
+    (_REAL_MONOTONIC, _monotonic),
+    (_REAL_MONOTONIC_NS, _monotonic_ns),
+]
+
+
 @contextlib.contextmanager
 def virtual_wall_clock(*, seed: int | None = None) -> Iterator[ClockPatchReport]:
     """Point wall-clock reads and (when ``seed`` is given) deterministic entropy at the
     running VirtualTimeLoop for the duration of the block."""
-    with contextlib.ExitStack() as stack:
-        for name, virtual in VIRTUAL_READS.items():
-            stack.enter_context(patches.attribute(time, name, virtual))
-        stack.enter_context(patch_entropy(_virtual_wall_ts, seed=seed))
-        try:
-            from opentelemetry.sdk import trace as otel_sdk_trace
+    before_modules = set(sys.modules)
+    try:
+        with contextlib.ExitStack() as stack:
+            for name, virtual in VIRTUAL_READS.items():
+                stack.enter_context(patches.attribute(time, name, virtual))
+            _rebind_module_globals(stack, _TIME_REBINDS)
+            stack.enter_context(patch_entropy(_virtual_wall_ts, seed=seed))
+            try:
+                from opentelemetry.sdk import trace as otel_sdk_trace
 
-            if hasattr(otel_sdk_trace, "time_ns"):
-                # A span reads the clock as it starts and ends, and tracing may be off.
-                spans = _reading_without_a_step(_now_ns)
-                stack.enter_context(patches.attribute(otel_sdk_trace, "time_ns", spans))
-                _REPORT.otel_patched = True
-        except ImportError:
-            pass
-        stack.enter_context(_patched_model_clocks())
-        yield _REPORT
+                if hasattr(otel_sdk_trace, "time_ns"):
+                    # A span reads the clock as it starts and ends, and tracing may be off.
+                    spans = _reading_without_a_step(_now_ns)
+                    stack.enter_context(patches.attribute(otel_sdk_trace, "time_ns", spans))
+                    _REPORT.otel_patched = True
+            except ImportError:
+                pass
+            stack.enter_context(_patched_model_clocks())
+            yield _REPORT
+    finally:
+        _restore_newly_imported(before_modules, _TIME_REBINDS)
 
 
 def _reading_without_a_step(call: Callable[..., T]) -> Callable[..., T]:

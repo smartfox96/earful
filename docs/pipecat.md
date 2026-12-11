@@ -102,18 +102,21 @@ Replay and search can use the saved cassette offline.
 ## A first test of your bot
 
 `earful init` writes a first test from the functions your bot registers. Name the
-function that registers them and returns the context, as `module:function`:
+function that registers them and returns the context, or an async Pipecat entrypoint, as
+`module:function` or `path/to/file.py:function`:
 
 ```bash
 earful init mybot.bot:booking_bot    # writes test_booking_bot.py
 ```
 
-It calls that function with a model service of its own, and `None` for each argument
-after it, to see which functions it registers and which tools its context advertises.
-Setup can only list the functions visible at that point. The first test asks for a reply
-and requires L1. Pass `--write create_reservation` to model a specific durable write and
-its retry. The generated test then requires A2, A3 and L1. A bot must synchronously return
-an LLMContext. Give the command an importable dotted module name.
+For an async entrypoint in a file (such as `bot.py:bot`), pass `path/to/bot.py:bot` the
+same way. For a synchronous `bot(llm, ...)` factory, Earful calls it with a model service of its own
+and `None` for each argument after it. For an async entrypoint, Earful boots the
+entrypoint on the virtual clock inside `VirtualTransport` (with `create_transport`
+virtualized) to discover its registered functions and advertised tool schemas. Setup can
+only list the functions visible at that point. The first test asks for a reply and
+requires L1. Pass `--write create_reservation` to model a specific durable write and its
+retry. The generated test then requires A2, A3 and L1.
 
 ## Your own pipeline
 
@@ -526,7 +529,13 @@ idempotency key (A2).
 The [Pipecat Q&A example](https://github.com/smartfox96/earful/tree/main/examples/pipecat_qa) retrieves an article, interrupts a
 three-sentence answer with a follow-up, and files a review ticket. The test checks the
 spoken prefix with M1 and the stop with L2. A targeted `Effect` stands in for the
-ticket service while the real tool validates the article and computes its key.
+ticket service while the real tool validates the article and computes its key. Run it
+from its directory:
+
+```bash
+cd examples/pipecat_qa
+pytest
+```
 
 ## Logs, settings and hangups
 
@@ -553,11 +562,14 @@ real-clock control run, use `cross_check` with the same scenario.
 To test your real Pipecat application without extracting a `bot(llm)` factory, pass
 `entrypoint=run_bot` (or `"mybot.app:run_bot"`) to `Case` instead of `bot`:
 
-- **Transport and runner args.** Earful calls your async `run_bot(transport, runner_args)`
-  (or 1-arg `run_bot(transport)`) with an in-memory `VirtualTransport` and
-  `FakeRunnerArguments` populated from `runner_args_body` and `session_id`. Transport
-  lifecycle hooks (`on_client_connected`, `on_client_disconnected`, `on_client_ready`) and
-  RTVI processors run as wired, so greetings queued from `on_client_connected` run
+- **Transport and runner args.** Earful calls your async `run_bot(transport, runner_args)`,
+  1-arg `run_bot(transport)`, or official `async def bot(runner_args: RunnerArguments)`
+  entrypoint with an in-memory `VirtualTransport` and `FakeRunnerArguments` populated from
+  `runner_args_body` and `session_id`. Calls to `pipecat.runner.utils.create_transport`
+  return `VirtualTransport` and preserve any `vad_analyzer` / `turn_analyzer` configured in
+  `transport_params`. Transport lifecycle hooks (`on_client_connected`,
+  `on_client_disconnected`, `on_client_ready`, `on_participant_joined`) and RTVI processors
+  run as wired, so greetings queued from `on_client_connected` run
   directly.
 - **In-place virtualization.** Before the pipeline runs, Earful substitutes STT, LLM and
   TTS services, `VADProcessor` and `TurnAnalyzerUserTurnStopStrategy` (via a scripted turn

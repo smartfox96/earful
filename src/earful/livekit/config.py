@@ -11,9 +11,10 @@ from livekit.agents.utils import is_given
 
 from ..core.backend import Effect, current_tool
 from ..core.ledger import Ledger
+from ..core.search import CaseRefused
 from ..core.timebase import to_us
 from ..scripted.header import declarations
-from . import seams, tools
+from . import options, seams, tools
 from .case import Case
 from .substitution import describe_provider
 
@@ -137,6 +138,80 @@ def watch_session_options(
         return _aclose
 
     seams.wrap_session_aclose(session, _make_aclose)
+
+
+def make_agent_options_handler(
+    ledger: Ledger,
+    witness: tools.ToolWitness,
+    *,
+    entrypoint: bool,
+    substituted: dict[str, str] | None = None,
+    is_realtime: Any = None,
+) -> Any:
+    """Intercept ``Agent.update_options`` (1.8+/1.9+) to substitute providers or refuse."""
+
+    def _on_update(
+        agent: lk.Agent, agent_name: str, orig_update: Any, *args: Any, **kwargs: Any
+    ) -> Any:
+        _ = agent
+        expressive = kwargs.get("expressive", seams.NOT_GIVEN)
+        if is_given(expressive) and bool(expressive):
+            msg = f"{agent_name}.update_options(expressive=...): {options.REFUSED['expressive']}"
+            if witness.refusal is None:
+                witness.refusal = msg
+            raise CaseRefused(msg)
+        if not entrypoint:
+            for opt in ("stt", "vad", "llm", "tts"):
+                if opt in kwargs and is_given(kwargs[opt]):
+                    msg = (
+                        f"{agent_name}.update_options({opt}=...) "
+                        f"{options.AGENT_REFUSED[opt]}. "
+                        "use Case(entrypoint=...) to virtualize providers in place"
+                    )
+                    if witness.refusal is None:
+                        witness.refusal = msg
+                    raise CaseRefused(msg)
+            return orig_update(*args, **kwargs)
+        changed_sub: dict[str, str] = {}
+        clean = dict(kwargs)
+        rt_now = bool(is_realtime()) if callable(is_realtime) else False
+        for opt in ("stt", "vad", "llm", "tts"):
+            if opt not in clean or not is_given(clean[opt]):
+                continue
+            val = clean.pop(opt)
+            if val is None:
+                continue
+            if opt == "llm" and seams.is_realtime_model(val) != rt_now:
+                direction = "realtime" if seams.is_realtime_model(val) else "cascade"
+                msg = (
+                    f"{agent_name}.update_options(llm=...) switches to a {direction} model "
+                    "mid-run, which Earful does not model"
+                )
+                if witness.refusal is None:
+                    witness.refusal = msg
+                raise CaseRefused(msg)
+            key = (
+                f"{agent_name}.realtime_model"
+                if (opt == "llm" and rt_now)
+                else f"{agent_name}.{opt}"
+            )
+            desc = describe_provider(val)
+            changed_sub[key] = desc
+            if substituted is not None:
+                substituted[key] = desc
+        if changed_sub and ledger.events:
+            ledger.append(
+                "application",
+                "app.config_changed",
+                what="options",
+                session={},
+                substituted=changed_sub,
+            )
+        if clean or args:
+            return orig_update(*args, **clean)
+        return None
+
+    return _on_update
 
 
 def _effects(case: Case, tools_found: dict[str, Effect | None]) -> dict[str, Effect]:

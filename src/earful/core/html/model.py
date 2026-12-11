@@ -81,8 +81,12 @@ def _w(text: str) -> float:
 
 
 def _clip(value: Any, cells: int) -> str:
-    text = _one_line(value)
-    if _cells(text) <= cells:
+    raw = value if isinstance(value, str) else str(value)
+    cap = max(cells * 8, 512)
+    trimmed = raw.lstrip() if len(raw) > cap else raw
+    truncated_raw = len(trimmed) > cap
+    text = _one_line(trimmed[:cap] if truncated_raw else trimmed)
+    if not truncated_raw and _cells(text) <= cells:
         return text
     out, used = [], 0
     for ch in text:
@@ -222,6 +226,7 @@ class _Run:
             "realtime.truncated": self.truncations,
             "memory.committed": self.commits,
             "http.requested": self.http_requests,
+            "http.client_closed": self.http_requests,
             "app.raised": self.app_raises,
             "app.config_changed": self.config_changes,
         }
@@ -340,6 +345,24 @@ class _Run:
             for e in _list(self.scenario, "effects")
             if _str(e, "tool")
         }
+
+    @property
+    def effect_badges(self) -> dict[str, str]:
+        """Tool name -> badge describing how the run wired its declared Effect."""
+        out: dict[str, str] = {}
+        for e in _list(self.scenario, "effects"):
+            tool = _str(e, "tool")
+            if not tool:
+                continue
+            if e.get("replaces_body") is False:
+                out[tool] = (
+                    "[write stand-in on target]"
+                    if _str(e, "target")
+                    else "[write before tool body]"
+                )
+            else:
+                out[tool] = "[body replaced by one write]"
+        return out
 
 
 @dataclass

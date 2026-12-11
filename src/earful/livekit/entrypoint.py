@@ -21,9 +21,9 @@ from ..scripted.entrypoint import await_ready, call_guarded, resolve_entrypoint
 from ..scripted.kernel.ports import Ended, RunPorts
 from ..scripted.kernel.run import RunContext
 from ..scripted.parties.realtime import ScriptedRealtimeServer
-from . import seams, tools
+from . import options, seams, tools
 from .case import Case
-from .config import _header, watch_session_options
+from .config import _header, make_agent_options_handler, watch_session_options
 from .container import VirtualEnv, VirtualJobContext
 from .memory import Memory, watch_agent, watch_session_events
 from .providers import starting_history
@@ -40,7 +40,13 @@ from .voice import StampedTTS, watch_session_say
 from .wiring import NullTextOutput, build_kit, register_sync, session_ports
 from .witness import _tap
 
-_ROOM_START_KWARGS = ("room", "room_options", "room_input_options", "room_output_options")
+_ROOM_START_KWARGS = (
+    "room",
+    "room_options",
+    "room_input_options",
+    "room_output_options",
+    "record",
+)
 
 
 def _route(session: Any, microphone: Any, sync: TranscriptSynchronizer) -> None:
@@ -61,7 +67,14 @@ async def start_entrypoint(
     """Launch ``case.entrypoint`` inside ``VirtualEnv`` + ``VirtualJobContext`` up to
     ``AgentSession.start()``, then return ``RunPorts`` ready for ``run.start`` and driving."""
     assert case.entrypoint is not None
-    entry_fn = resolve_entrypoint(case.entrypoint)
+    raw_entry: Any = (
+        resolve_entrypoint(case.entrypoint) if isinstance(case.entrypoint, str) else case.entrypoint
+    )
+    server_prewarm: Any = None
+    if seams.is_server_or_options(raw_entry):
+        entry_fn, server_prewarm = seams.unwrap_entrypoint_target(raw_entry)
+    else:
+        entry_fn = raw_entry
     kit = build_kit(case, context, stack)
     turn_detector = ScriptedTurnDetector(ledger=context.ledger, late_eou=kit.faults.late_eou)
 
@@ -75,6 +88,7 @@ async def start_entrypoint(
         witness=witness,
         stack=stack,
         entry_fn=entry_fn,
+        server_prewarm=server_prewarm,
         kit=kit,
         turn_detector=turn_detector,
         substituted=substituted,
@@ -91,6 +105,7 @@ async def _start_entrypoint_body(
     witness: tools.ToolWitness,
     stack: AsyncExitStack,
     entry_fn: Any,
+    server_prewarm: Any,
     kit: Any,
     turn_detector: ScriptedTurnDetector,
     substituted: dict[str, str],
@@ -111,20 +126,53 @@ async def _start_entrypoint_body(
 
     vctx = VirtualJobContext(
         room_name=case.room_name,
+        room_metadata=case.room_metadata,
         job_metadata=case.job_metadata,
         participant_identity=case.participant_identity,
+        participant_metadata=case.participant_metadata,
         participant_attributes=case.participant_attributes,
+        participant_kind=case.participant_kind,
         ledger=ledger,
         on_close=_finish_closed,
+    )
+    agent_options_handler = make_agent_options_handler(
+        ledger,
+        witness,
+        entrypoint=True,
+        substituted=substituted,
+        is_realtime=lambda: bool(captured.get("is_realtime")),
     )
 
     def _prepare_agent(agent: lk.Agent) -> None:
         if any(agent is seen for seen in checked):
             return
         checked.append(agent)
-        substitute_agent_providers(agent, substituted, turn_detector)
+        session = captured.get("session")
+        if session is not None:
+            refusal = options.agent_refusal(agent, session, entrypoint=True)
+            if refusal is not None:
+                if witness.refusal is None:
+                    witness.refusal = refusal
+                raise CaseRefused(refusal)
+        try:
+            cand = seams.agent_option(agent, "llm")
+        except ValueError:
+            cand = seams.NOT_GIVEN
+        if is_given(cand) and cand is not None:
+            sess_rt = bool(captured.get("is_realtime"))
+            if seams.is_realtime_model(cand) != sess_rt:
+                msg = (
+                    f"handoff to {type(agent).__name__} switches between cascade and realtime "
+                    "modes mid-run, which Earful does not model"
+                )
+                if witness.refusal is None:
+                    witness.refusal = msg
+                raise CaseRefused(msg)
+        substitute_agent_providers(
+            agent, substituted, turn_detector, allow_realtime=bool(captured.get("is_realtime"))
+        )
         found_tools.update(tools.witness_agent_tools_sync(agent))
-        watch_agent(agent, context.raised, kit.handles)
+        watch_agent(agent, context.raised, kit.handles, on_update_options=agent_options_handler)
 
     def _install_realtime(
         raw_provider: Any = None,
@@ -181,6 +229,7 @@ async def _start_entrypoint_body(
                 "entrypoint created more than one AgentSession; "
                 "Earful models a single session per run"
             )
+        options.refuse_entrypoint_session_kwargs(kwargs)
         raw_llm = kwargs.get("llm", seams.NOT_GIVEN)
         is_realtime = is_given(raw_llm) and raw_llm is not None and seams.is_realtime_model(raw_llm)
         if is_realtime:
@@ -217,6 +266,11 @@ async def _start_entrypoint_body(
     ) -> Any:
         captured["session"] = session
         captured["agent"] = agent
+        vctx.room.set_connected(True)
+        vctx.attach_session(session)
+        refusal = options.agent_refusal(agent, session, entrypoint=True)
+        if refusal is not None:
+            raise CaseRefused(refusal)
         raw_agent_llm: Any = None
         try:
             cand = seams.agent_option(agent, "llm")
@@ -230,6 +284,7 @@ async def _start_entrypoint_body(
             interruption = {**session.options.interruption, "mode": "vad"}
             seams.upgrade_session_to_realtime(session, rt_model, interruption)
             _route(session, None, rt_sync)
+        captured["is_realtime"] = captured.get("rt_server") is not None
         if any(k == "turn_detection" or k.endswith(".turn_detection") for k in substituted):
             kit.vad.clear_late_eou()
         checked.append(agent)
@@ -254,7 +309,7 @@ async def _start_entrypoint_body(
         session.on("close", lambda ev: _finish_closed(seams.close_reason(ev.reason)))
         watch_session_options(session, ledger, witness, turn_detector=turn_detector)
         watch_session_say(session, captured.get("rt_tts", kit.tts), kit.handles)
-        watch_agent(agent, context.raised, kit.handles)
+        watch_agent(agent, context.raised, kit.handles, on_update_options=agent_options_handler)
         active_memory.seed(list(agent.chat_ctx.items))
         clean_kwargs = {k: v for k, v in kwargs.items() if k not in _ROOM_START_KWARGS}
         try:
@@ -270,7 +325,7 @@ async def _start_entrypoint_body(
     context.raised.tool_errors = witness.exceptions
     context.raised.control = (lk.StopResponse,)
 
-    prewarm_fn = resolve_entrypoint(case.prewarm) if case.prewarm is not None else None
+    prewarm_fn = resolve_entrypoint(case.prewarm) if case.prewarm is not None else server_prewarm
 
     async def _run_entry() -> Any:
         if prewarm_fn is not None:
@@ -354,6 +409,7 @@ async def _start_entrypoint_body(
         closed=closed,
         on_start=on_start,
         after_close_session=teardown_entrypoint,
+        on_disconnect=lambda: vctx.room.disconnect_remote(case.participant_identity),
         rt_server=captured.get("rt_server"),
         memory=captured.get("rt_memory"),
         sink=captured.get("rt_sink"),

@@ -82,7 +82,7 @@ class Application:
 class Case(Application):
     """The scripted inputs shared by every adapter."""
 
-    speeches: list[UserSpeech | Turn] = field(default_factory=list)
+    speeches: Sequence[UserSpeech | Turn] = field(default_factory=list)
     policy: Policy = field(default=None)  # type: ignore[assignment]
     intents: list[Intent] = field(default_factory=list)
     # Tool name -> the durable write a call of that tool makes, in place of its body.
@@ -99,7 +99,7 @@ class Case(Application):
     context_policy: ContextPolicy = field(default_factory=ContextPolicy)
     http: list[HttpRoute] = field(default_factory=list)
     allow_daemon_threads: bool = False
-    allow_app_errors: tuple[str, ...] = ()
+    allow_app_errors: Sequence[str] = ()
 
     @property
     def timed_speeches(self) -> list[UserSpeech]:

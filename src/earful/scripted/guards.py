@@ -71,9 +71,10 @@ def threads_counted(*, ignore_daemon: bool = False) -> Iterator[None]:
     def counted(raw: Callable[..., Any]) -> Callable[..., Any]:
         def start_raw(*args: Any, **kwargs: Any) -> Any:
             leaves = _leaves()
-            if leaves is not None:
+            daemon = kwargs.get("daemon")
+            if leaves is not None and not (ignore_daemon and daemon):
                 target = args[0] if args else kwargs.get("function")
-                leaves(STARTED, thread_escape(raw.__name__, target, daemon=kwargs.get("daemon")))
+                leaves(STARTED, thread_escape(raw.__name__, target, daemon=daemon))
             return raw(*args, **kwargs)
 
         return start_raw

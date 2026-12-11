@@ -198,8 +198,9 @@ These return real time, and the run is not marked:
 
 - `time.localtime()`, `time.gmtime()` and `time.strftime()` called without a time, and
   `time.process_time()`, `time.thread_time()` and `time.clock_gettime()`;
-- a function taken from the `time` module before the run, as `from time import time` and
-  a dataclass `field(default_factory=time.time)` take it;
+- a function taken from the `time` module into a closure, container or dataclass
+  `field(default_factory=time.time)` before the run (module-level `from time import ...`
+  bindings in user modules are rebound to the virtual clock);
 - a validator pydantic built before the run around such a field: a `TypeAdapter`, or a
   model that holds the model as a field and builds it from a dict;
 - any read on another thread.

@@ -6,6 +6,8 @@ dictation digits, and eagerness settings (``low``, ``medium``, ``auto``, ``high`
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,8 +27,9 @@ SEMANTIC_EOU_BOUNDS_US: dict[str, tuple[int, int]] = {
     "low": (500_000, 8_000_000),
 }
 
-_CLOSERS = "\"'”’)]}"
+_CLOSERS = "\"'”’)]}」』）】》»"
 _TERMINATORS = (".", "?", "!", "。", "？", "！")
+_SPACED_ELLIPSIS = re.compile(r"\.\s+\.$")
 
 
 def is_complete_clause(transcript: str) -> bool:
@@ -34,7 +37,9 @@ def is_complete_clause(transcript: str) -> bool:
     trimmed = transcript.strip().rstrip(_CLOSERS).rstrip()
     if not trimmed:
         return False
-    if trimmed.endswith(("...", "…", ",", ";", ":", "-", "—")):
+    if trimmed.endswith(("..", "…", ",", ";", ":", "-", "—")):
+        return False
+    if _SPACED_ELLIPSIS.search(trimmed):
         return False
     return trimmed.endswith(_TERMINATORS)
 
@@ -70,6 +75,22 @@ def _field(obj: Any, name: str) -> Any:
     return getattr(obj, name, None)
 
 
+def _has_turn_detection(obj: Any) -> bool:
+    """Whether ``obj`` explicitly declares or sets ``turn_detection`` (including ``None``)."""
+    if isinstance(obj, dict):
+        return "turn_detection" in obj
+    fields_set = getattr(obj, "model_fields_set", None)
+    if isinstance(fields_set, (set, frozenset)):
+        return "turn_detection" in fields_set or getattr(obj, "turn_detection", None) is not None
+    v1_fields_set = getattr(obj, "__fields_set__", None)
+    if isinstance(v1_fields_set, (set, frozenset)):
+        return "turn_detection" in v1_fields_set or getattr(obj, "turn_detection", None) is not None
+    if hasattr(obj, "turn_detection"):
+        val = obj.turn_detection
+        return type(val).__name__ not in ("NotGiven", "_NotGiven", "Omit")
+    return False
+
+
 def _unwrap_td_container(raw: Any) -> tuple[bool, Any]:
     """Extract ``turn_detection`` from a session/properties container if ``raw`` is one."""
     if raw is None:
@@ -79,17 +100,10 @@ def _unwrap_td_container(raw: Any) -> tuple[bool, Any]:
         return True, raw
     audio = _field(raw, "audio")
     inp = _field(audio, "input") if audio is not None else None
-    if inp is not None:
-        if isinstance(inp, dict) and "turn_detection" in inp:
-            return True, inp["turn_detection"]
-        td = getattr(inp, "turn_detection", None)
-        if td is not None:
-            return True, td
-    if isinstance(raw, dict) and "turn_detection" in raw:
-        return True, raw["turn_detection"]
-    td_direct = getattr(raw, "turn_detection", None)
-    if td_direct is not None:
-        return True, td_direct
+    if inp is not None and _has_turn_detection(inp):
+        return True, _field(inp, "turn_detection")
+    if _has_turn_detection(raw):
+        return True, _field(raw, "turn_detection")
     return False, raw
 
 
@@ -118,11 +132,14 @@ def parse_turn_detection(raw: Any) -> TurnDetectionSpec | None:
         return TurnDetectionSpec("semantic_vad", eagerness=eag)
     if kind == "server_vad":
         ms = _field(target, "silence_duration_ms")
-        silence_us = (
-            int(float(ms) * 1000)
-            if isinstance(ms, (int, float)) and not isinstance(ms, bool)
-            else None
-        )
+        silence_us: int | None = None
+        if isinstance(ms, (int, float)) and not isinstance(ms, bool):
+            ms_f = float(ms)
+            if not math.isfinite(ms_f) or ms_f < 0:
+                raise ValueError(
+                    f"server_vad silence_duration_ms must be finite and >= 0, got {ms!r}"
+                )
+            silence_us = int(ms_f * 1000)
         return TurnDetectionSpec("server_vad", silence_us=silence_us)
     return None
 

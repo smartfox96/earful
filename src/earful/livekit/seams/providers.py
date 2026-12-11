@@ -102,12 +102,91 @@ def reply_required(shown: Any) -> Any:
     return getattr(shown, "reply_required", None)
 
 
+def is_tool_result(value: Any) -> bool:
+    """Whether ``value`` is a LiveKit ``ToolResult`` wrapper."""
+    tool_result_cls = getattr(lk_llm, "ToolResult", None)
+    return tool_result_cls is not None and isinstance(value, tool_result_cls)
+
+
 def unwrap_tool_result(value: Any) -> Any:
     """Unwrap a LiveKit ``ToolResult`` wrapper into its underlying ``output`` value."""
-    tool_result_cls = getattr(lk_llm, "ToolResult", None)
-    if tool_result_cls is not None and isinstance(value, tool_result_cls):
+    if is_tool_result(value):
         return value.output
     return value
+
+
+def tool_func(tool: Any) -> Any:
+    """Return the underlying callable wrapped by a LiveKit function tool."""
+    return tool._func
+
+
+def tool_instance(tool: Any) -> Any:
+    """Return the bound instance of a LiveKit function tool, or ``None`` if unbound."""
+    return tool._instance
+
+
+def is_toolset(tool: Any) -> bool:
+    """Whether ``tool`` is a LiveKit ``Toolset`` container."""
+    toolset_cls = getattr(lk_llm, "Toolset", None)
+    return toolset_cls is not None and isinstance(tool, toolset_cls)
+
+
+def toolset_refusal(tool: Any) -> str | None:
+    """Return a refusal reason for remote/async LiveKit toolsets, or ``None`` if supported."""
+    if not is_toolset(tool):
+        return None
+    cls = type(tool)
+    names = {c.__name__ for c in cls.__mro__}
+    if "MCPToolset" in names or any(c.__module__.endswith(".mcp") for c in cls.__mro__):
+        return (
+            f"{cls.__module__}.{cls.__qualname__} reaches an external MCP server over the "
+            "network, which Earful does not model; stand in for external tools with "
+            "FunctionTool + HttpRoute or Effect"
+        )
+    try:
+        from livekit.agents.llm.async_toolset import AsyncToolset
+    except ImportError:
+        AsyncToolset = None  # type: ignore[assignment,misc]
+    if AsyncToolset is not None and isinstance(tool, AsyncToolset):
+        return (
+            f"{cls.__module__}.{cls.__qualname__} is an AsyncToolset, which Earful does not "
+            "model; stand in for its tools with FunctionTool + HttpRoute or Effect"
+        )
+    return None
+
+
+def replace_toolset_tools(toolset: Any, new_tools: list[Any]) -> None:
+    """Replace the inner tool list of a LiveKit ``Toolset`` for the duration of the run."""
+    inner = toolset._tools
+    if isinstance(inner, list):
+        patches.replace_items(inner, new_tools)
+    else:
+        patches.setattr(toolset, "_tools", list(new_tools))
+
+
+_BUILTIN_CANCELLABLE_TOOLS = frozenset({"lk_agents_cancel_task", "lk_agents_get_running_tasks"})
+
+
+def is_builtin_cancellable_tool(tool: Any) -> bool:
+    """Whether ``tool`` is one of LiveKit 1.9's auto-injected ``ToolFlag.CANCELLABLE`` tools."""
+    info = getattr(tool, "info", None)
+    return getattr(info, "name", None) in _BUILTIN_CANCELLABLE_TOOLS
+
+
+@contextlib.contextmanager
+def patch_builtin_cancellable_tools(witness_fn: Callable[[Any], Any]) -> Iterator[None]:
+    """Witness LiveKit 1.9's auto-injected ``cancel_task`` / ``get_running_tasks`` tools."""
+    try:
+        from livekit.agents.voice import tool_executor
+    except ImportError:
+        yield
+        return
+    with contextlib.ExitStack() as stack:
+        for attr in ("cancel_task", "get_running_tasks"):
+            orig = getattr(tool_executor, attr, None)
+            if orig is not None:
+                stack.enter_context(patches.attribute(tool_executor, attr, witness_fn(orig)))
+        yield
 
 
 def tool_on_duplicate(tool: Any) -> str | None:
@@ -273,7 +352,7 @@ def make_synchronizer(
     def _hyphenate(word: str) -> list[str]:
         if not word.strip():
             return []
-        return ["x"] * (sum(is_alnum(ch) for ch in word) or 1)
+        return ["x"] * sum(is_alnum(ch) for ch in word)
 
     return lk_sync.TranscriptSynchronizer(
         next_in_chain_audio=next_in_chain_audio,
@@ -283,10 +362,18 @@ def make_synchronizer(
     )
 
 
+def _flat_tools(tools: Any) -> Iterator[Any]:
+    for tool in tools or ():
+        if is_toolset(tool):
+            yield from _flat_tools(tool.tools)
+        else:
+            yield tool
+
+
 def openai_tool_schemas(tools: Any) -> list[dict[str, Any]]:
     """Convert the tools the LiveKit request offers to Chat Completions functions."""
     schemas = []
-    for tool in tools or ():
+    for tool in _flat_tools(tools):
         if isinstance(tool, lk_llm.FunctionTool):
             schemas.append(lk_llm.utils.build_legacy_openai_schema(tool))
         elif isinstance(tool, lk_llm.RawFunctionTool):
@@ -308,7 +395,7 @@ def openai_tool_schemas(tools: Any) -> list[dict[str, Any]]:
 def offered_tool_specs(tools: Any) -> dict[str, ToolSpec]:
     """Build normalized ``ToolSpec`` entries for the tools offered in a LiveKit LLM request."""
     specs: dict[str, ToolSpec] = {}
-    for tool in tools or ():
+    for tool in _flat_tools(tools):
         if isinstance(tool, lk_llm.FunctionTool):
             schema = lk_llm.utils.build_legacy_openai_schema(tool, internally_tagged=True)
             taken = schema["parameters"]

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import copy
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any
 
 from ...core.ledger import Ledger
@@ -16,54 +15,22 @@ from ..clock import now_us
 from ..model import Claim, Policy, Replies, ToolCall
 from ..timing import WorldOrigin, sleep_until
 from ..voice import SHORTEST, StampTable
-from .activity import Activity, Schedule
+from .activity import Activity
 from .faults import FaultPlan
 from .model import claim_spans, identified_calls, prepare_reply, reply_for
-from .realtime_history import AssistantItem, RealtimeHistory
+from .realtime_history import (
+    AssistantItem,
+    RealtimeHistory,
+    RealtimeResponse,
+    ServerTimelineEvent,
+    _RealtimeSchedule,
+)
 from .stt import transcripts
 from .user import UserSpeech, _check_speeches
 from .vad import detections
 from .voice import Synthesis
 
 SAMPLE_RATE = 24_000
-
-
-@dataclass
-class RealtimeResponse:
-    """One prepared server response: stamped word PCM chunks, transcript, and tool calls."""
-
-    call: int
-    response_id: str
-    item_id: str
-    utterance: int | None
-    text: str
-    word_chunks: list[tuple[str, bytes, int]]  # (word_text, pcm16_bytes, end_ms)
-    tool_calls: list[ToolCall]
-    ttft_us: int
-    duration_us: int
-    ttfb_us: int
-    usage: dict[str, int]
-    stall_us: int | None = None
-    incomplete: bool = False
-    tts_burst: bool = False
-    tts_stall_us: int | None = None
-    drop_word_cutoff_us: int | None = None
-    drop_words: bool = False
-
-
-@dataclass
-class ServerTimelineEvent:
-    at_us: int
-    kind: str  # "vad_start", "vad_end", "interim", "final"
-    speech: int
-    text: str = ""
-    fault: tuple[str, int, int | None] | None = None
-
-
-class _RealtimeSchedule(Schedule):
-    def __init__(self, last_us: int) -> None:
-        super().__init__()
-        self.last_us = last_us
 
 
 class ScriptedRealtimeServer:
@@ -122,6 +89,7 @@ class ScriptedRealtimeServer:
         self._vad_min_speech_us = vad_min_speech_us
         self._vad_min_silence_us = vad_min_silence_us
         self._turn_detection = turn_detection
+        self._timeline_changed = asyncio.Event()
         self._speech_segment: dict[int, int] = self._build_speech_segments()
         self._transcribed_segs = {
             seg
@@ -150,6 +118,12 @@ class ScriptedRealtimeServer:
         self._utterances += 1
         return self._utterances
 
+    def _effective_silence_us(self) -> int:
+        td = self._turn_detection
+        if td is not None and td.mode == "server_vad" and td.silence_us is not None:
+            return td.silence_us
+        return self._vad_min_silence_us
+
     def _build_speech_segments(self) -> dict[int, int]:
         mapping: dict[int, int] = {}
         seg = 0
@@ -157,7 +131,7 @@ class ScriptedRealtimeServer:
         for det in detections(
             self._speeches,
             self._vad_min_speech_us,
-            self._vad_min_silence_us,
+            self._effective_silence_us(),
             early_eou=self._early_eou,
             late_eou=self._late_eou,
         ):
@@ -172,6 +146,14 @@ class ScriptedRealtimeServer:
 
     def set_turn_detection(self, spec: TurnDetectionSpec | None) -> None:
         self._turn_detection = spec
+        self._speech_segment = self._build_speech_segments()
+        self._transcribed_segs = {
+            seg
+            for i, seg in self._speech_segment.items()
+            if has_transcript(self._speeches[i].transcript)
+        }
+        self.schedule.last_us = max((ev.at_us for ev in self.timeline()), default=0)
+        self._timeline_changed.set()
 
     def _trigger_ready(self) -> bool:
         latest = self._latest_started_seg
@@ -251,11 +233,12 @@ class ScriptedRealtimeServer:
         if not self._speeches:
             return []
         out: list[ServerTimelineEvent] = []
+        eff_silence = self._effective_silence_us()
         raw_dets = list(
             detections(
                 self._speeches,
                 self._vad_min_speech_us,
-                self._vad_min_silence_us,
+                eff_silence,
                 early_eou=self._early_eou,
                 late_eou=self._late_eou,
             )
@@ -266,16 +249,16 @@ class ScriptedRealtimeServer:
         for det in raw_dets:
             at_us = det.at_us
             if det.kind == "end":
+                seg_start_us = starts[end_idx] if end_idx < len(starts) else 0
                 end_idx += 1
                 if td is not None and td.mode == "semantic_vad":
                     sem_us = semantic_vad_wait_us(
                         self._speeches[det.speech].transcript, td.eagerness
                     )
-                    at_us += max(0, sem_us - self._vad_min_silence_us)
-                elif td is not None and td.mode == "server_vad" and td.silence_us is not None:
-                    at_us += td.silence_us - self._vad_min_silence_us
+                    at_us += max(0, sem_us - eff_silence)
                 if end_idx < len(starts) and at_us >= starts[end_idx]:
                     at_us = max(det.spans[-1][1] + 1, starts[end_idx] - 1)
+                at_us = max(seg_start_us + 1, at_us)
             out.append(ServerTimelineEvent(at_us, f"vad_{det.kind}", det.speech, fault=det.fault))
         for tr in transcripts(self._speeches, trailing_interim=self._trailing, revise=self._revise):
             if tr.speech in self._speech_segment and has_transcript(tr.text):
@@ -294,11 +277,39 @@ class ScriptedRealtimeServer:
         *,
         stopped: Callable[[], bool] = lambda: False,
     ) -> None:
+        emitted: set[tuple[str, int, str]] = set()
         try:
-            for ev in self.timeline():
-                await sleep_until(origin_us, ev.at_us)
+            while not stopped():
+                pending = [
+                    ev for ev in self.timeline() if (ev.kind, ev.speech, ev.text) not in emitted
+                ]
+                if not pending:
+                    return
+                ev = pending[0]
+                self._timeline_changed.clear()
+                sleep_task = asyncio.create_task(sleep_until(origin_us, ev.at_us))
+                wake_task = asyncio.create_task(self._timeline_changed.wait())
+                try:
+                    done, rest = await asyncio.wait(
+                        {sleep_task, wake_task}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for task in rest:
+                        task.cancel()
+                    for task in rest:
+                        try:
+                            await task
+                        except asyncio.CancelledError:
+                            pass
+                    if wake_task in done and sleep_task not in done:
+                        continue
+                    await sleep_task
+                except asyncio.CancelledError:
+                    sleep_task.cancel()
+                    wake_task.cancel()
+                    raise
                 if stopped():
                     return
+                emitted.add((ev.kind, ev.speech, ev.text))
                 if ev.fault is not None:
                     self.record_fault(*ev.fault)
                 res = on_event(ev)

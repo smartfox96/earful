@@ -15,6 +15,8 @@ from ..scripted.case import (
     DrainOptions,
 )
 from ..scripted.case import Case as ScriptedCase
+from ..scripted.clock_models import ClockPatchReport
+from ..scripted.result import RunEvidence
 from . import pipeline as pipelines
 
 
@@ -57,6 +59,25 @@ class Case(DrainOptions, PipelineOptions, ScriptedCase, BotFactory):
     entrypoint: Callable[..., Any] | str | None = None
     runner_args_body: dict[str, Any] = field(default_factory=dict)
     session_id: str = "earful-session"
+
+    def check(self, seed: int = 0) -> None:
+        """Raise ``ValueError`` for a scenario that contradicts itself."""
+        from .harness import validate
+
+        validate(self, seed)
+
+
+@dataclass
+class RunResult(RunEvidence):
+    """A run with Pipecat clock and output diagnostics."""
+
+    versions: dict[str, str]
+    clock: ClockPatchReport
+    stamp_errors: int
+    executor_calls: int | None
+    harness_errors: list[str]
+    framework_warnings: list[str]
+    invalid: list[str]
 
 
 def effective_word_timestamps(case: Case) -> bool:

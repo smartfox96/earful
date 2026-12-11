@@ -215,7 +215,8 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
         if self._timeline_task is not None:
             cancel(self._timeline_task)
             self._timeline_task = None
-        self._server.schedule.finish()
+        if self._rt_model.active_session is self:
+            self._server.schedule.finish()
 
     async def _drive_vad(self) -> None:
         origin = self._rt_model.origin
@@ -395,7 +396,6 @@ class ScriptedRealtimeSession(lk_llm.RealtimeSession[Any]):
                 resp.drop_word_cutoff_us is not None and word_start_us < resp.drop_word_cutoff_us
             )
             if keep:
-                commit_msg()
                 yield word if idx == 0 else f" {word}"
             if idx == 0 and resp.stall_us is not None:
                 self._server.record_fault("llm.stall", resp.call, resp.stall_us)

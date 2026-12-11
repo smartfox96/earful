@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import importlib.util
 import inspect
 import keyword
@@ -15,11 +16,33 @@ from typing import Any
 from .patches import Patches
 
 
+def _package_info(path: Path) -> tuple[Path, str] | None:
+    """If ``path`` lives inside a Python package (parents with ``__init__.py``), return
+    ``(package_root_parent, dotted_module_name)``."""
+    stem = path.stem
+    if not stem.isidentifier() or keyword.iskeyword(stem):
+        return None
+    parts = [stem]
+    cur = path.parent
+    while (
+        (cur / "__init__.py").is_file()
+        and cur.name.isidentifier()
+        and not keyword.iskeyword(cur.name)
+    ):
+        parts.append(cur.name)
+        cur = cur.parent
+    if len(parts) < 2:
+        return None
+    return cur, ".".join(reversed(parts))
+
+
 @dataclass(frozen=True)
 class FileTarget:
     path: Path
     name: str
     target: Any
+    package_root: Path | None = None
+    module_name: str | None = None
 
     @classmethod
     def read(cls, reference: str) -> FileTarget | None:
@@ -35,6 +58,21 @@ class FileTarget:
             raise ValueError("the object name is a Python keyword and cannot appear in an import")
         if not name.isidentifier():
             raise ValueError(f"{name!r} is not a Python object name")
+        pkg = _package_info(path)
+        if pkg is not None:
+            pkg_root, dotted = pkg
+            on_path = Patches()
+            if str(pkg_root) not in sys.path:
+                on_path.insert(sys.path, 0, str(pkg_root))
+            try:
+                module = importlib.import_module(dotted)
+            except Exception as exc:
+                raise ValueError(f"cannot load {reference!r}: {exc}") from exc
+            finally:
+                on_path.undo()
+            if not hasattr(module, name):
+                raise ValueError(f"{path.name} has no {name!r}")
+            return cls(path, name, getattr(module, name), pkg_root, dotted)
         module_name = "_earful_target_" + hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
         spec = importlib.util.spec_from_file_location(module_name, path)
         if spec is None or spec.loader is None:
@@ -57,6 +95,25 @@ class FileTarget:
 
     def imports(self, directory: Path, *, alias: str | None = None) -> list[str]:
         bound = alias or self.name
+        if self.module_name is not None and self.package_root is not None:
+            stmt = (
+                f"from {self.module_name} import {self.name} as {alias}"
+                if alias and alias != self.name
+                else f"from {self.module_name} import {self.name}"
+            )
+            if self.package_root == directory.resolve():
+                return [stmt]
+            rel_root = os.path.relpath(self.package_root, directory.resolve())
+            return [
+                "import sys",
+                "from pathlib import Path",
+                "",
+                f"_ROOT = str((Path(__file__).resolve().parent / {rel_root!r}).resolve())",
+                "if _ROOT not in sys.path:",
+                "    sys.path.insert(0, _ROOT)",
+                "",
+                stmt,
+            ]
         if (
             self.path.parent == directory.resolve()
             and self.path.stem.isidentifier()
@@ -110,13 +167,16 @@ def entrypoint_kind(target: Any) -> str | None:
     first = params[0]
     if first.name == "llm" or "LLMService" in str(first.annotation):
         return None
-    if first.name == "transport" or "BaseTransport" in str(first.annotation):
+    if first.name in {"transport", "runner_args"} or any(
+        hint in str(first.annotation) for hint in ("BaseTransport", "RunnerArguments")
+    ):
         return "pipecat-ai"
     if first.name in {"ctx", "job_ctx", "context"} or "JobContext" in str(first.annotation):
         return "livekit-agents"
+    globs = getattr(target, "__globals__", None) or {}
     roots = {
         str(getattr(value, "__module__", "") or getattr(value, "__name__", "")).split(".")[0]
-        for value in target.__globals__.values()
+        for value in globs.values()
     }
     if "livekit" in roots and "pipecat" not in roots:
         return "livekit-agents"

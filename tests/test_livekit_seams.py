@@ -480,3 +480,73 @@ async def test_bind_http_context_opens_and_closes_livekits_shared_session():
     assert seams.realtime_turn_detection(direct) == {"type": "semantic_vad", "eagerness": "high"}
     nested = SimpleNamespace(_opts=SimpleNamespace(turn_detection={"type": "semantic_vad"}))
     assert seams.realtime_turn_detection(nested) == {"type": "semantic_vad"}
+
+
+@pytest.mark.asyncio
+async def test_pre_101_seams_toolsets_server_bap_tagger_and_update_options():
+    from livekit import rtc
+
+    @lk.function_tool
+    async def greet() -> str:
+        """Greet."""
+        return "hi"
+
+    assert callable(seams.tool_func(greet))
+    assert seams.tool_instance(greet) is None
+    assert seams.is_tool_result("plain") is False
+    if hasattr(lk_llm, "ToolResult"):
+        assert seams.is_tool_result(lk_llm.ToolResult(output="ok")) is True
+
+    if hasattr(lk_llm, "Toolset"):
+        ts = lk_llm.Toolset(id="custom", tools=[greet])
+        assert seams.is_toolset(ts) is True
+        assert seams.toolset_refusal(ts) is None
+        seams.replace_toolset_tools(ts, [greet])
+        assert list(ts.tools) == [greet]
+
+        class FakeMCPToolset(lk_llm.Toolset):
+            pass
+
+        FakeMCPToolset.__name__ = "MCPToolset"
+        assert seams.toolset_refusal(FakeMCPToolset(id="mcp")) is not None
+
+    assert seams.is_builtin_cancellable_tool(greet) is False
+    with seams.patch_builtin_cancellable_tools(lambda t: t):
+        pass
+
+    assert seams.client_initiated_reason() == rtc.DisconnectReason.CLIENT_INITIATED
+    assert seams.participant_kind("standard") == 0
+    assert seams.participant_kind("sip") == 3
+    assert seams.participant_kind("agent") == 4
+
+    tagger = seams.make_tagger()
+    tagger.success("ok")
+    assert tagger.outcome == "success"
+
+    server = lk.AgentServer()
+
+    def setup(proc):
+        _ = proc
+
+    async def entry(ctx):
+        _ = ctx
+
+    server.setup_fnc = setup
+    server.rtc_session()(entry)
+    assert seams.is_server_or_options(server) is True
+    assert seams.unwrap_entrypoint_target(server) == (entry, setup)
+    assert seams.find_module_prewarm(entry) is None
+
+    with seams.patch_background_audio():
+        if hasattr(lk, "BackgroundAudioPlayer"):
+            bap = lk.BackgroundAudioPlayer()
+            await bap.start(room=None)
+            handle = bap.play("click")
+            assert handle.done() is True
+            await bap.aclose()
+
+    with seams.stub_silero_vad():
+        pass
+
+    agent = lk.Agent(instructions="test")
+    seams.wrap_agent_update_options(agent, lambda orig: orig)

@@ -384,7 +384,7 @@ def test_piece7_core_and_checker_defects(monkeypatch):
     assert os.environ["OPENAI_API_KEY"] == "sk-real-secret"
 
     # 3. when() rejects zero-arg conditions.
-    with pytest.raises(TypeError, match="one Request argument"):
+    with pytest.raises(TypeError, match="one Context argument"):
         ScriptedModel().when(lambda: True, say="No.")
 
     # 4. sleep(1) after setup wall_read() calls still measures >= 1.0 s on monotonic/perf_counter.

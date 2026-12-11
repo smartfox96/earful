@@ -355,14 +355,14 @@ def compare(
     reasons = validity(real)
     if _REAL not in reasons:
         raise ValueError("the run to compare is not a real-clock run")
-    ours, theirs = virtual[0]["data"], real[0]["data"]
-    for name in ("case", "seed", "scenario", "contracts", "framework"):
-        if ours[name] != theirs[name]:
-            raise ValueError(f"the two runs do not declare the same {name}")
     rules = broken(virtual)
     other = tuple(reason for reason in reasons if reason != _REAL)
     if other:
         return Comparison((), 0, rules, (), unusable=other)
+    ours, theirs = virtual[0]["data"], real[0]["data"]
+    for name in ("case", "seed", "scenario", "contracts", "framework"):
+        if ours[name] != theirs[name]:
+            raise ValueError(f"the two runs do not declare the same {name}")
 
     real_rules = broken(real)
     in_order, drift = _order_and_timing(virtual, real, tolerance)

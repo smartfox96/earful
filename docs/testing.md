@@ -220,6 +220,8 @@ case = Case(
 | `key` | The idempotency key: a string, or a function of the arguments | no key |
 | `result` | What the tool returns, from the receipt and the arguments | the receipt |
 | `latency` | How long the backend takes to commit, in seconds | 0 |
+| `target` | Async service callable (`"module:qualname"` or `(owner, "attr")`) stood in for while the real tool body runs | `None` (replaces tool body) |
+| `run_body` | If `True`, makes the backend write before executing the real tool body | `False` |
 
 The same declaration can sit on the tool, for a team that wants it beside the code.
 Outside a run the decorated tool is the tool as written:
@@ -233,9 +235,11 @@ class BookingAgent(lk.Agent):
     async def create_reservation(self, party_size: int) -> str: ...
 ```
 
-A scenario's declaration for a tool is used over the tool's own. A scenario that names a
-tool the agent does not have is refused before it runs. The ledger header lists the tools
-whose bodies were replaced.
+A scenario's declaration for a tool is used over the tool's own. An effect declared for a
+tool that was never seen during the run is reported in `unapplied` on `run.end` (so
+handoff-stage tools can be declared upfront). The ledger header lists declared effects in
+`effects`, recording `"replaces_body": false` (and `"target"` when set) whenever the real
+tool body runs.
 
 A write commits at its own time whatever happens to the tool that asked for it, so the
 ledger shows a tool that was cancelled or timed out and a write that committed anyway.
@@ -527,6 +531,7 @@ earful report failures/lk-1.9.1.booking.A3-rule -o report.html
 | `earful init AGENT` | Writes a first conversation test requiring L1. Pass a class, factory or async entrypoint as `module:name` or `path/to/file.py:name`. Setup lists the tools it can see. Declare durable writes by name with `--write TOOL` (repeatable) to generate a write and retry test requiring A2, A3 and L1. Required constructor or bot arguments receive `None`; setup refuses a factory that cannot run this way. Use `-o FILE` to choose the destination. |
 | `earful check LEDGER...` | Prints the verdicts for recorded ledgers. `--measures` adds what each verdict measured, `--json` prints one report per line |
 | `earful run SCENARIO` | Runs a scenario once and prints its verdicts. `--case FILE` runs a saved case, `--ledger FILE` writes the ledger |
+| `earful record SCENARIO` | Runs a scenario against an OpenAI-compatible Chat Completions endpoint (`--model`, `--base-url`, `--api-key` or `OPENAI_API_KEY`) and saves an `earful.cassette/1` file (`-o FILE`) for offline replay with `RecordedModel` |
 | `earful search SCENARIO` | Searches a scenario, in one worker process per processor unless `--workers` says otherwise. Where worker processes cannot be started, as in some sandboxes and containers, it says so and searches in its own process; with `--workers N` given it refuses. `--keep CONTRACT/RULE --out DIR` writes a bundle for a rule that broke, in a directory of `DIR` named after the framework release, the scenario's function and the rule: `lk-1.8.12.booking.A3-rule` on livekit-agents, `pc-1.16.0.booking.A3-rule` on pipecat-ai. `--variables`, `--faults`, `--fault-profile` (`backend`, `providers`, `lifecycle`, `all`), `--metamorphic`, `--pairs`, `--profiles`, `--no-words` and `--no-windows` narrow or widen the search. It prints how many cases it is about to run on standard error, and `--max-runs N` stops it after N runs: a search cut short is incomplete and exits 3 unless a rule broke. With `--no-windows` a rule that breaks only at single instants counts as broken, and the output names the rules that were not measured |
 | `earful replay BUNDLE_DIR` | Checks every file of a bundle against its manifest, then runs its reduced case again. `--expect reproduced` exits 0 if every run broke the rule, `--expect clean` if its contract passed in every run, and 1 otherwise. A replay with a run that was not valid evidence or gave the contract no pass or fail, or with runs that differ, exits 3 whatever is expected. `--repeats N` sets the number of runs |
 | `earful crosscheck SCENARIO` or `BUNDLE_DIR` | Runs a case once on the virtual clock and `--runs` times on the real clock, and says whether the real-clock runs agree with the virtual one (section 10). `--tolerance-ms` and `--words` set how far they may differ, `--out DIR` writes every run's ledger |
@@ -703,10 +708,11 @@ Earful is the server: `aiohttp`, `httpx` and `httpx2` run whole, and their conne
 reach a server on the run's clock that answers with the first matching HTTP route. The
 client's own timeouts, cookies, redirects, retries and connection pool all run. A request
 no route matches gets a 404 and makes the run invalid. A proxy, HTTP/2 and Unix sockets
-are not served. HTTP writes enter the same backend as `effect()`. With
-`backend_mode="keyed"`, a repeated `Idempotency-Key` returns the existing receipt once a
-write commits. A `PUT` or `DELETE` write is keyed by its route's key, or else by its
-method, path and body, and two applications of one key are one effect in either mode.
+are not served. HTTP writes enter the same backend as `effect()`. With `backend_mode="keyed"`, a repeated `Idempotency-Key` returns the existing receipt
+once a write commits. An idempotent HTTP method (`GET`, `HEAD`, `PUT`, `DELETE`,
+`OPTIONS` or `TRACE`) with an intent is keyed by its route's key, or else by its method,
+normalized URL (scheme, host, path and query string) and body, and two applications of one
+key are one effect in either mode.
 
 A fault on an HTTP route is something a server does:
 

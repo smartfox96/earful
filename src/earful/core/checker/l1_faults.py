@@ -151,7 +151,9 @@ def tool_wait_us(view: View, ran: list[ToolInvocation]) -> int:
             if http_num is not None:
                 http_with_effect.add(http_num)
             if e.timed_out is not None:
-                intervals.append((req_t, req_t + int(e.timed_out["data"]["after_us"])))
+                intervals.append(
+                    (max(t_start, req_t), min(t_end, req_t + int(e.timed_out["data"]["after_us"])))
+                )
                 continue
             lat_us = int(e.requested["data"]["latency_us"])
             settled = e.outcome is not None and int(e.outcome["seq"]) < t_end_seq

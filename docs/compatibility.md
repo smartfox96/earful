@@ -217,7 +217,7 @@ an extra does not accept, up to any major-version exclusion (`scripts/newer_rele
 | Configuration | SDK options and strategy rules | **Constrained**. `AgentSession` and `Agent` options follow the tables above. [1](../tests/test_livekit_options.py) | **Constrained**. Supports declared start and stop strategies and rejects pipelines it cannot describe. [1](../tests/test_pipecat_pipeline.py) |
 | Runtime | Virtual clock and deterministic entropy | **Supported**. The run owns the clock and seeds application entropy. [1](../tests/test_clock.py) [2](../tests/test_livekit_entrypoint.py) | **Supported**. The run owns the clock and seeds application entropy. [1](../tests/test_clock.py) [2](../tests/test_pipecat_realtime.py) |
 | Runtime | LiveKit Agents 2.0 | **Refused**. The exclusion starts with `VoiceSession`. See [LiveKit release support](#livekit-agents). [1](../tests/test_releases.py) | **Not applicable**. See [the Pipecat release range](#pipecat-ai). [1](../tests/test_releases.py) |
-| Tools | Async HTTP transport virtualization | **Supported**. aiohttp, httpx and httpx2 run whole against a server on the run's clock that answers each route with a scripted response or a durable backend write. [1](../tests/test_http.py) [2](../tests/test_livekit_entrypoint.py) | **Supported**. Unmodified aiohttp and httpx2 tool calls run whole against a server on the virtual clock, and retries are judged. [1](../tests/test_http.py) [2](../tests/test_pipecat_entrypoint.py) |
+| Tools | Async HTTP transport virtualization | **Supported**. aiohttp, httpx and httpx2 run whole against a server on the run's clock that answers each route with a scripted response or a durable backend write. [1](../tests/test_http.py) [2](../tests/test_livekit_entrypoint.py) | **Supported**. Unmodified aiohttp, httpx and httpx2 tool calls run whole against a server on the virtual clock, and retries are judged. [1](../tests/test_http.py) [2](../tests/test_pipecat_entrypoint.py) |
 | Runtime | Seeded random multi-fault search | **Supported**. Samples deterministic fault and timing combinations and reduces failures. [1](../tests/test_random_search.py) [2](../tests/test_random_search_live.py) | **Supported**. Uses the shared sampler and shrinker on Pipecat ledger evidence. [1](../tests/test_random_search.py) |
 | Entry and providers | Recorded cassette model policy | **Supported**. Records offered function schemas and replays model replies offline. [1](../tests/test_cassette.py) [2](../tests/test_livekit_entrypoint.py) | **Supported**. Replays recorded tool calls with claim annotation and policy fallback. [1](../tests/test_cassette.py) [2](../tests/test_pipecat_entrypoint.py) |
 
@@ -280,8 +280,9 @@ These return real time, and the run is not marked:
 
 - `time.localtime()`, `time.gmtime()` and `time.strftime()` called without a time, and
   `time.process_time()`, `time.thread_time()` and `time.clock_gettime()`;
-- a function taken from the `time` module before the run, as `from time import time` and
-  a dataclass `field(default_factory=time.time)` take it;
+- a function taken from the `time` module into a closure, container or dataclass
+  `field(default_factory=time.time)` before the run (module-level `from time import ...`
+  bindings in user modules are rebound to the virtual clock);
 - a validator pydantic built before the run around such a field: a `TypeAdapter`, or a
   model that holds the model as a field and builds it from a dict;
 - any read on another thread.

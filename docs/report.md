@@ -98,7 +98,9 @@ The `http.requested` row shows the method and URL, with the related intent and t
 - **tool calls**: one bar per invocation from `tool.called` to its outcome. A filled
   square is a return, a cross is a raise, and a hollow square on a dashed bar is a
   cancellation. A call with no outcome is a dashed bar to the end of the ledger. A tool
-  listed in the header's `effects` is labelled `[body replaced by one write]`.
+  listed in the header's `effects` is labelled `[body replaced by one write]` when
+  `replaces_body` is true (or absent), `[write stand-in on target]` when `target` is set,
+  or `[write before tool body]` when `replaces_body` is false without a target.
 - **backend writes**: one bar per write from `effect.requested` to its outcome. A filled
   diamond is a commit, a hollow diamond is a deduplication, and a cross is a failure. A
   write with no outcome is a dashed bar to the end of the ledger. `effect.timed_out` is

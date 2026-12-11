@@ -17,6 +17,11 @@ from .escape_hints import socket_escape
 _ALLOW_LIVE_SOCKETS = contextvars.ContextVar[bool]("allow_live_sockets", default=False)
 
 
+def live_sockets_allowed() -> bool:
+    """Whether live outbound sockets are permitted in the current context (e.g. ``record``)."""
+    return _ALLOW_LIVE_SOCKETS.get()
+
+
 @contextlib.contextmanager
 def allow_live_sockets() -> Iterator[None]:
     token = _ALLOW_LIVE_SOCKETS.set(True)
@@ -42,9 +47,7 @@ def _is_local_or_ip(host: Any, *, loopback_only: bool = False) -> bool:
 @contextlib.contextmanager
 def sockets_guarded(on_violation: Callable[[str], None]) -> Iterator[None]:
     def check(sock: socket.socket, address: Any) -> None:
-        if _ALLOW_LIVE_SOCKETS.get() or (
-            hasattr(socket, "AF_UNIX") and sock.family == socket.AF_UNIX
-        ):
+        if _ALLOW_LIVE_SOCKETS.get():
             return
         target = (
             f"{address[0]}:{address[1]}"

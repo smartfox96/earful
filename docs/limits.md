@@ -137,8 +137,17 @@ placing turns relative to a prefix run:
   ([`compatibility.md`](compatibility.md#the-options-earful-models-on-livekit)). A rule
   cannot see the request's `tool_choice`: give the context of such a request a rule that
   answers without a call.
-- On LiveKit a tool whose calls cannot be recorded, such as one inside a toolset, makes
-  the run invalid.
+- On LiveKit, plain in-process `Toolset`s (such as `EndCallTool`) are witnessed, while
+  `MCPToolset` and remote/dynamic `AsyncToolset`s are refused by name. Unwitnessed tools
+  make the run invalid or unobservable.
+- Unsupported runtime options and topologies are refused before running: on LiveKit,
+  `turn_detection="manual"`, `mcp_servers`, `tool_handling`, `expressive`,
+  `use_tts_aligned_transcript`, `ivr_detection`, `RunContext.update()`, non-default
+  `on_duplicate`, and mid-run cascade <-> realtime mode switches; on Pipecat,
+  `ExternalUserTurnStrategies`, `EagerUserTurnStopStrategy`,
+  `ClassifierUserTurnStopStrategy`, `LLMSummarizeContextFrame`, unsupported LLM
+  `settings.extensions`, custom `Pipeline` subclasses with internal workers, multiple
+  realtime services or secondary LLMs/TTSs, and multi-worker `WorkerRunner` topologies.
 - Context items rewritten or injected by application code without a matching
   `ContextPolicy` setting or `mark_context` / `context_op` mark are flagged as
   `undeclared-context-transform` by M1 and M2.
@@ -153,10 +162,10 @@ it is unobservable, and it fails an assertion and a search unless `allow` names 
 
 | Contract | Evidence lost when |
 | --- | --- |
-| [A1](contracts.md#a1-retired-intent) | The intent's tool was called after the retirement and nothing reached the backend for the intent |
-| [A2](contracts.md#a2-one-logical-effect) | A tool for the intent was called and nothing reached the backend for the intent, or application work remained running at the end (`work-pending`) |
-| [A3](contracts.md#a3-truthful-confirmation) | The start of the claim's first word cannot be derived, or nothing reached the backend for the intent |
-| [M1](contracts.md#m1-played-vs-remembered) | The final history was read before the playout finished, no context lines up with what was said, a handoff intervened under `handoff="inherit"`, or uncorrelated assistant messages lacked `ContextPolicy` / `mark_context` (`undeclared-context-transform`) |
+| [A1](contracts.md#a1-retired-intent) | The intent's tool was called after the retirement and nothing reached the backend for the intent (`outside-backend`), or HTTP write order could not be resolved against retirement (`http-write-order`) |
+| [A2](contracts.md#a2-one-logical-effect) | A tool for the intent was called and nothing reached the backend for the intent (`outside-backend`), or application work remained running at the end (`work-pending`) |
+| [A3](contracts.md#a3-truthful-confirmation) | The start of the claim's first word cannot be derived (`word-start-unknown`), or nothing reached the backend for the intent (`outside-backend`) |
+| [M1](contracts.md#m1-played-vs-remembered) | The final history was read before the playout finished (`history-before-playout`), a handoff intervened under `handoff="inherit"` (`handoff-context`), uncorrelated assistant messages lacked `ContextPolicy` / `mark_context` (`undeclared-context-transform`), or declared redaction erased every distinguishing word (`redacted-reply`) |
 | [M2](contracts.md#m2-turn-integrity) | For a tool call: the tool was not witnessed or ran without a call id. For its value: the result has no stable text form. Across handoffs or custom transforms: `handoff-context` or `undeclared-context-transform` |
 | [L1](contracts.md#l1-progress) | A tool the model called was not witnessed, or a handoff context could not be matched back to the turn |
 | [L2](contracts.md#l2-interruption) | Never. A speech with no reply under way or waiting to play has nothing to judge |
@@ -178,7 +187,7 @@ What the contracts leave alone:
 - Explicit lineage in `earful.ledger/2` resolves utterances and remembered messages
   directly without searching candidate readings; intentional transforms that strip lineage
   require `ContextPolicy` or `mark_context`
-  ([`contracts.md`](contracts.md#25-when-the-ledger-allows-more-than-one-reading)).
+  ([`contracts.md`](contracts.md#25-utterance-lineage)).
 - L2 computes the interruption point from the declared threshold. If a release counts
   speech another way, the point is wrong. The `reference_in_doubt` flag and the decision
   lag on every verdict are there to show it.

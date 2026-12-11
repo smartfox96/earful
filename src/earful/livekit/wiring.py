@@ -159,6 +159,7 @@ def session_ports(
     closed: asyncio.Future[Ended],
     on_start: Callable[[], Awaitable[None]],
     after_close_session: Callable[[], Awaitable[None]] | None = None,
+    on_disconnect: Callable[[], None] | None = None,
     rt_server: ScriptedRealtimeServer | None = None,
     memory: Memory | None = None,
     sink: Any | None = None,
@@ -180,6 +181,8 @@ def session_ports(
         session.shutdown(drain=True)
 
     async def disconnect() -> None:
+        if on_disconnect is not None:
+            on_disconnect()
         kit.microphone.close()
         await close_session(session, case, witness, context.errors, " of the hangup")
 

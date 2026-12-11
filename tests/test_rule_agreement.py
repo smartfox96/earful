@@ -472,7 +472,9 @@ def test_hangup_boundary_agreement_across_all_readers(
     assert cc_segs[0]["played"] == expected_words
     assert cc_segs[0]["audible"] == expected_audible
 
-    spoken_segs = metamorphic._spoken_segments(events)
+    from earful.core.metamorphic_oracles import _spoken_segments
+
+    spoken_segs = _spoken_segments(events)
     expected_text = " ".join(["Hello", "world", "today."][:expected_words])
     assert spoken_segs == ([expected_text] if expected_audible and expected_text else [])
 

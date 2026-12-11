@@ -14,12 +14,13 @@ except ModuleNotFoundError as exc:
 
 with _importing("pipecat-ai", _pc.__version__):
     from ..core.backend import BackendError, BackendTimeout, Effect, effect
-    from ..core.bundle import Replay
+    from ..core.bundle import Bundle, Replay
     from ..core.checker import ContractFailure
     from ..core.context_policy import ContextPolicy, context_op, mark_context
-    from ..core.crosscheck import Tolerance
+    from ..core.crosscheck import Comparison, CrossCheck, Tolerance
     from ..core.predicate import ExpectationPredicate, Predicate
     from ..core.search.coverage import Exploration
+    from ..core.search.results import Plan
     from ..core.search.runner import CaseRefused
     from ..core.temporal import Expectation, expect
     from ..scripted.case import Delay, Fault, Intent, InvalidRun
@@ -59,14 +60,17 @@ with _importing("pipecat-ai", _pc.__version__):
 __all__ = [
     "BackendError",
     "BackendTimeout",
+    "Bundle",
     "Case",
     "CaseRefused",
     "CassetteRecorder",
     "Claim",
+    "Comparison",
     "Condition",
     "Context",
     "ContextPolicy",
     "ContractFailure",
+    "CrossCheck",
     "Delay",
     "Effect",
     "Ends",
@@ -79,6 +83,7 @@ __all__ = [
     "Intent",
     "InvalidRun",
     "NoRule",
+    "Plan",
     "Policy",
     "Predicate",
     "RecordedModel",

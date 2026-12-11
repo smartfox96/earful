@@ -16,12 +16,27 @@ from .records import Spoken, map_redacted_words, plain, redact_forms
 
 # XML / SSML / LiveKit TTS markup tags (starts with a letter so '<12' math is untouched).
 _TTS_MARKUP = re.compile(r"</?[A-Za-z][A-Za-z0-9:_-]*(?:\s+[^<>]*?)?/?>")
+_NO_SPACE_BEFORE = frozenset(".,!?;:)]}\"'”’")
+
+
+def _replace_tts_tag(match: re.Match[str]) -> str:
+    text = match.string
+    before = text[match.start() - 1] if match.start() > 0 else " "
+    after = text[match.end()] if match.end() < len(text) else " "
+    if before.isspace() or after.isspace() or after in _NO_SPACE_BEFORE:
+        return ""
+    return " "
 
 
 def strip_tts_markup(text: str) -> str:
     """Remove XML/SSML/TTS markup tags while preserving surrounding words and math expressions."""
-    cleaned = _TTS_MARKUP.sub("", text)
+    cleaned = _TTS_MARKUP.sub(_replace_tts_tag, text)
     return " ".join(cleaned.split()) if cleaned != text else text
+
+
+def has_spoken_stems(text: str) -> bool:
+    """Whether ``strip_tts_markup(text)`` contains any alphanumeric word stems."""
+    return any(is_alnum(ch) for ch in strip_tts_markup(text))
 
 
 def _case_stem(token: str) -> str:
@@ -41,26 +56,79 @@ def _is_case_subsequence(part_words: list[str], raw_words: list[str]) -> bool:
     return True
 
 
+def _unsynthesized_tail(part_words: list[str], raw_words: list[str]) -> list[str]:
+    """Alphanumeric stems from ``raw_words`` remaining after matching ``part_words``."""
+    r_idx = 0
+    for w in part_words:
+        target = _case_stem(w)
+        if not target:
+            continue
+        while r_idx < len(raw_words) and _case_stem(raw_words[r_idx]) != target:
+            r_idx += 1
+        if r_idx < len(raw_words):
+            r_idx += 1
+    return [stem for r in raw_words[r_idx:] if (stem := _case_stem(r))]
+
+
 def is_tts_transformed(item: Spoken) -> bool:
     """Whether ``item.parts`` reflects a TTS text filter/markup transform of ``item.text``
     (preserving case-sensitive alphanumeric word stems while removing markup/markdown/emoji)."""
     part_words = [w for p in item.parts for w in p.words]
     raw_p = plain(item.text)
     part_p = plain(" ".join(part_words))
-    return bool(
-        raw_p
-        and part_p
-        and not raw_p.startswith(part_p)
-        and not part_p.startswith(raw_p + " ")
-        and _is_case_subsequence(part_words, item.words)
-    )
+    if not raw_p or not part_p or raw_p == part_p or part_p.startswith(raw_p + " "):
+        return False
+    raw_words = strip_tts_markup(item.text).split()
+    if not _is_case_subsequence(part_words, raw_words):
+        return False
+    if raw_p.startswith(part_p):
+        # Distinguish trailing non-alnum/markup stripping from truncated streaming TTS.
+        part_stems = [_case_stem(w) for w in part_words if _case_stem(w)]
+        raw_stems = [_case_stem(w) for w in raw_words if _case_stem(w)]
+        return part_stems == raw_stems
+    return True
 
 
 def spoken_words_of(item: Spoken) -> list[str]:
     """The word list against which ``playout.played`` is counted for ``item``."""
     if is_tts_transformed(item):
-        return [w for p in item.parts for w in p.words]
+        part_words = [w for p in item.parts for w in p.words]
+        raw_words = strip_tts_markup(item.text).split()
+        return part_words + _unsynthesized_tail(part_words, raw_words)
     return item.words
+
+
+def project_word_span(
+    raw_text: str, spoken_words: list[str], first_word: int, last_word: int
+) -> tuple[int, int]:
+    """Project an inclusive ``raw_text.split()`` word span onto ``spoken_words`` indices."""
+    raw_tokens = list(re.finditer(r"\S+", raw_text))
+    if len(raw_tokens) == len(spoken_words) and plain(" ".join(spoken_words)) == plain(raw_text):
+        return first_word, last_word
+    masked = _TTS_MARKUP.sub(lambda m: " " * len(m.group(0)), raw_text)
+    s_idx = 0
+    mapped: list[int] = []
+    for raw_idx, match in enumerate(raw_tokens):
+        sub_stems = [
+            stem
+            for tok in masked[match.start() : match.end()].split()
+            if (stem := _alnum_stem(tok))
+        ]
+        token_indices: list[int] = []
+        for stem in sub_stems:
+            while s_idx < len(spoken_words) and not _alnum_stem(spoken_words[s_idx]):
+                s_idx += 1
+            if s_idx < len(spoken_words) and _alnum_stem(spoken_words[s_idx]) == stem:
+                token_indices.append(s_idx)
+                s_idx += 1
+            elif s_idx + 1 < len(spoken_words) and _alnum_stem(spoken_words[s_idx + 1]) == stem:
+                token_indices.append(s_idx + 1)
+                s_idx += 2
+        if first_word <= raw_idx <= last_word:
+            mapped.extend(token_indices)
+    if mapped:
+        return mapped[0], mapped[-1]
+    return first_word, last_word
 
 
 def surface_forms(item: Spoken, policy: ContextPolicy) -> list[str]:
@@ -87,11 +155,14 @@ def surface_forms(item: Spoken, policy: ContextPolicy) -> list[str]:
 def _align_raw_prefix_to_spoken(
     raw_words: list[str], raw_whole: int, raw_partly: int, spoken_words: list[str]
 ) -> tuple[int, int]:
+    cleaned_prefix = strip_tts_markup(" ".join(raw_words[:raw_whole])).split()
     s_idx = 0
-    for r_tok in raw_words[:raw_whole]:
-        stem = _alnum_stem(strip_tts_markup(r_tok))
+    for r_tok in cleaned_prefix:
+        stem = _alnum_stem(r_tok)
         if not stem:
             continue
+        while s_idx < len(spoken_words) and not _alnum_stem(spoken_words[s_idx]):
+            s_idx += 1
         if s_idx < len(spoken_words) and _alnum_stem(spoken_words[s_idx]) == stem:
             s_idx += 1
         elif s_idx + 1 < len(spoken_words) and _alnum_stem(spoken_words[s_idx + 1]) == stem:
@@ -127,8 +198,10 @@ def map_remembered_words(
 
 
 __all__ = [
+    "has_spoken_stems",
     "is_tts_transformed",
     "map_remembered_words",
+    "project_word_span",
     "spoken_words_of",
     "strip_tts_markup",
     "surface_forms",

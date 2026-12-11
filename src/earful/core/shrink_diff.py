@@ -113,11 +113,15 @@ def differences(author: cases.Case, found: cases.Case) -> list[Difference]:
                 "left to the scenario's code" if to is None else f"declared as {to} us"
             )
             out.append(Difference(label, ("delay", *key), to))
+
+    def _fault_tuple(f: dict[str, Any]) -> tuple[Any, ...]:
+        return (f["of"], f["us"], f["applied"]) if "applied" in f else (f["of"], f["us"])
+
     ours_faults = {
-        (rules.fault_scope(f["of"]), f["nth"]): (f["of"], f["us"]) for f in author["faults"]
+        (rules.fault_scope(f["of"]), f["nth"]): _fault_tuple(f) for f in author["faults"]
     }
     theirs_faults = {
-        (rules.fault_scope(f["of"]), f["nth"]): (f["of"], f["us"]) for f in found["faults"]
+        (rules.fault_scope(f["of"]), f["nth"]): _fault_tuple(f) for f in found["faults"]
     }
     for fkey in sorted(ours_faults.keys() | theirs_faults.keys()):
         if ours_faults.get(fkey) != theirs_faults.get(fkey):
@@ -130,8 +134,11 @@ def differences(author: cases.Case, found: cases.Case) -> list[Difference]:
                     else f"{scope} {nth} without its fault"
                 )
             elif scope == "backend":
-                label = f"{to[0]} on backend write {nth}" + (
-                    "" if to[1] is None else f", the caller waiting {to[1]} us"
+                applied_note = f", applied={to[2]}" if len(to) > 2 else ""
+                label = (
+                    f"{to[0]} on backend write {nth}"
+                    + ("" if to[1] is None else f", the caller waiting {to[1]} us")
+                    + applied_note
                 )
             else:
                 label = f"{to[0]} #{nth}" + ("" if to[1] is None else f" ({to[1]} us)")
@@ -163,15 +170,22 @@ def applied(author: cases.Case, chosen: Sequence[Difference]) -> cases.Case:
     """``author`` with only the ``chosen`` differences. The result may not be a valid case."""
     out = copy.deepcopy(author)
     drafts: list[dict[str, Any] | None] = [
-        {**s, "length": s["end_us"] - s["start_us"]} for s in out["speeches"]
+        {**s, "length": s["end_us"] - s["start_us"], "_orig_idx": i}
+        for i, s in enumerate(out["speeches"])
     ]
     added: list[dict[str, Any]] = []
     delays = {(d["of"], d["nth"]): d["us"] for d in out["delays"]}
-    faults = {(rules.fault_scope(f["of"]), f["nth"]): (f["of"], f["us"]) for f in out["faults"]}
+    faults: dict[tuple[str, int], tuple[Any, ...]] = {
+        (rules.fault_scope(f["of"]), f["nth"]): (
+            (f["of"], f["us"], f["applied"]) if "applied" in f else (f["of"], f["us"])
+        )
+        for f in out["faults"]
+    }
+    touched_faults: set[tuple[str, int]] = set()
     for difference in chosen:
         target, to = difference.target, difference.value
         if target[0] == "added":
-            added.append(copy.deepcopy(to))
+            added.append({**copy.deepcopy(to), "_orig_idx": None})
         elif target[0] == "speech" and target[2] == "dropped":
             drafts[target[1]] = None
         elif target[0] == "speech":
@@ -184,6 +198,7 @@ def applied(author: cases.Case, chosen: Sequence[Difference]) -> cases.Case:
             delays.pop(target[1:], None) if to is None else delays.__setitem__(target[1:], to)
         elif target[0] == "fault":
             fkey = (target[1], target[2]) if len(target) == 3 else ("backend", target[1])
+            touched_faults.add(fkey)
             faults.pop(fkey, None) if to is None else faults.__setitem__(fkey, tuple(to))
         elif target[0] == "setting":
             out["settings"].pop(target[1], None) if to is None else out["settings"].__setitem__(
@@ -195,15 +210,44 @@ def applied(author: cases.Case, chosen: Sequence[Difference]) -> cases.Case:
             )
         elif target[0] == "seed":
             out["seed"] = to
-    speeches = list(added)
+    tagged_speeches: list[tuple[int | None, dict[str, Any]]] = [
+        (sp.pop("_orig_idx"), sp) for sp in added
+    ]
     for draft in drafts:
         if draft is not None:
+            orig_idx = draft.pop("_orig_idx")
             length = draft.pop("length")
-            speeches.append({**draft, "end_us": draft["start_us"] + length})
-    out["speeches"] = sorted(speeches, key=lambda s: s["start_us"])
+            tagged_speeches.append((orig_idx, {**draft, "end_us": draft["start_us"] + length}))
+    tagged_speeches.sort(key=lambda pair: pair[1]["start_us"])
+    out["speeches"] = [sp for _orig, sp in tagged_speeches]
+    old_to_new_nth = {
+        orig_idx + 1: new_idx + 1
+        for new_idx, (orig_idx, _sp) in enumerate(tagged_speeches)
+        if orig_idx is not None
+    }
+    renumbered: dict[tuple[str, int], tuple[Any, ...]] = {}
+    for fkey, spec in faults.items():
+        scope, nth = fkey
+        if fkey not in touched_faults and spec[0] in cases.SPEECH_FAULT_KINDS:
+            new_nth = old_to_new_nth.get(nth)
+            if new_nth is None:
+                continue
+            target_key = (scope, new_nth)
+            if target_key not in touched_faults:
+                renumbered[target_key] = spec
+        else:
+            renumbered[fkey] = spec
     out["delays"] = [{"of": of, "nth": nth, "us": us} for (of, nth), us in sorted(delays.items())]
     out["faults"] = sorted(
-        ({"of": of, "nth": nth, "us": us} for (_scope, nth), (of, us) in faults.items()),
+        (
+            {
+                "of": spec[0],
+                "nth": nth,
+                "us": spec[1],
+                **({"applied": spec[2]} if len(spec) > 2 else {}),
+            }
+            for (_scope, nth), spec in renumbered.items()
+        ),
         key=lambda f: (f["of"], f["nth"]),
     )
     return out

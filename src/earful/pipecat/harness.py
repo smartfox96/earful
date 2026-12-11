@@ -2,15 +2,26 @@
 
 from __future__ import annotations
 
+import platform
+
 import pipecat
 
-from ..scripted.kernel.run import run
+from ..scripted.clock import patch_report
+from ..scripted.kernel.run import RunContext, run
 from ..scripted.releases import framework_info
-from ..scripted.result import RunResult
+from ..scripted.result import RunResult as ScriptedResult
 from ..scripted.turns import resolve_turns
-from .case import Case
+from .case import Case, RunResult
 from .clock import wait_for_of_python_3_12
 from .ports import build
+
+
+def versions() -> dict[str, str]:
+    return {
+        "pipecat-ai": pipecat.__version__,
+        "python": platform.python_version(),
+        "platform": f"{platform.system()}-{platform.machine()}",
+    }
 
 
 def validate(case: Case, seed: int) -> None:
@@ -22,11 +33,16 @@ def validate(case: Case, seed: int) -> None:
         raise ValueError("pass either bot or entrypoint, not both")
     if case.bot is None and case.entrypoint is None:
         raise ValueError("Case requires either bot=... or entrypoint=...")
-    if case.bot is not None and not callable(case.bot):
-        raise ValueError(
-            "bot is a function that is handed the model service and returns the context; "
-            f"got an object of {type(case.bot).__name__}"
-        )
+    if case.bot is not None:
+        if not callable(case.bot):
+            raise ValueError(
+                "bot is a function that is handed the model service and returns the context; "
+                f"got an object of {type(case.bot).__name__}"
+            )
+        if case.runner_args_body:
+            raise ValueError("pass runner_args_body with entrypoint, not with bot")
+        if case.session_id != "earful-session":
+            raise ValueError("pass session_id with entrypoint, not with bot")
     if case.entrypoint is not None:
         if not (callable(case.entrypoint) or isinstance(case.entrypoint, str)):
             raise ValueError(
@@ -38,6 +54,22 @@ def validate(case: Case, seed: int) -> None:
     from .scenario import INLINE, describe
 
     describe(case, INLINE, seed)
+
+
+def _result(result: ScriptedResult, context: RunContext) -> RunResult:
+    return RunResult(
+        case=result.case,
+        seed=result.seed,
+        ledger=result.ledger,
+        hash=result.hash,
+        versions=versions(),
+        clock=patch_report(),
+        stamp_errors=context.stamp_errors,
+        executor_calls=context.executor_calls,
+        harness_errors=result.harness_errors,
+        framework_warnings=context.warnings,
+        invalid=result.invalid,
+    )
 
 
 def run_case(
@@ -55,8 +87,8 @@ def run_case(
             framework=framework_info("pipecat-ai", pipecat.__version__),
             validate=validate,
             build=build,
-            result_of=lambda result, _: result,
+            result_of=_result,
         )
 
 
-__all__ = ["Case", "RunResult", "run_case"]
+__all__ = ["Case", "RunResult", "run_case", "versions"]

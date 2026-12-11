@@ -130,65 +130,80 @@ class Registrations:
 @contextmanager
 def tap_llm_registrations(*ignored: LLMService) -> Iterator[Registrations]:
     tap = Registrations()
-
-    def registration(method: Callable[..., Any], *, direct: bool) -> Callable[..., Any]:
-        @wraps(method)
-        def record(service: LLMService, *args: Any, **kwargs: Any) -> None:
-            if service in ignored:
-                method(service, *args, **kwargs)
-                return
-            # Capture positional and keyword spellings of the two public signatures.
-            if direct:
-                handler = args[0] if args else kwargs.pop("handler")
-                name = DirectFunctionWrapper(handler).name
-            else:
-                name = args[0] if args else kwargs.pop("function_name")
-                handler = args[1] if len(args) > 1 else kwargs.pop("handler")
-            tools = tap.tools(service, None)
-            listener = tap.listeners.get(service)
-            original = handler
-            if listener is not None and name not in builtin_tool_names(service):
-                handler = listener[0](handler, direct=direct)
-            if direct:
-                method(service, handler, **kwargs)
-            else:
-                method(service, name, handler, **kwargs)
-            # During context sync, Pipecat may register a schema handler that
-            # already carries the witness. That handler belongs to the tool set.
-            if listener is None or handler is not original:
-                tools[name] = _Registration(name, original, direct, kwargs)
-                tap.records[service] = tools
-                if listener is not None:
-                    listener[1]()
-
-        return record
-
-    def removal(method: Callable[..., Any], *, direct: bool) -> Callable[..., Any]:
-        @wraps(method)
-        def remove(service: LLMService, argument: Any = None, **kwargs: Any) -> None:
-            if kwargs:
-                argument = kwargs["handler" if direct else "function_name"]
-            if service in ignored:
-                method(service, argument)
-                return
-            tools = tap.tools(service, None)
-            method(service, argument)
-            name = DirectFunctionWrapper(argument).name if direct else argument
-            tools.pop(name, None)
-            tap.records[service] = tools
-            if listener := tap.listeners.get(service):
-                listener[1]()
-
-        return remove
-
-    original_init = LLMService.__init__
-
-    @wraps(original_init)
-    def initialize(service: LLMService, *args: Any, **kwargs: Any) -> None:
-        tap.records[service] = {}
-        original_init(service, *args, **kwargs)
+    created_here: set[int] = set()
+    protected: set[int] = set()
 
     with ExitStack() as stack:
+
+        def _protect_external(service: LLMService) -> None:
+            sid = id(service)
+            if sid in created_here or sid in protected:
+                return
+            funcs = vars(service).get("_functions")
+            if isinstance(funcs, dict):
+                protected.add(sid)
+                stack.enter_context(patches.attribute(service, "_functions", dict(funcs)))
+
+        def registration(method: Callable[..., Any], *, direct: bool) -> Callable[..., Any]:
+            @wraps(method)
+            def record(service: LLMService, *args: Any, **kwargs: Any) -> None:
+                if service in ignored:
+                    method(service, *args, **kwargs)
+                    return
+                _protect_external(service)
+                # Capture positional and keyword spellings of the two public signatures.
+                if direct:
+                    handler = args[0] if args else kwargs.pop("handler")
+                    name = DirectFunctionWrapper(handler).name
+                else:
+                    name = args[0] if args else kwargs.pop("function_name")
+                    handler = args[1] if len(args) > 1 else kwargs.pop("handler")
+                tools = tap.tools(service, None)
+                listener = tap.listeners.get(service)
+                original = handler
+                if listener is not None and name not in builtin_tool_names(service):
+                    handler = listener[0](handler, direct=direct)
+                if direct:
+                    method(service, handler, **kwargs)
+                else:
+                    method(service, name, handler, **kwargs)
+                # During context sync, Pipecat may register a schema handler that
+                # already carries the witness. That handler belongs to the tool set.
+                if listener is None or handler is not original:
+                    tools[name] = _Registration(name, original, direct, kwargs)
+                    tap.records[service] = tools
+                    if listener is not None:
+                        listener[1]()
+
+            return record
+
+        def removal(method: Callable[..., Any], *, direct: bool) -> Callable[..., Any]:
+            @wraps(method)
+            def remove(service: LLMService, argument: Any = None, **kwargs: Any) -> None:
+                if kwargs:
+                    argument = kwargs["handler" if direct else "function_name"]
+                if service in ignored:
+                    method(service, argument)
+                    return
+                _protect_external(service)
+                tools = tap.tools(service, None)
+                method(service, argument)
+                name = DirectFunctionWrapper(argument).name if direct else argument
+                tools.pop(name, None)
+                tap.records[service] = tools
+                if listener := tap.listeners.get(service):
+                    listener[1]()
+
+            return remove
+
+        original_init = LLMService.__init__
+
+        @wraps(original_init)
+        def initialize(service: LLMService, *args: Any, **kwargs: Any) -> None:
+            created_here.add(id(service))
+            tap.records[service] = {}
+            original_init(service, *args, **kwargs)
+
         stack.enter_context(patches.attribute(LLMService, "__init__", initialize))
         for name, make in (
             ("register_function", registration),

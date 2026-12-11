@@ -30,6 +30,10 @@ TARGETS = [
     *(p for p in sorted((CORE / "checker").glob("*.py")) if p.name != "contracts.py"),
 ]
 TESTS = [
+    "tests/test_pre_101_core.py",
+    "tests/test_single_slips_core.py",
+    "tests/test_fault_targeting_and_al.py",
+    "tests/test_rule_agreement.py",
     "tests/test_checker.py",
     "tests/test_temporal_and_policies.py",
     "tests/test_hardening_core.py",

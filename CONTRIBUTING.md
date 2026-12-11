@@ -105,6 +105,7 @@ macOS and the other Pythons run in the full tier.
 | `compat/lk-*.lock.txt` | its release |
 | `compat/pc-*.lock.txt` | pipecat |
 | `src/earful/pipecat/**` | pipecat |
+| `examples/conftest.py` | core |
 | `examples/pipecat_booking/**` | pipecat |
 | `examples/pipecat_qa/**` | pipecat |
 | `tests/golden/pc-*` | pipecat |
@@ -120,6 +121,10 @@ macOS and the other Pythons run in the full tier.
 | `src/earful/core/html/**` | report |
 | `src/earful/core/checker/**` | checker |
 | `src/earful/core/outcome.py` | checker |
+| `tests/test_pre_101_core.py` | checker |
+| `tests/test_single_slips_core.py` | checker |
+| `tests/test_fault_targeting_and_al.py` | checker |
+| `tests/test_rule_agreement.py` | checker |
 | `tests/test_checker.py` | checker |
 | `tests/test_temporal_and_policies.py` | checker |
 | `tests/test_hardening_core.py` | checker |

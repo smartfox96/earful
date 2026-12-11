@@ -193,13 +193,27 @@ def _bundle(manifest: dict[str, Any], digest: str) -> str:
         steps = "".join(f"<li>{_e(step)}</li>" for step in _list(reduction, "steps"))
         differences = _list(reduction, "differences")
         differs = (
-            "".join(f"<li>{_e(_one_line(_json(d)))}</li>" for d in differences)
+            "".join(
+                f"<li>{_e(_one_line(d if isinstance(d, str) else _json(d)))}</li>"
+                for d in differences
+            )
             or "<li>none: the author's scenario fails as written, or none was given</li>"
         )
         out.append(
             f"<p><b>Reduction.</b> {_e(reduction.get('runs', '?'))} runs. {complete}</p>"
             f"<ul>{steps}</ul><p>Differences from the author's scenario:</p><ul>{differs}</ul>"
         )
+    min_targets = _list(_dict(manifest, "minimal"), "fault_targets")
+    orig_targets = _list(_dict(manifest, "original"), "fault_targets")
+    targets = min_targets or orig_targets
+    if targets:
+        changed_note = (
+            " (fault targets changed during reduction)"
+            if reduction.get("fault_targets_changed") is True
+            else ""
+        )
+        target_items = "".join(f"<li>{_e(t)}</li>" for t in targets)
+        out.append(f"<p><b>Fault targets{changed_note}.</b></p><ul>{target_items}</ul>")
     windows = _list(manifest, "windows")
     if windows:
         out.append(
@@ -379,11 +393,20 @@ def _verdicts(run: _Run, report: Report | None, selections: _Selections) -> str:
     return "".join(out)
 
 
+_MAX_PRE_CHARS = 32_768
+
+
 def _table(run: _Run, selections: _Selections, timeline: _Timeline) -> str:
     rows = []
     for ev in run.evs:
         data = _json(ev.raw.get("data")) if isinstance(ev.raw, dict) else _json(ev.raw)
-        if _cells(data) > 150:
+        if len(data) > _MAX_PRE_CHARS:
+            body = f"{data[:_MAX_PRE_CHARS]}\n... [truncated; {len(data)} chars total]"
+            shown = (
+                f"<details><summary><code>{_e(_clip(data, 140))}</code></summary>"
+                f"<pre>{_e(body)}</pre></details>"
+            )
+        elif _cells(data) > 150:
             shown = (
                 f"<details><summary><code>{_e(_clip(data, 140))}</code></summary>"
                 f"<pre>{_e(data)}</pre></details>"

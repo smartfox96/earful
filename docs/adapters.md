@@ -71,7 +71,7 @@ returns the result. The LiveKit harness adds its clock and warning diagnostics.
   inside an in-memory environment (`VirtualJobContext` / `VirtualRoom` on LiveKit,
   `VirtualTransport` / `FakeRunnerArguments` on Pipecat), substituting STT, LLM, TTS, VAD,
   turn detectors and realtime speech-to-speech services (`realtime.py`, backed by
-  `earful.scripted.realtime.ScriptedRealtimeServer`) in place and listing substituted roles
+  `earful.scripted.parties.realtime.ScriptedRealtimeServer`) in place and listing substituted roles
   in `run.start`'s `scenario.substituted`.
 - Put each read of private framework state, release-specific import and attribute
   fallback behind a named operation in `seams/`. Exercise it on every supported

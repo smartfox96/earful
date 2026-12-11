@@ -6,11 +6,11 @@ from collections.abc import Callable, Iterable
 
 from . import case as cases
 from .checker import FAIL, PASS, check
-from .metamorphic import noise_diverges, retry_diverges
-from .predicate import Predicate
+from .metamorphic import noise_diverges, retry_diverges, valid_noise_variant
+from .predicate import Predicate, failures
 from .reduce import Reduced, reduce_case
 from .search import CaseRefused, Event, Outcome, Run, Runner, judged
-from .unicode import has_transcript
+from .temporal import Expectation
 
 
 def divergence(relation: str) -> Callable[[list[Event], list[Event]], list[str]]:
@@ -28,14 +28,16 @@ def reduce_variant(
     noise = relation == "noise-invariance"
 
     def holds(candidate: cases.Case) -> bool:
-        if noise and not any(not has_transcript(s["transcript"]) for s in candidate["speeches"]):
+        if noise and not valid_noise_variant(candidate, baseline):
+            return False
+        if not noise and not candidate["faults"]:
             return False
         events = runner.ledger(candidate)
         if events is None:
             return False
         return bool(diverges(baseline, events))
 
-    return reduce_case(case, holds, author=author, max_runs=max_runs, drop_speeches=not noise)
+    return reduce_case(case, holds, author=author, max_runs=max_runs, drop_speeches=False)
 
 
 def framework_of(events: list[Event]) -> dict[str, str]:
@@ -76,6 +78,53 @@ def replay_pair(
         else:
             variant.outcomes[predicate.contract] = PASS
     return variant, base.hash or "", framework, unapplied
+
+
+def verify_confirmed_capture(
+    found_events: list[Event],
+    minimal_events: list[Event],
+    predicate: Predicate,
+    *,
+    relation: bool,
+    exp: Expectation | None,
+    not_kept: str,
+) -> None:
+    """Ensure fresh-process confirmation produced valid, reproducing original and minimal runs."""
+    minimal_report = check(minimal_events)
+    if not minimal_report.valid:
+        raise ValueError(f"the reduced case was not valid evidence in a fresh process; {not_kept}")
+    if not relation and exp is None:
+        if predicate not in failures(minimal_report):
+            raise ValueError(
+                f"the reduced case did not break {predicate} in a fresh process; {not_kept}"
+            )
+        if predicate not in failures(check(found_events)):
+            raise ValueError(
+                f"the case as found did not break {predicate} in a fresh process; {not_kept}"
+            )
+    elif exp is not None and exp.evaluate(found_events).outcome != FAIL:
+        raise ValueError(
+            f"the case as found did not break {predicate} in a fresh process; {not_kept}"
+        )
+
+
+def check_standard_bundle(
+    minimal_path: str,
+    manifest_contracts: str,
+    contracts_version: str,
+    events: list[Event],
+    predicate: Predicate,
+) -> None:
+    """Verify a standard contract bundle's minimal ledger breaks its named predicate."""
+    report = check(events)
+    if predicate not in failures(report):
+        under = f"under {contracts_version}"
+        if manifest_contracts != contracts_version:
+            under += f", and the bundle was kept under {manifest_contracts}"
+        raise ValueError(
+            f"{minimal_path} does not break {predicate} {under}: the "
+            "bundle does not show the failure it names"
+        )
 
 
 def parse_relations(spec: bool | str | Iterable[str]) -> tuple[str, ...]:

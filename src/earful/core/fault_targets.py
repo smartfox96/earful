@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import case as cases
+from .unicode import has_transcript
 
 Event = dict[str, Any]
 
@@ -83,7 +84,7 @@ def fault_targets(events: list[Event]) -> tuple[str, ...]:
                 at = inj["t_us"] if inj is not None else req["t_us"]
                 out.append(
                     f"{of} {nth}: HTTP request {nth} "
-                    f"({rd.get('method', '')} {rd.get('path', '')}{intent_part}) at {at} us"
+                    f"({rd.get('method', '')} {rd.get('url', '')}{intent_part}) at {at} us"
                 )
             else:
                 assert inj is not None
@@ -102,7 +103,11 @@ def fault_targets(events: list[Event]) -> tuple[str, ...]:
                 idx = nth - 1
                 if 0 <= idx < len(speeches):
                     text = speeches[idx].get("transcript", "")
-                    what = f"speech {idx} ({_preview(text)!r})" if text else f"speech {idx} (noise)"
+                    what = (
+                        f"speech {idx} ({_preview(text)!r})"
+                        if has_transcript(text)
+                        else f"speech {idx} (noise)"
+                    )
                 else:
                     what = f"turn {nth}"
                 out.append(f"{of} {nth}: {what} at {inj['t_us']} us")

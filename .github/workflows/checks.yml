@@ -165,7 +165,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.livekit != '[]'
     runs-on: ${{ matrix.cell.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -230,7 +230,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.pipecat != '[]'
     runs-on: ${{ matrix.cell.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -321,7 +321,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.breaks != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -337,7 +337,7 @@ jobs:
           SINCE: ${{ needs.scope.outputs.since }}
         run: >-
           .venvs/lint/bin/python scripts/mutate.py --control ${SINCE:+--since "$SINCE"}
-          --json mutation-control.json
+          --timeout 600 --json mutation-control.json
 
   breaks:
     name: breaks ${{ matrix.part.part }}/${{ matrix.part.of }}

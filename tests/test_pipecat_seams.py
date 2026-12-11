@@ -496,3 +496,85 @@ async def test_ensure_fresh_loop_rejects_service_bound_to_prior_loop():
     stale = SimpleNamespace(q=SimpleNamespace(_loop=object()))
     with pytest.raises(CaseRefused, match="reused across runs"):
         seams.ensure_fresh_loop(stale)
+
+
+@pytest.mark.asyncio
+async def test_pre_101_pipecat_seams():
+    from types import SimpleNamespace
+
+    from pipecat.audio.vad.vad_analyzer import VADAnalyzer, VADParams
+    from pipecat.runner import utils as runner_utils
+
+    assert seams.client_id({"pc_id": "pc-9"}, "fallback") == "pc-9"
+    assert seams.client_id(SimpleNamespace(pc_id="pc-8"), "fallback") == "pc-8"
+
+    runner = WorkerRunner(handle_sigint=True, handle_sigterm=True)
+    seams.disable_runner_signals(runner)
+    assert runner._handle_sigint is False
+    assert runner._handle_sigterm is False
+
+    async def _fake_ct(_args, _params):
+        return "virtual-transport"
+
+    def _entry():
+        return runner_utils.create_transport
+
+    with seams.patch_create_transport(_entry, _fake_ct):
+        assert runner_utils.create_transport is _fake_ct
+
+    class _DummyVAD(VADAnalyzer):
+        def num_frames_required(self) -> int:
+            return 1
+
+        def voice_confidence(self, buffer: bytes) -> float:
+            return 0.0
+
+    vad = _DummyVAD(params=VADParams(start_secs=0.25, stop_secs=0.65))
+    found = seams.extract_transport_vad(
+        {"webrtc": lambda: SimpleNamespace(vad_analyzer=vad, turn_analyzer=None)}
+    )
+    assert found[:3] == (vad, 0.25, 0.65)
+
+    obj = BaseObject()
+    seams.register_transport_event(obj, "on_client_ready", sync=True)
+    called: list[str] = []
+
+    @obj.event_handler("on_client_ready")
+    async def _ready_no_arg(_o):
+        called.append("one")
+
+    @obj.event_handler("on_client_ready")
+    async def _ready_with_arg(_o, client):
+        called.append(f"two:{client}")
+
+    await seams.call_event_adaptive(obj, "on_client_ready", "c1")
+    assert called == ["one", "two:c1"]
+
+    user = LLMContextAggregatorPair(LLMContext()).user()
+    assert seams.stop_mode(user) in ("all", "first")
+    seams.set_stop_timeout(user, 2.5)
+    assert seams.aggregator_params(user).user_turn_stop_timeout == 2.5
+
+    from pipecat.services.openai.realtime.events import SessionProperties
+
+    rt_audio = OpenAIRealtimeLLMService(api_key="sk-test")
+    assert seams.realtime_outputs_text_only(rt_audio) is False
+    rt_text = OpenAIRealtimeLLMService(
+        api_key="sk-test",
+        settings=OpenAIRealtimeLLMService.Settings(
+            session_properties=SessionProperties(output_modalities=["text"])
+        ),
+    )
+    assert seams.realtime_outputs_text_only(rt_text) is True
+
+    svc = LLMService()
+    missing: list[str] = []
+    seams.wrap_missing_function_handler(svc, missing.append)
+
+    async def _cb(_res, *, properties=None):
+        _ = properties
+
+    await svc._missing_function_call_handler(
+        SimpleNamespace(function_name="nope", tool_call_id="call-42", result_callback=_cb)
+    )
+    assert missing == ["call-42"]

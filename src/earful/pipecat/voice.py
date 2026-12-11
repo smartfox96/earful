@@ -103,6 +103,10 @@ class StampedTTS(TTSService):
         self._word_timestamps = True
         seams.give_word_times(self)
 
+    def set_replies(self, replies: Replies) -> None:
+        """Bind reply part tracking to ``replies`` (e.g. a realtime server's replies)."""
+        self._replies = replies
+
     def spoken_for(self, context_id: str | None) -> tuple[int | None, int | None]:
         """The model call, or the direct utterance, a voice context speaks."""
         if context_id is None:

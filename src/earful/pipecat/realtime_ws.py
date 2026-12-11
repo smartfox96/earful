@@ -25,9 +25,12 @@ def _wire_tool_specs(raw_tools: Any) -> dict[str, ToolSpec] | None:
     specs: dict[str, ToolSpec] = {}
     for entry in raw_tools:
         if isinstance(entry, dict) and entry.get("type") == "function":
-            name = entry.get("name")
+            fn = entry.get("function", entry)
+            if not isinstance(fn, dict):
+                continue
+            name = fn.get("name")
             if isinstance(name, str):
-                params = entry.get("parameters")
+                params = fn.get("parameters")
                 props = params.get("properties") if isinstance(params, dict) else None
                 req = params.get("required") if isinstance(params, dict) else ()
                 specs[name] = ToolSpec(
@@ -66,6 +69,7 @@ class _InMemoryRealtimeWebSocket:
         self._response_task: asyncio.Task[None] | None = None
         self._active_response_id: str | None = None
         self._active_output_items: list[dict[str, Any]] = []
+        self._items_by_id: dict[str, dict[str, Any]] = {}
         self._output_modalities: list[str] = ["audio"]
         self._session_tools: list[dict[str, Any]] | None = None
         self._session_tool_choice: Any = None
@@ -87,13 +91,21 @@ class _InMemoryRealtimeWebSocket:
                 str(resp_obj.get("id", "")) if isinstance(resp_obj, dict) else None
             )
             self._active_output_items = []
-        elif ptype == "conversation.item.added":
+        elif ptype in ("conversation.item.added", "conversation.item.done"):
             item = payload.get("item")
             if isinstance(item, dict):
-                if item.get("role") == "assistant" or item.get("type") == "function_call":
-                    self._active_output_items.append(dict(item))
-                if self._on_function_call is not None and item.get("type") == "function_call":
-                    self._on_function_call(str(item.get("call_id", "")), str(item.get("name", "")))
+                item_id = item.get("id")
+                if isinstance(item_id, str) and item_id:
+                    self._items_by_id[item_id] = dict(item)
+                if ptype == "conversation.item.added":
+                    if self._active_response_id is not None and (
+                        item.get("role") == "assistant" or item.get("type") == "function_call"
+                    ):
+                        self._active_output_items.append(dict(item))
+                    if self._on_function_call is not None and item.get("type") == "function_call":
+                        self._on_function_call(
+                            str(item.get("call_id", "")), str(item.get("name", ""))
+                        )
         elif ptype == "response.done":
             self._active_response_id = None
             self._active_output_items = []
@@ -237,8 +249,13 @@ class _InMemoryRealtimeWebSocket:
         elif kind == "conversation.item.create":
             item = msg.get("item")
             if isinstance(item, dict):
+                created = dict(item)
+                if not created.get("id"):
+                    created["id"] = f"rt_client_{len(self._items_by_id) + 1}"
+                created.setdefault("object", "realtime.item")
+                created.setdefault("status", "completed")
                 entry = openai_item_to_ledger(
-                    item,
+                    created,
                     self._server.history.raw_items,
                     self._server.history.user_speech_by_id,
                     failed_call_ids=(
@@ -246,6 +263,55 @@ class _InMemoryRealtimeWebSocket:
                     ),
                 )
                 self._server.upsert_external_item(entry)
+                self.push_server_event(
+                    {
+                        "event_id": self._server.next_event_id(),
+                        "type": "conversation.item.added",
+                        "item": created,
+                    }
+                )
+                self.push_server_event(
+                    {
+                        "event_id": self._server.next_event_id(),
+                        "type": "conversation.item.done",
+                        "item": created,
+                    }
+                )
+        elif kind == "conversation.item.retrieve":
+            item_id = str(msg.get("item_id", ""))
+            found_item = self._items_by_id.get(item_id)
+            if found_item is not None:
+                self.push_server_event(
+                    {
+                        "event_id": self._server.next_event_id(),
+                        "type": "conversation.item.retrieved",
+                        "item": dict(found_item),
+                    }
+                )
+            else:
+                self.push_server_event(
+                    {
+                        "event_id": self._server.next_event_id(),
+                        "type": "error",
+                        "error": {
+                            "type": "invalid_request_error",
+                            "code": "item_retrieve_invalid_item_id",
+                            "message": f"Item {item_id!r} not found",
+                            "event_id": msg.get("event_id") or f"rci_{item_id}",
+                        },
+                    }
+                )
+        elif kind == "conversation.item.delete":
+            item_id = str(msg.get("item_id", ""))
+            self._items_by_id.pop(item_id, None)
+            self._server.history.sync_items([], removed_ids={item_id})
+            self.push_server_event(
+                {
+                    "event_id": self._server.next_event_id(),
+                    "type": "conversation.item.deleted",
+                    "item_id": item_id,
+                }
+            )
         elif kind == "conversation.item.truncate":
             item_id = str(msg.get("item_id", ""))
             audio_end_ms = int(msg.get("audio_end_ms", 0))
