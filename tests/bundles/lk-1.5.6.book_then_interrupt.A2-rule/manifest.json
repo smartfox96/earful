@@ -1,10 +1,10 @@
 {
   "clock": "virtual",
   "environment": {
-    "earful": "1.0.0",
+    "earful": "1.0.1",
     "livekit": "1.1.5",
     "livekit-agents": "1.5.6",
-    "packages": "9e8876586bc903c11aa11ef04d4c3f9eb3fb7b0a5255314e11c41b205457e198",
+    "packages": "d9a493d8aa72bdce10fcb443f8247cd51ea5f85ebd96ff2f73653005c4aebc1c",
     "platform": "Darwin-arm64",
     "python": "3.13.12"
   },
@@ -24,7 +24,7 @@
     "findings": [
       "2 durable effects for 'book-table-1'; the scenario authorized 1"
     ],
-    "hash": "9940ba6d7f923ada846e091cca23c412397421b0cc1533caa9fcccc909fb3f11",
+    "hash": "333cc1991db57d1055dc50b2c492e45610d6c1ef7d45dcf1d341419478d596b0",
     "speeches": 2
   },
   "original": {
@@ -34,7 +34,7 @@
     "findings": [
       "2 durable effects for 'book-table-1'; the scenario authorized 1"
     ],
-    "hash": "e8fdcabacd98a28e822b3bb7099a51099154a593523b1614dfe6876f13479579",
+    "hash": "3133e101ea37702ae27b8332c1e77507bdac4c82cc4b93bd9e1caace841cae9c",
     "speeches": 2
   },
   "predicate": {
@@ -44,7 +44,7 @@
   "reduction": {
     "complete": true,
     "differences": [],
-    "runs": 76,
+    "runs": 73,
     "steps": [
       "kept 0 of 1 differences from the author's scenario"
     ]

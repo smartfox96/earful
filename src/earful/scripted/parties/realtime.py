@@ -9,8 +9,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...core.ledger import Ledger
+from ...core.semantic_vad import TurnDetectionSpec, semantic_vad_wait_us
 from ...core.timebase import to_seconds, to_us
 from ...core.unicode import has_transcript
+from ..clock import now_us
 from ..model import Claim, Policy, Replies, ToolCall
 from ..timing import WorldOrigin, sleep_until
 from ..voice import SHORTEST, StampTable
@@ -18,9 +20,9 @@ from .activity import Activity, Schedule
 from .faults import FaultPlan
 from .model import claim_spans, identified_calls, prepare_reply, reply_for
 from .realtime_history import AssistantItem, RealtimeHistory
-from .stt import Transcript, transcripts
+from .stt import transcripts
 from .user import UserSpeech, _check_speeches
-from .vad import Detection, detections
+from .vad import detections
 from .voice import Synthesis
 
 SAMPLE_RATE = 24_000
@@ -90,6 +92,7 @@ class ScriptedRealtimeServer:
         late_eou: dict[int, int] | None = None,
         vad_min_speech_us: int = 50_000,
         vad_min_silence_us: int = 500_000,
+        turn_detection: TurnDetectionSpec | None = None,
     ) -> None:
         plan = faults or FaultPlan()
         self._faults = plan
@@ -118,28 +121,29 @@ class ScriptedRealtimeServer:
         self._late_eou = dict(late_eou if late_eou is not None else plan.late_eou)
         self._vad_min_speech_us = vad_min_speech_us
         self._vad_min_silence_us = vad_min_silence_us
-
+        self._turn_detection = turn_detection
+        self._speech_segment: dict[int, int] = self._build_speech_segments()
+        self._transcribed_segs = {
+            seg
+            for i, seg in self._speech_segment.items()
+            if has_transcript(self._speeches[i].transcript)
+        }
+        self._latest_started_seg = 0
+        self._seg_ended: set[int] = set()
+        self._seg_has_final: set[int] = set()
+        self._seg_triggered: set[int] = set()
         self.table = StampTable(sample_rate=sample_rate)
         self.activity = Activity()
-        last_us = max((ev.at_us for ev in self.timeline()), default=0)
-        self.schedule = _RealtimeSchedule(last_us)
+        self.schedule = _RealtimeSchedule(max((ev.at_us for ev in self.timeline()), default=0))
         if not self._speeches:
             self.schedule.finish()
         self.replies = Replies()
         self._history = RealtimeHistory(ledger)
-        self.delivered = self._history.delivered
-        self.truncations = self._history.truncations
+        self.delivered, self.truncations = self._history.delivered, self._history.truncations
         self._recorded_faults: set[tuple[str, int]] = set()
-        self._calls = 0
-        self._utterances = 0
-        self._event_seq = 0
+        self._calls = self._utterances = self._event_seq = self._reconnects = 0
         self._call_ids: set[str] = set()
         self._needs_reconnect = False
-        self._reconnects = 0
-        self._speech_segment: dict[int, int] = self._build_speech_segments()
-        self._seg_ended: set[int] = set()
-        self._seg_has_final: set[int] = set()
-        self._seg_triggered: set[int] = set()
 
     def next_utterance(self) -> int:
         """Allocate the next utterance number shared with supplied audio."""
@@ -166,28 +170,44 @@ class ScriptedRealtimeServer:
                 start_speech = None
         return mapping
 
-    def _trigger_segment(self, speech: int) -> bool:
-        seg = self._speech_segment.get(speech)
-        if seg is None:
+    def set_turn_detection(self, spec: TurnDetectionSpec | None) -> None:
+        self._turn_detection = spec
+
+    def _trigger_ready(self) -> bool:
+        latest = self._latest_started_seg
+        if latest == 0 or latest not in self._seg_ended:
             return False
-        if seg in self._seg_ended and seg in self._seg_has_final and seg not in self._seg_triggered:
-            self._seg_triggered.add(seg)
+        if any(s not in self._seg_has_final for s in self._transcribed_segs if s <= latest):
+            return False
+        untriggered = [
+            s for s in self._transcribed_segs if s <= latest and s not in self._seg_triggered
+        ]
+        if untriggered:
+            self._seg_triggered.update(untriggered)
             return True
         return False
+
+    def on_vad_start(self, speech: int) -> None:
+        """Record a server-VAD segment start so slow earlier transcripts do not speak over it."""
+        seg = self._speech_segment.get(speech)
+        if seg is not None:
+            self._latest_started_seg = max(self._latest_started_seg, seg)
 
     def on_vad_end(self, speech: int) -> bool:
         """Record a server-VAD segment end; return True when the segment should now respond."""
         seg = self._speech_segment.get(speech)
         if seg is not None:
             self._seg_ended.add(seg)
-        return self._trigger_segment(speech)
+            self._latest_started_seg = max(self._latest_started_seg, seg)
+        return self._trigger_ready()
 
     def on_final(self, speech: int, text: str) -> bool:
         """Record a final speech transcript; return True when its VAD segment should respond."""
         seg = self._speech_segment.get(speech)
         if seg is not None and text.strip():
             self._seg_has_final.add(seg)
-        return self._trigger_segment(speech)
+            self._latest_started_seg = max(self._latest_started_seg, seg)
+        return self._trigger_ready()
 
     def record_user_interim(self, speech_index: int, text: str) -> None:
         if text:
@@ -213,6 +233,9 @@ class ScriptedRealtimeServer:
         if self._utterances > 0:
             self._needs_reconnect = True
 
+    def has_pending_reconnect(self) -> bool:
+        return self._needs_reconnect
+
     async def maybe_reconnect(self) -> None:
         if not self._needs_reconnect:
             return
@@ -228,34 +251,38 @@ class ScriptedRealtimeServer:
         if not self._speeches:
             return []
         out: list[ServerTimelineEvent] = []
-        for det in detections(
-            self._speeches,
-            self._vad_min_speech_us,
-            self._vad_min_silence_us,
-            early_eou=self._early_eou,
-            late_eou=self._late_eou,
-        ):
-            assert isinstance(det, Detection)
-            out.append(
-                ServerTimelineEvent(det.at_us, f"vad_{det.kind}", det.speech, fault=det.fault)
+        raw_dets = list(
+            detections(
+                self._speeches,
+                self._vad_min_speech_us,
+                self._vad_min_silence_us,
+                early_eou=self._early_eou,
+                late_eou=self._late_eou,
             )
-        for tr in transcripts(
-            self._speeches,
-            trailing_interim=self._trailing,
-            revise=self._revise,
-        ):
-            assert isinstance(tr, Transcript)
-            if not has_transcript(tr.text):
-                continue
-            out.append(
-                ServerTimelineEvent(
-                    tr.at_us,
-                    "final" if tr.final else "interim",
-                    tr.speech,
-                    text=tr.text,
-                    fault=tr.fault,
+        )
+        td = self._turn_detection
+        starts = [d.at_us for d in raw_dets if d.kind == "start"]
+        end_idx = 0
+        for det in raw_dets:
+            at_us = det.at_us
+            if det.kind == "end":
+                end_idx += 1
+                if td is not None and td.mode == "semantic_vad":
+                    sem_us = semantic_vad_wait_us(
+                        self._speeches[det.speech].transcript, td.eagerness
+                    )
+                    at_us += max(0, sem_us - self._vad_min_silence_us)
+                elif td is not None and td.mode == "server_vad" and td.silence_us is not None:
+                    at_us += td.silence_us - self._vad_min_silence_us
+                if end_idx < len(starts) and at_us >= starts[end_idx]:
+                    at_us = max(det.spans[-1][1] + 1, starts[end_idx] - 1)
+            out.append(ServerTimelineEvent(at_us, f"vad_{det.kind}", det.speech, fault=det.fault))
+        for tr in transcripts(self._speeches, trailing_interim=self._trailing, revise=self._revise):
+            if tr.speech in self._speech_segment and has_transcript(tr.text):
+                kind = "final" if tr.final else "interim"
+                out.append(
+                    ServerTimelineEvent(tr.at_us, kind, tr.speech, text=tr.text, fault=tr.fault)
                 )
-            )
         order = {"vad_start": 0, "interim": 1, "vad_end": 2, "final": 3}
         out.sort(key=lambda ev: (ev.at_us, order.get(ev.kind, 9), ev.speech))
         return out
@@ -410,26 +437,6 @@ class ScriptedRealtimeServer:
                     word_end_ms=word_end_ms,
                 )
             )
-            self.upsert_item(
-                {
-                    "type": "message",
-                    "id": item_id,
-                    "role": "assistant",
-                    "text": eff.text,
-                    "interrupted": False,
-                    "parts": [{"call": call, "utterance": None, "from": 0, "to": len(eff.text)}],
-                }
-            )
-        for tc in eff.tool_calls:
-            self.upsert_item(
-                {
-                    "type": "function_call",
-                    "id": f"rt_fc_{tc.call_id}",
-                    "name": tc.name,
-                    "arguments": tc.arguments,
-                    "call_id": tc.call_id or "",
-                }
-            )
         return RealtimeResponse(
             call=call,
             response_id=response_id,
@@ -451,6 +458,23 @@ class ScriptedRealtimeServer:
             if utterance is not None
             else None,
         )
+
+    def commit_assistant_item(self, resp: RealtimeResponse) -> None:
+        if resp.word_chunks:
+            self._history.commit_assistant_item(resp.item_id, resp.call, resp.text)
+
+    def commit_function_call(self, tc: ToolCall) -> str:
+        return self._history.commit_function_call(tc.call_id, tc.name, tc.arguments)
+
+    async def await_tool_calls_due(
+        self, t0_us: int, resp: RealtimeResponse, *, stalled: bool = False
+    ) -> None:
+        """Shared tool-call due-time pacing across OpenAI wire and LiveKit realtime streams."""
+        if not stalled and resp.stall_us is not None:
+            self.record_fault("llm.stall", resp.call, resp.stall_us)
+            await sleep_until(now_us(), resp.stall_us)
+        if not resp.incomplete and resp.duration_us > 0:
+            await sleep_until(t0_us, resp.duration_us + (resp.stall_us or 0))
 
 
 __all__ = [

@@ -150,12 +150,13 @@ def test_openai_ga_realtime_wire_trace_equivalence():
         "response.create",
         "conversation.item.truncate",
     }
+    resp_start = server_types.index("response.created")
     expected_input = [
-        t for t in server_types if t.startswith(("input_audio_buffer.", "conversation.item.input"))
+        t
+        for t in server_types[:resp_start]
+        if t.startswith(("input_audio_buffer.", "conversation.item."))
     ]
-    expected_response = [
-        t for t in server_types if t.startswith(("response.", "conversation.item.added"))
-    ]
+    expected_response = server_types[resp_start:]
     expected_audio_bytes = len(
         base64.b64decode(
             next(
@@ -190,22 +191,47 @@ def test_openai_ga_realtime_wire_trace_equivalence():
             elif ev.kind == "interim":
                 timeline_kinds.append("conversation.item.input_audio_transcription.delta")
             elif ev.kind == "vad_end":
-                timeline_kinds.append("input_audio_buffer.speech_stopped")
+                timeline_kinds.extend(
+                    (
+                        "input_audio_buffer.speech_stopped",
+                        "input_audio_buffer.committed",
+                        "conversation.item.added",
+                    )
+                )
             elif ev.kind == "final":
                 timeline_kinds.append("conversation.item.input_audio_transcription.completed")
 
         from earful.scripted.parties.realtime_wire import stream_openai_events
 
         server.record_user_speech(0, speeches[0].transcript)
+        rt5_server = ScriptedRealtimeServer(
+            Ledger(now_us, run="trace-rt5"),
+            lambda _items: Reply(text="Ok."),
+            [],
+            [UserSpeech(0.5, 1.0, "One.", stt_delay=1.1), UserSpeech(1.8, 2.3, "Two.")],
+            WorldOrigin(Ledger(now_us, run="trace-rt5-o")),
+        )
+        rt5_server.on_vad_start(0)
+        assert not rt5_server.on_vad_end(0)
+        rt5_server.on_vad_start(1)
+        assert not rt5_server.on_final(0, "One.")  # RT5: open segment 2 blocks slow final 0
         resp = server.prepare_response()
+        assert len(server.history_items()) == 1  # state-on-emit: not committed before streaming!
         wire_events = []
         async for msg in stream_openai_events(server, resp):
             wire_events.append(msg)
+        assert (
+            len(server.history_items()) == 3
+        )  # user + assistant + function_call committed on emit
         return timeline_kinds, wire_events
 
     timeline_kinds, wire_events = run_virtual(_run)
+    observed_types = wire_event_types(wire_events)
     assert is_subsequence(expected_input, timeline_kinds)
-    assert is_subsequence(expected_response, wire_event_types(wire_events))
+    assert is_subsequence(expected_response, observed_types)
+    assert observed_types.index("response.output_audio_transcript.delta") < observed_types.index(
+        "response.output_audio.delta"
+    )
 
     audio_deltas = [e for e in wire_events if e["type"] == "response.output_audio.delta"]
     assert audio_deltas

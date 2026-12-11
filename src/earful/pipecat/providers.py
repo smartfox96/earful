@@ -80,6 +80,7 @@ class ScriptedLLM(LLMService):
         self._faults = faults
         self._allow_dynamic_tools = allow_dynamic_tools
         self._call_ids: set[str] = set()
+        self._missing_calls: set[str] = set()
         self._calls = 0
         self._explicit: dict[str | None, Any] = {}
         self._advertised: dict[str, Any] = {}
@@ -208,7 +209,7 @@ class ScriptedLLM(LLMService):
         if (
             isinstance(frame, FunctionCallResultFrame)
             and direction is FrameDirection.DOWNSTREAM
-            and (frame.error or not self.has_function(frame.function_name))
+            and (frame.error or frame.tool_call_id in self._missing_calls)
         ):
             self.error_results[frame.tool_call_id] = json.dumps(frame.result, ensure_ascii=False)
         elif isinstance(frame, FunctionCallCancelFrame) and direction is FrameDirection.DOWNSTREAM:
@@ -339,6 +340,9 @@ class ScriptedLLM(LLMService):
             seams.token_usage(prepared.usage["input_tokens"], prepared.usage["output_tokens"])
         )
         if prepared.tool_calls:
+            for t in prepared.tool_calls:
+                if t.call_id and not self.has_function(t.name) and "*" not in self._witness.names:
+                    self._missing_calls.add(t.call_id)
             await self.run_function_calls(
                 [
                     FunctionCallFromLLM(

@@ -58,6 +58,16 @@ def check(
     scope = session_scope(data) if isinstance(data, dict) else ""
     pending, unapplied = _left(events)
     targets = fault_targets(events)
+    retries = tuple(
+        f"http {info['request']} ({info.get('method', '?')} {info.get('url', '?')}) "
+        f"retried http {info['retry_of']} via {info.get('client') or 'client'}"
+        for event in events
+        if isinstance(event, dict) and event.get("kind") == "http.requested"
+        for info in [event.get("data")]
+        if isinstance(info, dict)
+        and isinstance(info.get("request"), int)
+        and isinstance(info.get("retry_of"), int)
+    )
     errors = tuple(
         f"Tool {info['name']} raised {info['error']}: {info['message']}"
         for event in events
@@ -87,6 +97,7 @@ def check(
             pending=pending,
             unapplied=unapplied,
             fault_targets=targets,
+            http_retries=retries,
         )
     view = View(events)
     results = judge(events, view)
@@ -106,6 +117,7 @@ def check(
         pending=pending,
         unapplied=unapplied,
         fault_targets=targets,
+        http_retries=retries,
     )
 
 

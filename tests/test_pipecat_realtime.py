@@ -256,3 +256,116 @@ def test_pipecat_lifecycle_faults_and_realtime_tts_faults():
         "client.duplicate_write",
         "session.close_with_write_pending",
     } <= rt_faults
+
+
+def test_pipecat_realtime_rt2_rt4_rt5_and_semantic_vad():
+    from pipecat.services.openai.realtime import events as rt_events
+
+    from earful.core.search.space import provider_fault_specs
+    from earful.scripted.model import Reply, ToolCall
+
+    # RT2: barge-in during ttft before any output emits cancelled response.done & zero phantom items
+    def _ttft_barge_policy(items: list[dict[str, Any]]) -> Reply:
+        last_user = next(
+            (
+                i.get("text", "")
+                for i in reversed(items)
+                if i["type"] == "message" and i.get("role") == "user"
+            ),
+            "",
+        )
+        if "Wait" in last_user:
+            assert not any(
+                i["type"] == "message" and i.get("role") == "assistant" for i in items
+            ), f"phantom assistant item leaked before emit: {items}"
+            assert not any(i["type"] == "function_call" for i in items), (
+                f"phantom function_call leaked before emit: {items}"
+            )
+            return Reply(text="Cancelled cleanly.")
+        return Reply(
+            text="Never emitted.",
+            tool_calls=(ToolCall("create_booking", '{"guests": 2}'),),
+            ttft=0.9,
+            duration=1.2,
+        )
+
+    rt2_res = run_case(
+        Case(
+            name="pc_rt2_ttft_barge",
+            entrypoint=_realtime_booking_bot,
+            speeches=[
+                UserSpeech(0.5, 1.0, "Book two."),
+                UserSpeech(1.7, 2.2, "Wait cancel that."),
+            ],
+            policy=_ttft_barge_policy,
+        )
+    )
+    assert rt2_res.report.valid
+    assert sum(e["kind"] == "effect.committed" for e in rt2_res.events) == 0
+
+    # RT4 & RT5: sub-threshold 20 ms blip ignored + slow stt_delay does not fire mid-speech
+    rt45_res = run_case(
+        Case(
+            name="pc_rt4_rt5",
+            entrypoint=_realtime_menu_bot,
+            speeches=[
+                UserSpeech(0.10, 0.12, "blip"),
+                UserSpeech(0.50, 1.00, "First part", stt_delay=1.1),
+                UserSpeech(1.80, 2.50, "and second part."),
+            ],
+            policy=ScriptedModel().otherwise(say="Got both parts."),
+        )
+    )
+    assert rt45_res.report.valid
+    finals = [e["data"]["text"] for e in rt45_res.events if e["kind"] == "user.transcript_final"]
+    assert finals == ["First part", "and second part."]
+    reqs = [e for e in rt45_res.events if e["kind"] == "llm.request"]
+    assert len(reqs) == 1
+
+    # Semantic VAD via SessionProperties ("low" eagerness: 680 ms complete vs 2,450 ms incomplete)
+    async def _semantic_bot(transport: Any, _args: Any) -> None:
+        props = rt_events.SessionProperties(
+            audio=rt_events.AudioConfiguration(
+                input=rt_events.AudioInput(
+                    turn_detection=rt_events.SemanticTurnDetection(eagerness="low")
+                )
+            )
+        )
+        llm = OpenAIRealtimeLLMService(
+            api_key="sk-test",
+            settings=OpenAIRealtimeLLMService.Settings(session_properties=props),
+        )
+        context = LLMContext()
+        pair = LLMContextAggregatorPair(context)
+        pipeline = Pipeline(
+            [transport.input(), pair.user(), llm, transport.output(), pair.assistant()]
+        )
+        worker = PipelineWorker(pipeline)
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.run(worker)
+
+    sem_res = run_case(
+        Case(
+            name="pc_semantic_vad_low",
+            entrypoint=_semantic_bot,
+            speeches=[
+                UserSpeech(0.50, 1.00, "Hello."),
+                UserSpeech(3.50, 4.00, "I need a table and"),
+            ],
+            policy=ScriptedModel().otherwise(say="Okay."),
+        )
+    )
+    assert sem_res.report.valid
+    assert sem_res.report.results["L1"].outcome == "pass"
+    origin_us = next(e["t_us"] for e in sem_res.events if e["kind"] == "user.origin")
+    vad_ends = [e["t_us"] - origin_us for e in sem_res.events if e["kind"] == "user.vad_end"]
+    assert vad_ends == [1_680_000, 6_450_000]
+    raw_case = {"speeches": [{"start_us": 500_000, "end_us": 1_000_000}]}
+    specs = {
+        of: us
+        for of, _nth, us in provider_fault_specs(
+            raw_case, sem_res.events, ("turn.early_eou", "turn.late_eou")
+        )
+    }
+    assert specs["turn.early_eou"] == 180_000
+    assert specs["turn.late_eou"] == 7_320_000

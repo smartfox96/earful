@@ -50,6 +50,12 @@ def _put_back_item(
         container[key] = previous
 
 
+def _restore_deleted_item(container: MutableMapping[Any, Any], key: Any, previous: Any) -> None:
+    """Put back ``container[key]`` after ``delitem``, unless a new value was stored since."""
+    if key not in container:
+        container[key] = previous
+
+
 def _index(items: MutableSequence[Any], item: Any) -> int | None:
     return next((n for n, one in enumerate(items) if one is item), None)
 
@@ -132,6 +138,14 @@ class Patches:
         self.after(lambda: _put_back_item(container, key, value, previous))
         container[key] = value
 
+    def delitem(self, container: MutableMapping[Any, Any], key: Any) -> None:
+        """``del container[key]`` when present; restored on exit unless set again since."""
+        if key not in container:
+            return
+        previous = container[key]
+        self.after(lambda: _restore_deleted_item(container, key, previous))
+        del container[key]
+
     def replace_items(self, items: MutableSequence[Any], new: list[Any]) -> None:
         """Put each item of ``new`` in place of the item at its place in the list, which
         must be as long; each is put back where it still is."""
@@ -210,6 +224,10 @@ def setitem(container: MutableMapping[Any, Any], key: Any, value: Any) -> None:
     current().setitem(container, key, value)
 
 
+def delitem(container: MutableMapping[Any, Any], key: Any) -> None:
+    current().delitem(container, key)
+
+
 def replace_items(items: MutableSequence[Any], new: list[Any]) -> None:
     current().replace_items(items, new)
 
@@ -227,6 +245,7 @@ __all__ = [
     "after",
     "attribute",
     "current",
+    "delitem",
     "insert",
     "keep",
     "replace",

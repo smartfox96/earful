@@ -242,6 +242,12 @@ def check_case(case: Case) -> None:
             raise ValueError(f"{scope} #{fault.nth} has more than one fault")
     if sum(f.of == "user.mid_speech_hangup" for f in case.faults) > 1:
         raise ValueError("user.mid_speech_hangup may be declared at most once")
+    http_intents = {route.intent for route in case.http if route.intent is not None}
+    explicit_intents = {it.intent for it in case.intents}
+    if http_intents and not case.effects and explicit_intents <= http_intents:
+        for fault in case.faults:
+            if (refused := rules.http_refusal(fault.of)) is not None:
+                raise ValueError(f"{refused} (backend write {fault.nth})")
     if case.hangup is not None:
         seconds("hangup", case.hangup)
         if not case.speeches:

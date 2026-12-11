@@ -115,7 +115,9 @@ def build_kit(case: Case, context: RunContext, stack: AsyncExitStack) -> Session
     microphone = Microphone(case.timed_speeches, world_origin)
     sink = case.sink(ledger, tts.table, can_pause=case.sink_can_pause)
     seams.set_supplied_finalizer(sink, tts.finalize_supplied)
-    sync = TranscriptSynchronizer(next_in_chain_audio=sink, next_in_chain_text=NullTextOutput())
+    sync = seams.make_synchronizer(
+        sink, NullTextOutput(), seconds_per_letter=case.seconds_per_letter
+    )
     close_sync = register_sync(stack, sync)
     return SessionKit(faults, vad, stt, handles, model, tts, microphone, sink, sync, close_sync)
 

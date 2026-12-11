@@ -294,6 +294,8 @@ class _ConversationLanes(_TimelineCanvas):
                     label += f" -> {intent}"
                 if (tool := _int(d, "tool")) is not None:
                     label += f" (tool {tool})"
+                if (retry_of := _int(d, "retry_of")) is not None:
+                    label += f" [retry of http {retry_of} by {_str(d, 'client') or 'client'}]"
                 requests.items.append(self.flag(ev, label, "dot", "c-tool"))
             lane.subs.append(requests)
         return lane

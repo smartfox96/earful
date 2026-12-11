@@ -136,9 +136,40 @@ def test_a_backend_timeout_on_an_http_write_is_refused_by_name(client):
         run = _context(faults={1: ("backend.timeout", 50_000)})
         with virtual_http([HttpRoute("POST", "/book", intent="booking")], run):
             assert (await _send(client, "POST", "/book"))[0] == 500
+            # A retry advances past the refused write slot instead of sticking on write 1.
+            assert (await _send(client, "POST", "/book"))[0] == 200
         assert run.errors[0].startswith("backend.timeout is refused on an HTTP route")
         assert "`http.connection_reset` with a time" in run.errors[0]
-        assert run.backend.commits("booking") == 0
+        assert len(run.errors) == 1
+        assert run.backend.commits("booking") == 1
+
+    run_virtual(scenario)
+
+
+def test_idempotent_http_methods_deduplicate_in_plain_mode(client):
+    async def scenario():
+        ledger = Ledger(now_us)
+        ledger.append("harness", "run.start")
+        errors: list[str] = []
+        backend = EffectBackend(ledger, mode="plain", errors=errors)
+        run = RunContext(
+            ledger,
+            True,
+            errors,
+            backend,
+            lambda _: {},
+            lambda _: {},
+            WorldOrigin(ledger),
+            asyncio.Event(),
+        )
+        route = HttpRoute("*", "/resource", intent="sync", key_header=None)
+        with virtual_http([route], run):
+            for method in ("GET", "HEAD", "PUT", "DELETE", "OPTIONS"):
+                assert (await _send(client, method, "/resource"))[0] == 200
+                assert (await _send(client, method, "/resource"))[0] == 200
+        assert backend.commits("sync") == 5
+        deduped = [e for e in ledger.events if e["kind"] == "effect.deduplicated"]
+        assert len(deduped) == 5
 
     run_virtual(scenario)
 

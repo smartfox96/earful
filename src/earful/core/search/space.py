@@ -8,6 +8,7 @@ from typing import Any
 
 from .. import case as cases
 from ..case import Variable
+from ..semantic_vad import COMPLETE_CLAUSE_US, SEMANTIC_EOU_BOUNDS_US
 from ..unicode import has_transcript
 from .runner import Event
 
@@ -326,17 +327,34 @@ class Candidate:
         )
 
 
+def _semantic_eou_defaults(events: list[Event]) -> dict[str, int]:
+    if not events or events[0].get("kind") != "run.start":
+        return {}
+    extra = events[0].get("data", {}).get("scenario", {}).get("session", {}).get("extra_options")
+    rt_td = extra.get("realtime_turn_detection") if isinstance(extra, dict) else None
+    if not isinstance(rt_td, dict) or rt_td.get("type") != "semantic_vad":
+        return {}
+    eag = str(rt_td.get("eagerness", "auto")).lower()
+    lo_us, hi_us = SEMANTIC_EOU_BOUNDS_US.get(eag, SEMANTIC_EOU_BOUNDS_US["auto"])
+    return {
+        "turn.early_eou": max(50_000, COMPLETE_CLAUSE_US - lo_us),
+        "turn.late_eou": max(500_000, hi_us - COMPLETE_CLAUSE_US),
+    }
+
+
 def provider_fault_specs(
     case: cases.Case, events: list[Event], kinds: Iterable[str]
 ) -> list[tuple[str, int, int | None]]:
     """``(fault_of, nth, us)`` tuples to try on ``case`` for each non-backend fault in ``kinds``."""
+    overrides = _semantic_eou_defaults(events)
     out: list[tuple[str, int, int | None]] = []
     for of in kinds:
         spec = _FAULT_SPECS_BY_KIND.get(of)
         if spec is None:
             continue
+        default_us = overrides.get(of, spec.default_us)
         for nth in spec.occurrences(case, events):
-            out.append((of, nth, spec.default_us))
+            out.append((of, nth, default_us))
     return out
 
 

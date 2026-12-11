@@ -93,6 +93,32 @@ def unmatched_http(method: str, url: str, *, tool: int | None, site: str | None)
     )
 
 
+def unmatched_websocket(url: str, *, tool: int | None, site: str | None) -> str:
+    _, target, _ = _http_target(url)
+    caller = f" from tool invocation {tool}" if tool is not None else ""
+    return _hint(
+        f"WebSocket upgrade to {target}{caller} is not answered by HttpRoute",
+        (
+            "# HttpRoute serves HTTP/1.1 request-response pairs, not WebSocket streams.",
+            f"# Stand in for the WebSocket client helper with {_EFFECT},",
+            "# or inject an in-memory fake for the streaming dependency.",
+        ),
+        site=site,
+    )
+
+
+def refused_proxy(detail: str, *, site: str | None = None) -> str:
+    return _hint(
+        f"{detail}; Earful answers target hosts directly without an HTTP proxy",
+        (
+            "# Remove explicit proxy configuration and declare HttpRoute for the target host:",
+            'http=[HttpRoute("*", "https://api.example/*", response={})]',
+            f"# Or stand in for the service helper with {_EFFECT}.",
+        ),
+        site=site,
+    )
+
+
 def sync_http(message: str, client: str, method: str, url: str) -> str:
     _, target, _ = _http_target(url)
     return _hint(

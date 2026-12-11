@@ -45,13 +45,9 @@ class Pending:
 
 
 class EffectBackend:
-    """A deterministic store for the writes of one run.
-
-    ``plain`` commits every write; ``keyed`` deduplicates a write whose key has committed.
-    ``latencies_us`` and ``faults`` are keyed by request number, from 1. A fault is
-    ``("backend.error", None)``, or a timeout or drop with how long the caller waits, in us.
-    ``stalls_applied`` holds the requests whose ``backend.stall`` applies the write at read.
-    """
+    """A deterministic store for the writes of one run. ``plain`` commits every write; ``keyed``
+    deduplicates a write whose key has committed. ``latencies_us`` and ``faults`` are keyed by
+    request number, from 1; ``stalls_applied`` names ``backend.stall`` writes applied at read."""
 
     def __init__(
         self,
@@ -114,6 +110,11 @@ class EffectBackend:
         """The fault declared for the next write, and whether a duplicate is declared for it."""
         fault = self._faults.get(self.next_request, (None, None))[0]
         return fault, self._primary_requests + 1 in self._duplicate_writes
+
+    def consume_refused(self) -> None:
+        """Advance past one write slot refused on an HTTP route so retries do not stick."""
+        self._primary_requests += 1
+        self._requests += 1
 
     async def write(
         self,
@@ -425,11 +426,8 @@ Arguments = dict[str, Any]  # a tool call's arguments, by parameter name
 
 @dataclass(frozen=True)
 class Effect:
-    """One durable write associated with a tool or with a callable it uses.
-
-    ``payload`` defaults to the call's arguments as JSON, ``key`` to no idempotency key and
-    ``result`` to the receipt. ``latency`` is in seconds.
-    """
+    """One durable write associated with a tool or with a callable it uses. ``payload`` defaults
+    to the call's arguments as JSON, ``key`` to none, and ``result`` to the receipt."""
 
     intent: str
     payload: Callable[[Arguments], dict[str, Any]] | None = None

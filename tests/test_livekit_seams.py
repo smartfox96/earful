@@ -288,6 +288,30 @@ async def test_tool_call_and_chat_items():
         reply_required = False
 
     assert seams.reply_required(Reply()) is False
+    assert seams.unwrap_tool_result("plain") == "plain"
+    if hasattr(lk_llm, "ToolResult"):
+        wrapped = lk_llm.ToolResult(output="table-9", reply_required=False)
+        assert seams.unwrap_tool_result(wrapped) == "table-9"
+        assert seams.reply_required(wrapped) is False
+
+    @lk.function_tool
+    async def check_table() -> str:
+        """Check table."""
+        return "ok"
+
+    assert seams.tool_on_duplicate(check_table) in (None, "allow")
+
+    seen_updates: list[str] = []
+
+    async def _refuse(*_a, **_kw):
+        seen_updates.append("refused")
+
+    with seams.guard_context_update(context, _refuse):
+        if hasattr(lk.RunContext, "update"):
+            await context.update("working")
+            assert seen_updates == ["refused"]
+    with seams.guard_context_update(None, _refuse):
+        pass
 
 
 def test_room_requests_and_close_reason():
@@ -377,7 +401,8 @@ async def test_stream_seams_on_livekit_streams():
         assert stream._started_time > 0
 
 
-def test_audio_sink_accepts_supplied_finalizer():
+@pytest.mark.asyncio
+async def test_audio_sink_accepts_supplied_finalizer():
     from earful.core.ledger import Ledger
     from earful.livekit.sink import ClockedSink
     from earful.scripted.voice import StampTable
@@ -389,6 +414,12 @@ def test_audio_sink_accepts_supplied_finalizer():
 
     seams.set_supplied_finalizer(sink, finalize)
     assert sink._finalize_supplied(4) == ([4], [320])
+    sync = seams.make_synchronizer(sink, None, seconds_per_letter=0.06)
+    try:
+        assert sync._opts.hyphenate_word("booked.") == ["x"] * 6
+        assert sync._opts.hyphenate_word("   ") == []
+    finally:
+        await sync.aclose()
 
 
 def test_job_executor_track_and_rpc_data():
@@ -435,9 +466,17 @@ def test_room_and_sip_requests_carry_their_fields():
 
 @pytest.mark.asyncio
 async def test_bind_http_context_opens_and_closes_livekits_shared_session():
+    from types import SimpleNamespace
+
     from livekit.agents.utils import http_context
 
     async with seams.bind_http_context():
         session = http_context.http_session()
         assert not session.closed
     assert session.closed
+
+    assert seams.realtime_turn_detection(SimpleNamespace()) is None
+    direct = SimpleNamespace(turn_detection={"type": "semantic_vad", "eagerness": "high"})
+    assert seams.realtime_turn_detection(direct) == {"type": "semantic_vad", "eagerness": "high"}
+    nested = SimpleNamespace(_opts=SimpleNamespace(turn_detection={"type": "semantic_vad"}))
+    assert seams.realtime_turn_detection(nested) == {"type": "semantic_vad"}

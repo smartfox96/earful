@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from . import policy as policies
-from .records import map_redacted_words, plain, redact_forms
+from .records import plain
 from .report import ContractResult, Finding, Verdict, result, verdict
 from .view import Playout, Shown, Spoken, View
+from .wording import map_remembered_words, spoken_words_of, surface_forms
 
 
 def _window_evicted(view: View, item: Spoken, context: Shown) -> bool:
@@ -67,9 +68,10 @@ def _compare(
     marked: bool | None,
     context: Shown,
 ) -> tuple[dict[str, Any], list[Finding], list[tuple[str, str]]]:
-    words, played, cut = item.words, playout.played, playout.cut
+    words = spoken_words_of(item)
+    played, cut = playout.played, playout.cut
     cp = view.context_policy
-    forms = redact_forms(item.text, cp)
+    forms = surface_forms(item, cp)
     cut_short = played < len(words) or playout.interrupted
     label = context.label
     findings: list[Finding] = []
@@ -78,7 +80,7 @@ def _compare(
     prefix_ok = text is None or any(plain(f).startswith(plain(text)) for f in forms)
     obscured = False
     if text is not None and prefix_ok:
-        whole, partly, obscured = map_redacted_words(words, text, cp, cut_short=cut_short)
+        whole, partly, obscured = map_remembered_words(item, words, text, cp, cut_short=cut_short)
     else:
         whole, partly = (0, 0)
     remembered = whole + partly
@@ -281,7 +283,8 @@ def check(view: View, policy: policies.M1) -> ContractResult:
         contexts, flags = _judged_in(view, item, playout)
         flags = list(flags)
         played, cut = playout.played, playout.cut
-        if view.stopped_as_it_ended(playout, len(item.words)):
+        spoken_words = spoken_words_of(item)
+        if view.stopped_as_it_ended(playout, len(spoken_words)):
             flags.append("stopped_as_it_ended")
         if playout.outlasted_hangup:
             flags.append("played_on_after_the_hangup")
@@ -332,8 +335,8 @@ def check(view: View, policy: policies.M1) -> ContractResult:
                 and context.event["kind"] in ("llm.request", "history.final")
                 and context.holds.unsaid
             ):
-                forms = redact_forms(item.text, cp)
-                cut_short = played < len(item.words) or playout.interrupted
+                forms = surface_forms(item, cp)
+                cut_short = played < len(spoken_words) or playout.interrupted
                 marked_match = next(
                     (
                         context.items[i]
@@ -391,7 +394,14 @@ def check(view: View, policy: policies.M1) -> ContractResult:
             rows.append(row)
             findings += found
 
-        measures = {"words": len(item.words), "played": played, "cut": cut, "contexts": rows}
+        pauses = sum(len(seg.gaps()) for seg in playout.segments)
+        measures = {
+            "words": len(spoken_words),
+            "played": played,
+            "cut": cut,
+            "pauses": pauses,
+            "contexts": rows,
+        }
         events = [*base, *(c.event for c in contexts)]
         if not rows and not findings:
             if playout.settled is not None and view.history is not None and not contexts:
@@ -417,7 +427,7 @@ def check(view: View, policy: policies.M1) -> ContractResult:
             verdict(
                 "M1",
                 instance,
-                f"{played} of {len(item.words)} words played"
+                f"{played} of {len(spoken_words)} words played"
                 + (", one cut" if cut else "")
                 + (f"; remembered {rows[0]['remembered']}" if rows else ""),
                 events=events,

@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import livekit.agents as lk
 from livekit.agents import llm as lk_llm
 from livekit.agents import stt as lk_stt
 from livekit.agents.voice import agent_activity
+from livekit.agents.voice.transcription import synchronizer as lk_sync
 
+from ...core.timebase import to_us
+from ...core.unicode_alnum import is_alnum
+from ...scripted import patches
 from ...scripted.parties.model import ToolSpec
 
 
@@ -97,6 +102,31 @@ def reply_required(shown: Any) -> Any:
     return getattr(shown, "reply_required", None)
 
 
+def unwrap_tool_result(value: Any) -> Any:
+    """Unwrap a LiveKit ``ToolResult`` wrapper into its underlying ``output`` value."""
+    tool_result_cls = getattr(lk_llm, "ToolResult", None)
+    if tool_result_cls is not None and isinstance(value, tool_result_cls):
+        return value.output
+    return value
+
+
+def tool_on_duplicate(tool: Any) -> str | None:
+    """Return ``tool.info.on_duplicate`` when the installed release defines it."""
+    info = getattr(tool, "info", None)
+    val = getattr(info, "on_duplicate", None)
+    return str(val) if val is not None else None
+
+
+@contextlib.contextmanager
+def guard_context_update(context: Any, refuse: Callable[..., Any]) -> Iterator[None]:
+    """Intercept ``RunContext.update`` on releases that define it so Earful refuses by name."""
+    if context is not None and hasattr(context, "update"):
+        with patches.attribute(context, "update", refuse):
+            yield
+    else:
+        yield
+
+
 def is_witnessed(fn: Any) -> Any:
     return getattr(fn, _MARK, False)
 
@@ -173,6 +203,19 @@ def provider_model(provider: object) -> str | None:
     return model if isinstance(model, str) and model else None
 
 
+def realtime_turn_detection(provider: object) -> Any:
+    """Read any ``turn_detection`` setting carried on a LiveKit ``RealtimeModel``."""
+    from livekit.agents.utils import is_given
+
+    for holder in (provider, getattr(provider, "_opts", None)):
+        if holder is None:
+            continue
+        td = getattr(holder, "turn_detection", None)
+        if td is not None and is_given(td):
+            return td
+    return None
+
+
 def request_room(request: Any, default: str) -> str:
     """Read ``request.room`` from a LiveKit room-API request, falling back to ``default``."""
     return str(getattr(request, "room", None) or default)
@@ -214,6 +257,30 @@ def set_supplied_finalizer(sink: Any, finalizer: Callable[[int], Any]) -> None:
     setter = getattr(sink, "set_supplied_finalizer", None)
     if callable(setter):
         setter(finalizer)
+
+
+def make_synchronizer(
+    next_in_chain_audio: Any,
+    next_in_chain_text: Any,
+    *,
+    seconds_per_letter: float,
+) -> lk_sync.TranscriptSynchronizer:
+    """Build a ``TranscriptSynchronizer`` paced at Earful's ``seconds_per_letter`` letter rate."""
+    letter_us = max(1, to_us(seconds_per_letter))
+    rate = float(getattr(lk_sync, "STANDARD_SPEECH_RATE", 3.83))
+    speed = (1_000_000.0 / letter_us) / rate
+
+    def _hyphenate(word: str) -> list[str]:
+        if not word.strip():
+            return []
+        return ["x"] * (sum(is_alnum(ch) for ch in word) or 1)
+
+    return lk_sync.TranscriptSynchronizer(
+        next_in_chain_audio=next_in_chain_audio,
+        next_in_chain_text=next_in_chain_text,
+        speed=speed,
+        hyphenate_word=_hyphenate,
+    )
 
 
 def openai_tool_schemas(tools: Any) -> list[dict[str, Any]]:

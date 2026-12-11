@@ -15,6 +15,7 @@ from livekit.agents import llm as lk_llm
 
 from ..core.backend import Arguments, Effect, current_tool
 from ..core.ledger import Ledger, json_value, without_addresses
+from ..core.search import CaseRefused
 from ..core.witnessing import witness
 from ..scripted import patches
 from ..scripted.ceilings import cancel
@@ -35,15 +36,26 @@ def _plain(value: Any) -> bool:
     return False
 
 
+def _unwrap_value(value: Any) -> Any:
+    value = seams.unwrap_tool_result(value)
+    if isinstance(value, tuple):
+        return tuple(_unwrap_value(item) for item in value)
+    if isinstance(value, list):
+        return [_unwrap_value(item) for item in value]
+    return value
+
+
 def _shown(output: Any) -> tuple[Any, bool] | None:
     """What livekit-agents makes of a tool's return value: the value it shows the model, and
     whether an agent came with it. None for several agents, which releases answer differently."""
+    output = seams.unwrap_tool_result(output)
     if isinstance(output, lk.Agent):
         return None, True
     if not isinstance(output, (list, tuple, set, frozenset)):
         return output, False
-    agents = [item for item in output if isinstance(item, lk.Agent)]
-    others = [item for item in output if not isinstance(item, lk.Agent)]
+    items = [seams.unwrap_tool_result(item) for item in output]
+    agents = [item for item in items if isinstance(item, lk.Agent)]
+    others = [item for item in items if not isinstance(item, lk.Agent)]
     if len(agents) > 1:
         return None
     if isinstance(output, (set, frozenset)) and len(others) > 1:
@@ -78,6 +90,14 @@ def expects_reply(outcome: Any) -> bool:
     A tool that returns nothing or only an agent, or raises ``StopResponse``, asks for silence."""
     if isinstance(outcome, lk.StopResponse):
         return False
+    direct = seams.reply_required(outcome)
+    if direct is not None:
+        return bool(direct)
+    if isinstance(outcome, (list, tuple, set, frozenset)):
+        for item in outcome:
+            req = seams.reply_required(item)
+            if req is not None:
+                return bool(req)
     parts = _shown(outcome)
     if parts is None:
         return True
@@ -149,7 +169,7 @@ class ToolWitness:
             "tool.returned",
             tool=tool,
             name=name,
-            output=json_value(output),
+            output=json_value(_unwrap_value(output)),
             text=model_text(output),
             expects_reply=expects_reply(output),
             **({"handoff": True} if hands_over(output) else {}),
@@ -249,17 +269,24 @@ def witnessed(
         tool = witness.called(called_as, seams.call_id(call), bound)
         write = witness.effects.get(called_as, effect)
         token = current_tool.set(tool)
+
+        async def _refuse_update(*_a: Any, **_kw: Any) -> None:
+            msg = f"tool {called_as!r} called RunContext.update(), which Earful does not model"
+            witness.refusal = msg
+            raise CaseRefused(msg)
+
         try:
-            if write is None or arguments is None or write.target is not None:
-                with effect_target(write):
+            with seams.guard_context_update(context, _refuse_update):
+                if write is None or arguments is None or write.target is not None:
+                    with effect_target(write):
+                        result = await fn(*args, **kwargs)
+                elif write.run_body:
+                    receipt = await write.write(bound)
                     result = await fn(*args, **kwargs)
-            elif write.run_body:
-                receipt = await write.write(bound)
-                result = await fn(*args, **kwargs)
-                if write.result is not None:
-                    result = write.result(receipt, bound)
-            else:
-                result = await write.make(bound)
+                    if write.result is not None:
+                        result = write.result(receipt, bound)
+                else:
+                    result = await write.make(bound)
         except asyncio.CancelledError:
             witness.cancelled(tool, called_as)
             raise
@@ -332,6 +359,15 @@ def witness_tool(tool: Any) -> Any:
         return tool
     if collect := observe.get():
         collect(tool)
+    on_dup = seams.tool_on_duplicate(tool)
+    if on_dup not in (None, "allow"):
+        msg = (
+            f"tool {tool.info.name!r} sets on_duplicate={on_dup!r}, which Earful does not model; "
+            "only on_duplicate='allow' is supported"
+        )
+        if (active_witness := _witness.get()) is not None:
+            active_witness.refusal = msg
+        raise CaseRefused(msg)
     if seams.is_witnessed(tool):
         return tool
     # The constructor ``function_tool`` uses, so the copy keeps the tool's info on every release.

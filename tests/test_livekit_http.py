@@ -82,11 +82,16 @@ def test_a_reset_before_the_read_with_a_correct_application_passes_a2():
 
 
 def test_a_put_the_client_library_retries_after_a_drop_or_a_reset_is_one_effect():
+    from earful.core.html import render
+
     for fault in (Fault("backend.drop", 1, 0.5), Fault("http.connection_reset", 1, 0.5)):
         result = run_case(_case(lambda: _post("PUT"), method="PUT", faults=[fault]))
         requested = [e for e in result.events if e["kind"] == "http.requested"]
         assert [e["data"].get("retry_of") for e in requested] == [None, 1], fault
         assert result.report.valid and _outcomes(result)["A2"] == "pass", fault
+        assert any("retried http 1 via aiohttp" in line for line in result.report.http_retries)
+        assert any(line.startswith("retry  http 2") for line in result.report.lines())
+        assert "[retry of http 1 by aiohttp" in render(result.events)
 
 
 def test_a_post_retried_without_a_key_after_a_reset_with_a_time_fails_a2():

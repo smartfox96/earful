@@ -10,7 +10,7 @@ conversation, missing context leads to a duplicate booking. [Upstream issue](htt
 Bundle: `tests/bundles/lk-1.5.6.realtime_book_then_interrupt.A2-rule/`
 
 Recorded ledger hash on 1.5.6:
-`78ad4a2669aa4cd5d7afe42fd2bd76009977bf4d8f19bb5ddcc1d2f798a60728`
+`d7a5f1878b6e8ce76f65359bbdfa05aba5626fcd622859af27bb73e0dc64ad8c`
 
 ## The conversation
 

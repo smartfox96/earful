@@ -12,6 +12,7 @@ from typing import Any
 
 from . import patches
 from .clock import VIRTUAL_READS
+from .escape_hints import refused_proxy
 from .http_server import Connection, Server
 
 _SEGMENT = 2**16  # the most one data_received call hands the client, as a socket read does
@@ -142,6 +143,10 @@ def install_aiohttp(stack: ExitStack, server: Server) -> None:
     client = f"aiohttp {aiohttp.__version__}"
 
     async def connect(self: Any, req: Any, traces: Any, timeout: Any) -> Any:
+        proxy = getattr(req, "proxy", None)
+        if proxy is not None:
+            message = server.error(refused_proxy(f"aiohttp proxy {proxy} for {req.url}"))
+            raise aiohttp.ClientConnectorError(req.connection_key, OSError(errno.EPERM, message))
         wire = _Transport(self._loop, (req.host, req.port))
         connection = server.connect(wire, client)
         if connection is None:

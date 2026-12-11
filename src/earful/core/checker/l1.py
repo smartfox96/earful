@@ -183,14 +183,7 @@ def _walk_chain(trace: _TurnTrace, calls: list[ModelCall]) -> None:
                 trace.elapsed += data["duration_us"] + l1_faults.call_fault_us(view, current.call)
                 break
             trace.used += [t.called for t in ran] + refused
-            ids = {t.tool for t in ran}
-            latency = sum(
-                e.timed_out["data"]["after_us"]
-                if e.timed_out
-                else e.requested["data"]["latency_us"]
-                for e in view.effects.values()
-                if e.requested["data"]["tool"] in ids
-            )
+            latency = l1_faults.tool_wait_us(view, ran)
             audio = trace.ttfb_of_call(current) + view.audio_us(current) if current.words else 0
             wait = max((trace.policy.tool_wait_us.get(t.name, 0) for t in ran), default=0)
             trace.elapsed += (

@@ -718,6 +718,25 @@ Use an async client in the tested code. When the tool uses an async helper aroun
 the blocking call, `Effect(target=...)` can stand in for that helper. For a tool
 that only performs the write, `Effect("intent")` replaces its body.
 
+```console
+WebSocket upgrade to https://bistro.example/stream is not answered by HttpRoute (agent.py:42 in connect_stream)
+  # HttpRoute serves HTTP/1.1 request-response pairs, not WebSocket streams.
+  # Stand in for the WebSocket client helper with effects={"tool": Effect("intent", target="myapp.services:Client.write")},
+  # or inject an in-memory fake for the streaming dependency.
+```
+
+```console
+aiohttp proxy http://proxy.example:8080 for https://bistro.example/health; Earful answers target hosts directly without an HTTP proxy (agent.py:42 in check_health)
+  # Remove explicit proxy configuration and declare HttpRoute for the target host:
+  http=[HttpRoute("*", "https://api.example/*", response={})]
+  # Or stand in for the service helper with effects={"tool": Effect("intent", target="myapp.services:Client.write")}.
+```
+
+Host `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables
+are cleared for the duration of a virtual run and restored on exit. Remove explicit
+`proxy=` or `mounts=` client configuration during tests, and replace WebSocket stream
+helpers with an `Effect` or in-memory fake.
+
 ```text
 cassette 'booking.cassette.json' has no recorded reply for context with latest user turn 'Please book it.' and 1 tool result(s); supply fallback=... or run earful record
 ```
