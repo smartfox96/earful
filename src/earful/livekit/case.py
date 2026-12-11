@@ -10,9 +10,9 @@ import livekit.agents as lk
 
 from ..scripted.case import Application, DrainOptions
 from ..scripted.case import Case as ScriptedCase
-from ..scripted.clock import ClockPatchReport
+from ..scripted.clock_models import ClockPatchReport
 from ..scripted.result import RunEvidence
-from . import options
+from . import options, seams
 from .sink import ClockedSink
 
 
@@ -40,12 +40,15 @@ class Case(DrainOptions, SessionOptions, ScriptedCase, AgentFactory):
     Supply either ``agent`` (a no-arg factory returning an ``Agent``) or ``entrypoint``
     (an async ``entrypoint(ctx)`` callable or ``module:function`` reference)."""
 
-    entrypoint: Callable[[Any], Any] | str | None = None
+    entrypoint: Any = None
     prewarm: Callable[[Any], Any] | str | None = None
     room_name: str = "earful-room"
+    room_metadata: str = ""
     job_metadata: str = ""
     participant_identity: str = "caller"
+    participant_metadata: str = ""
     participant_attributes: dict[str, str] = field(default_factory=dict)
+    participant_kind: int | None = None
     sink: type[ClockedSink] = ClockedSink  # a faulty output is a subclass
     # Further AgentSession options, of those ``options.PASSED`` names.
     session_kwargs: dict[str, Any] = field(default_factory=dict)
@@ -80,11 +83,13 @@ class Case(DrainOptions, SessionOptions, ScriptedCase, AgentFactory):
                 "sees these; set them on that session"
             )
         if self.entrypoint is not None and not (
-            callable(self.entrypoint) or isinstance(self.entrypoint, str)
+            callable(self.entrypoint)
+            or isinstance(self.entrypoint, str)
+            or seams.is_server_or_options(self.entrypoint)
         ):
             raise ValueError(
-                "entrypoint must be an async function or module:function reference; "
-                f"got {type(self.entrypoint).__name__}"
+                "entrypoint must be an async function, AgentServer/WorkerOptions, or "
+                f"module:function reference; got {type(self.entrypoint).__name__}"
             )
         from .scenario import INLINE, describe
 

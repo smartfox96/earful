@@ -9,6 +9,7 @@ from typing import Any
 from . import case as cases
 from .case import Variable
 from .metamorphic_oracles import (
+    _spoken_segments,  # noqa: F401
     noise_diverges,
     noise_separated,
     retry_diverges,

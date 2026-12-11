@@ -9,6 +9,7 @@ from typing import Any
 import livekit.agents as lk
 from livekit.agents.utils import is_given
 
+from ..core.search import CaseRefused
 from . import seams
 
 _USE_ENTRYPOINT = "use Case(entrypoint=...) to virtualize providers in place"
@@ -155,6 +156,25 @@ def refuse_session_kwargs(given: Mapping[str, Any]) -> None:
             )
 
 
+_ENTRYPOINT_REFUSED_SESSION = (
+    "mcp_servers",
+    "tool_handling",
+    "expressive",
+    "use_tts_aligned_transcript",
+    "ivr_detection",
+)
+
+
+def refuse_entrypoint_session_kwargs(kwargs: Mapping[str, Any]) -> None:
+    """Refuse unsupported ``AgentSession`` options passed by an entrypoint."""
+    for name in _ENTRYPOINT_REFUSED_SESSION:
+        if name not in kwargs:
+            continue
+        value = kwargs[name]
+        if is_given(value) and bool(value):
+            raise CaseRefused(f"AgentSession sets {name!r}, which {REFUSED[name]}")
+
+
 def _sets(option: str, value: Any) -> bool:
     if not is_given(value):
         return False
@@ -219,6 +239,7 @@ __all__ = [
     "REFUSED",
     "agent_options",
     "agent_refusal",
+    "refuse_entrypoint_session_kwargs",
     "refuse_session_kwargs",
     "session_options",
 ]

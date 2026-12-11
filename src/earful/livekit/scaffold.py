@@ -28,12 +28,13 @@ from ..scripted.scaffold import (
     tests_lines,
 )
 from ..scripted.scaffold_target import FileTarget, entrypoint_kind
+from . import seams
 from .case import Case
 from .config import _session_kwargs
 from .options import agent_refusal
+from .tools import iter_function_tools
 
 _REFERENCE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$")
-_TOOLS = (lk_llm.FunctionTool, lk_llm.RawFunctionTool)
 
 
 def _resolve(reference: str) -> tuple[str, str, Any]:
@@ -47,7 +48,7 @@ def _resolve(reference: str) -> tuple[str, str, Any]:
         target = getattr(importlib.import_module(module), name)
     except (ImportError, AttributeError) as exc:
         raise ValueError(f"no agent {reference!r}: {exc}") from exc
-    if entrypoint_kind(target) == "livekit-agents":
+    if entrypoint_kind(target) == "livekit-agents" or seams.is_server_or_options(target):
         return module, name, target
     if not (inspect.isclass(target) and issubclass(target, lk.Agent)):
         raise ValueError(
@@ -97,7 +98,17 @@ def _tools(agent: type[lk.Agent], needs: list[inspect.Parameter]) -> tuple[list[
             raise ValueError(reason)
     finally:
         loop.close()
-    tools = sorted((t for t in found if isinstance(t, _TOOLS)), key=lambda t: t.info.name)
+    for tool in found:
+        if (reason := seams.toolset_refusal(tool)) is not None:
+            raise ValueError(reason)
+    tools = sorted(iter_function_tools(found), key=lambda t: t.info.name)
+    for tool in tools:
+        on_dup = seams.tool_on_duplicate(tool)
+        if on_dup not in (None, "allow"):
+            raise ValueError(
+                f"tool {tool.info.name!r} sets on_duplicate={on_dup!r}, which Earful does not "
+                "model; only on_duplicate='allow' is supported"
+            )
     return tools, wrapper
 
 
@@ -162,9 +173,18 @@ def scaffold(
         if (
             not (inspect.isclass(agent) and issubclass(agent, lk.Agent))
             and entrypoint_kind(agent) != "livekit-agents"
+            and not seams.is_server_or_options(agent)
         ):
             raise ValueError(f"{name} must be a LiveKit Agent subclass or entrypoint")
-    entry = inspect.iscoroutinefunction(agent)
+    entry = inspect.iscoroutinefunction(agent) or seams.is_server_or_options(agent)
+    detected_prewarm = (
+        seams.find_module_prewarm(agent) if inspect.iscoroutinefunction(agent) else None
+    )
+    prewarm_name: str | None = None
+    if detected_prewarm is not None:
+        prewarm_name = next(
+            (k for k, v in agent.__globals__.items() if v is detected_prewarm), None
+        )
     needs: list[inspect.Parameter] = []
     wrapper = False
     if entry:
@@ -179,6 +199,7 @@ def scaffold(
             Case(
                 name="init",
                 entrypoint=agent,
+                prewarm=detected_prewarm,
                 policy=ScriptedModel().otherwise(say="Ok."),
                 drain_delay=0.1,
                 drain_timeout=2.0,
@@ -216,14 +237,35 @@ def scaffold(
     if needs:
         bound.add("build")
     ref = "_target" if name in bound else name
+    prewarm_ref = (
+        ("_prewarm" if prewarm_name in (bound | {ref}) else prewarm_name)
+        if prewarm_name is not None
+        else None
+    )
     if file is None:
         imports = [
             f"from {module} import {name} as {ref}"
             if ref != name
             else f"from {module} import {name}"
         ]
+        if prewarm_name is not None and prewarm_ref is not None:
+            imports.append(
+                f"from {module} import {prewarm_name} as {prewarm_ref}"
+                if prewarm_ref != prewarm_name
+                else f"from {module} import {prewarm_name}"
+            )
     else:
         imports = file.imports(directory, alias=ref if ref != name else None)
+        if prewarm_name is not None and prewarm_ref is not None:
+            if imports and imports[-1].startswith("from "):
+                prefix = imports[-1].partition(" import ")[0]
+                imports.append(
+                    f"{prefix} import {prewarm_name} as {prewarm_ref}"
+                    if prewarm_ref != prewarm_name
+                    else f"{prefix} import {prewarm_name}"
+                )
+            else:
+                imports.append(f"{prewarm_ref} = {ref}.__globals__[{prewarm_name!r}]")
     lines = [
         f'"""A first Earful test of {name}, written by `earful init`. Edit what is marked."""',
         "",
@@ -273,6 +315,8 @@ def scaffold(
     ]
     if entry or wrapper:
         lines.append(f"        entrypoint={'_entrypoint' if wrapper else ref},")
+        if prewarm_ref is not None and not wrapper:
+            lines.append(f"        prewarm={prewarm_ref},")
     else:
         lines += [
             f"        agent={'build' if needs else ref},",

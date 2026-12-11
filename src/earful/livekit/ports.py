@@ -23,9 +23,10 @@ from .config import (
     _header,
     _session_kwargs,
     _switches,
+    make_agent_options_handler,
     watch_session_options,
 )
-from .container import VirtualJobContext
+from .container import VirtualEnv, VirtualJobContext
 from .entrypoint import start_entrypoint
 from .memory import watch_agent, watch_session_events
 from .providers import (
@@ -51,6 +52,9 @@ async def build(case: Case, context: RunContext) -> AsyncIterator[RunPorts]:
     try:
         async with AsyncExitStack() as stack:
             await stack.enter_async_context(seams.bind_http_context())
+            stack.enter_context(seams.patch_builtin_cancellable_tools(tools.witness_tool))
+            stack.enter_context(seams.patch_background_audio())
+            stack.enter_context(seams.stub_silero_vad())
             if case.entrypoint is not None:
                 yield await start_entrypoint(case, context, witness, stack)
             else:
@@ -85,12 +89,16 @@ async def _session(
 
     vctx = VirtualJobContext(
         room_name=case.room_name,
+        room_metadata=case.room_metadata,
         job_metadata=case.job_metadata,
         participant_identity=case.participant_identity,
+        participant_metadata=case.participant_metadata,
         participant_attributes=case.participant_attributes,
+        participant_kind=case.participant_kind,
         ledger=ledger,
         on_close=end,
     )
+    stack.enter_context(VirtualEnv())
     stack.enter_context(seams.bind_job_context(vctx))
     kit = build_kit(case, context, stack)
     session = lk.AgentSession(
@@ -110,10 +118,24 @@ async def _session(
     if refusal is not None:
         raise CaseRefused(refusal)
     found = {**tools.witness_session_tools(session), **await tools.witness_agent_tools(agent)}
+    agent_options_handler = make_agent_options_handler(ledger, witness, entrypoint=False)
+
+    checked = [agent]
 
     def _on_next_agent(next_agent: lk.Agent) -> None:
+        next_refusal = options.agent_refusal(next_agent, session)
+        if next_refusal is not None:
+            if any(f"sets its own {opt}" in next_refusal for opt in options.AGENT_REFUSED):
+                if witness.refusal is None:
+                    witness.refusal = next_refusal
+                raise CaseRefused(next_refusal)
+            if not any(next_agent is seen for seen in checked):
+                checked.append(next_agent)
+                harness_errors.append(f"an agent that became active during the run: {next_refusal}")
         tools.witness_agent_tools_sync(next_agent)
-        watch_agent(next_agent, context.raised, kit.handles)
+        watch_agent(
+            next_agent, context.raised, kit.handles, on_update_options=agent_options_handler
+        )
 
     seams.watch_activity_updates(session, _on_next_agent)
     scenario = _header(case, found, starting_history(agent.chat_ctx.items))
@@ -125,8 +147,6 @@ async def _session(
             harness_errors.append(
                 f"declared {name} = {value}, but the session holds {effective[name]}"
             )
-
-    checked = [agent]
 
     def on_close(event: Any) -> None:
         end(seams.close_reason(event.reason))
@@ -148,17 +168,24 @@ async def _session(
         watch_session_events(session, context.raised)
         watch_session_options(session, ledger, witness)
         watch_session_say(session, kit.tts, kit.handles)
-        watch_agent(agent, context.raised, kit.handles)
+        watch_agent(agent, context.raised, kit.handles, on_update_options=agent_options_handler)
 
         def _make_handoff(prev_update: Any) -> Any:
             def _watch_handoff(next_agent: lk.Agent) -> None:
-                watch_agent(next_agent, context.raised, kit.handles)
+                watch_agent(
+                    next_agent,
+                    context.raised,
+                    kit.handles,
+                    on_update_options=agent_options_handler,
+                )
                 prev_update(next_agent)
 
             return _watch_handoff
 
         seams.wrap_session_update_agent(session, _make_handoff)
         kit.model.memory.seed(list(agent.chat_ctx.items))
+        vctx.room.set_connected(True)
+        vctx.attach_session(session)
         await session.start(agent)
 
     async def check_tools_after_close() -> None:
@@ -179,6 +206,7 @@ async def _session(
         closed=closed,
         on_start=on_start,
         after_close_session=check_tools_after_close,
+        on_disconnect=lambda: vctx.room.disconnect_remote(case.participant_identity),
     )
 
 

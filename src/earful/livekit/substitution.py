@@ -121,6 +121,11 @@ def substitute_agent_providers(
         seams.clear_agent_provider(agent, option)
     handling = seams.turn_handling(agent)
     td = handling.get("turn_detection") if isinstance(handling, dict) else None
+    if is_given(td) and td == "manual":
+        raise CaseRefused(
+            f"{label} sets turn_detection='manual': Earful scripts the VAD, and runs "
+            "only the framework's default on it (None or 'vad')"
+        )
     if is_given(td) and td not in (None, "vad") and not isinstance(td, ScriptedTurnDetector):
         substituted[f"{label}.turn_detection"] = describe_provider(td)
         seams.set_agent_turn_detector(agent, turn_detector)
@@ -174,6 +179,11 @@ def substitute_session_kwargs(
     if isinstance(given, dict):
         th = dict(given)
         td = th.get("turn_detection", seams.NOT_GIVEN)
+        if is_given(td) and td == "manual":
+            raise CaseRefused(
+                "AgentSession sets turn_detection='manual': Earful scripts the VAD, and runs "
+                "only the framework's default on it (None or 'vad')"
+            )
         if is_given(td) and td not in (None, "vad") and not isinstance(td, ScriptedTurnDetector):
             substituted["turn_detection"] = describe_provider(td)
             th["turn_detection"] = turn_detector
@@ -186,6 +196,11 @@ def substitute_session_kwargs(
         return
 
     td = kwargs.pop("turn_detection", seams.NOT_GIVEN)
+    if is_given(td) and td == "manual":
+        raise CaseRefused(
+            "AgentSession sets turn_detection='manual': Earful scripts the VAD, and runs "
+            "only the framework's default on it (None or 'vad')"
+        )
     if is_given(td) and td not in (None, "vad") and not isinstance(td, ScriptedTurnDetector):
         substituted["turn_detection"] = describe_provider(td)
         resolved_td: Any = turn_detector

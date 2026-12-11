@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable, Iterator
+import importlib
+from collections.abc import AsyncIterator, Callable, Generator, Iterator
 from typing import Any
 
 import livekit.agents as lk
@@ -246,3 +248,214 @@ def current_agent(session: Any) -> Any:
         return getattr(session, "current_agent", None)
     except RuntimeError:
         return None
+
+
+def client_initiated_reason() -> Any:
+    """Return ``rtc.DisconnectReason.CLIENT_INITIATED``."""
+    return rtc.DisconnectReason.CLIENT_INITIATED
+
+
+def participant_kind(name: str) -> int:
+    """Return the integer ``rtc.ParticipantKind`` value for ``name`` (standard/sip/agent)."""
+    return int(rtc.ParticipantKind.Value(f"PARTICIPANT_KIND_{name.upper()}"))
+
+
+class _FallbackTagger:
+    def __init__(self) -> None:
+        self._tags: dict[str, dict[str, Any] | None] = {}
+        self._outcome_reason: str | None = None
+
+    def success(self, reason: str | None = None) -> None:
+        self._tags.pop("lk.fail", None)
+        self._tags["lk.success"] = None
+        self._outcome_reason = reason
+
+    def fail(self, reason: str | None = None) -> None:
+        self._tags.pop("lk.success", None)
+        self._tags["lk.fail"] = None
+        self._outcome_reason = reason
+
+    def add(self, tag: str, *, metadata: dict[str, Any] | None = None) -> None:
+        self._tags[tag] = metadata
+
+    def remove(self, tag: str) -> None:
+        self._tags.pop(tag, None)
+
+    @property
+    def tags(self) -> set[str]:
+        return set(self._tags)
+
+    @property
+    def outcome(self) -> str | None:
+        if "lk.success" in self._tags:
+            return "success"
+        if "lk.fail" in self._tags:
+            return "fail"
+        return None
+
+    @property
+    def outcome_reason(self) -> str | None:
+        return self._outcome_reason
+
+
+def make_tagger() -> Any:
+    """Return a LiveKit ``Tagger`` on 1.9+ releases, or a compatible fallback on earlier ones."""
+    tagger_cls = getattr(lk_job, "Tagger", None)
+    return tagger_cls() if callable(tagger_cls) else _FallbackTagger()
+
+
+def is_server_or_options(target: Any) -> bool:
+    """Whether ``target`` is a LiveKit ``AgentServer``, ``WorkerOptions``, or ``ServerOptions``."""
+    classes = tuple(
+        cls
+        for name in ("AgentServer", "WorkerOptions", "ServerOptions")
+        if isinstance((cls := getattr(lk, name, None)), type)
+    )
+    return bool(classes) and isinstance(target, classes)
+
+
+def _is_default_prewarm(fn: Any) -> bool:
+    return fn is None or getattr(fn, "__name__", "") == "_default_setup_fnc"
+
+
+def unwrap_entrypoint_target(target: Any) -> tuple[Callable[..., Any], Callable[..., Any] | None]:
+    """Extract ``(entrypoint_fnc, prewarm_fnc)`` from ``AgentServer`` / ``WorkerOptions``."""
+    server_cls = getattr(lk, "AgentServer", None)
+    if isinstance(server_cls, type) and isinstance(target, server_cls):
+        entry = getattr(target, "_entrypoint_fnc", None)
+        if entry is None:
+            raise ValueError("AgentServer has no registered @server.rtc_session() entrypoint")
+        if not callable(entry):
+            raise TypeError("AgentServer._entrypoint_fnc is not callable")
+        setup = getattr(target, "_setup_fnc", None)
+        return entry, (None if _is_default_prewarm(setup) else setup)
+    entry = getattr(target, "entrypoint_fnc", None)
+    if entry is None:
+        raise ValueError(f"{type(target).__name__} has no entrypoint_fnc")
+    if not callable(entry):
+        raise TypeError(f"{type(target).__name__}.entrypoint_fnc is not callable")
+    prewarm = getattr(target, "prewarm_fnc", None)
+    return entry, (None if _is_default_prewarm(prewarm) else prewarm)
+
+
+def find_module_prewarm(entry_fn: Any) -> Callable[..., Any] | None:
+    """Find a module-level ``AgentServer._setup_fnc`` or ``WorkerOptions.prewarm_fnc``
+    registered alongside ``entry_fn``."""
+    globs = getattr(entry_fn, "__globals__", None)
+    if not isinstance(globs, dict):
+        return None
+    for value in globs.values():
+        if not is_server_or_options(value):
+            continue
+        try:
+            found_entry, prewarm = unwrap_entrypoint_target(value)
+        except ValueError:
+            continue
+        if found_entry is entry_fn and prewarm is not None:
+            return prewarm
+    return None
+
+
+class _StubPlayHandle:
+    def done(self) -> bool:
+        return True
+
+    def stop(self) -> None:
+        pass
+
+    async def wait_for_playout(self) -> None:
+        return None
+
+    def __await__(self) -> Generator[Any, None, _StubPlayHandle]:
+        async def _done() -> _StubPlayHandle:
+            return self
+
+        return _done().__await__()
+
+
+@contextlib.contextmanager
+def patch_background_audio() -> Iterator[None]:
+    """Patch ``BackgroundAudioPlayer`` to deterministic in-memory no-ops during a run."""
+    bap_cls = getattr(lk, "BackgroundAudioPlayer", None)
+    if bap_cls is None:
+        yield
+        return
+    try:
+        from livekit.agents.voice.background_audio import PlayHandle
+    except ImportError:
+        PlayHandle = None  # type: ignore[assignment,misc]
+
+    def _init(
+        self: Any,
+        *,
+        ambient_sound: Any = NOT_GIVEN,
+        thinking_sound: Any = NOT_GIVEN,
+        stream_timeout_ms: int = 200,
+    ) -> None:
+        _ = stream_timeout_ms
+        self._ambient_sound = ambient_sound if ambient_sound is not NOT_GIVEN else None
+        self._thinking_sound = thinking_sound if thinking_sound is not NOT_GIVEN else None
+        self.publication = None
+        self._play_tasks = []
+        self._ambient_handle = None
+        self._thinking_handle = None
+
+    async def _start(self: Any, *_args: Any, **_kwargs: Any) -> None:
+        _ = self
+
+    def _play(self: Any, *_args: Any, **_kwargs: Any) -> Any:
+        _ = self
+        if PlayHandle is not None:
+            try:
+                asyncio.get_running_loop()
+                handle = PlayHandle()
+                handle._mark_playout_done()
+                return handle
+            except RuntimeError:
+                pass
+        return _StubPlayHandle()
+
+    async def _aclose(self: Any) -> None:
+        _ = self
+
+    with (
+        patches.attribute(bap_cls, "__init__", _init),
+        patches.attribute(bap_cls, "start", _start),
+        patches.attribute(bap_cls, "play", _play),
+        patches.attribute(bap_cls, "aclose", _aclose),
+    ):
+        yield
+
+
+class _StubSileroVAD:
+    model = "silero-stub"
+    provider = "earful"
+
+
+@contextlib.contextmanager
+def stub_silero_vad() -> Iterator[None]:
+    """Stub ``livekit.plugins.silero.VAD.load`` when installed so prewarm spawns no ONNX threads."""
+    try:
+        silero = importlib.import_module("livekit.plugins.silero")
+    except ImportError:
+        yield
+        return
+    vad_cls = getattr(silero, "VAD", None)
+    if vad_cls is None or not hasattr(vad_cls, "load"):
+        yield
+        return
+
+    def _load(cls: Any, *_args: Any, **_kwargs: Any) -> Any:
+        _ = cls
+        return _StubSileroVAD()
+
+    with patches.attribute(vad_cls, "load", classmethod(_load)):
+        yield
+
+
+def wrap_agent_update_options(
+    agent: lk.Agent, make_wrapper: Callable[[Callable[..., Any]], Callable[..., Any]]
+) -> None:
+    """Wrap ``agent.update_options`` on 1.8+/1.9+ LiveKit agents when present."""
+    if callable(getattr(agent, "update_options", None)):
+        patches.wrap(agent, "update_options", make_wrapper)
