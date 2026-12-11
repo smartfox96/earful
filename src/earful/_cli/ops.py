@@ -291,16 +291,15 @@ def _init(args: argparse.Namespace) -> int:
                 "As a function it would be a Pipecat bot or entrypoint, and pipecat-ai is not "
                 'installed. Install it with: pip install "earful[pipecat]"'
             ) from exc
-        if importlib.util.find_spec("livekit") is None or (
-            isinstance(exc.name, str) and exc.name.split(".")[0] == "livekit"
-        ):
+        if isinstance(exc.name, str) and exc.name.split(".")[0] == "livekit":
             raise Refused(
                 f"{args.agent} needs livekit-agents, which is not installed. Install it with: "
                 'pip install "earful[livekit]"'
             ) from exc
         if named is not None:
             raise Refused(
-                f"{args.agent} must be a LiveKit Agent/entrypoint or a Pipecat bot/entrypoint"
+                f"{args.agent} must be a LiveKit Agent subclass or a Pipecat bot function "
+                "(or an async entrypoint)"
             ) from exc
         raise Refused(
             f"{args.agent} needs livekit-agents, which is not installed. Install it with: "

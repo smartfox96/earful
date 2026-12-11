@@ -290,7 +290,7 @@ def summarize(
         if isinstance(content, list):
             text = " ".join(part.get("text", "") for part in content if isinstance(part, dict))
         deferred = async_tool_messages.parse_message(cast(LLMStandardMessage, message))
-        if deferred is not None and deferred.kind == "started":
+        if deferred is not None and deferred.kind in ("started", "intermediate"):
             continue
         if role == "tool" or (deferred is not None and deferred.kind == "final"):
             call_id = deferred.tool_call_id if deferred else message.get("tool_call_id")

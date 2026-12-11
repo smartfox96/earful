@@ -130,6 +130,16 @@ class Registrations:
 @contextmanager
 def tap_llm_registrations(*ignored: LLMService) -> Iterator[Registrations]:
     tap = Registrations()
+    created_here: set[int] = set()
+    saved_functions: dict[int, tuple[LLMService, dict[Any, Any]]] = {}
+
+    def _protect_external(service: LLMService) -> None:
+        sid = id(service)
+        if sid in created_here or sid in saved_functions:
+            return
+        funcs = vars(service).get("_functions")
+        if isinstance(funcs, dict):
+            saved_functions[sid] = (service, dict(funcs))
 
     def registration(method: Callable[..., Any], *, direct: bool) -> Callable[..., Any]:
         @wraps(method)
@@ -137,6 +147,7 @@ def tap_llm_registrations(*ignored: LLMService) -> Iterator[Registrations]:
             if service in ignored:
                 method(service, *args, **kwargs)
                 return
+            _protect_external(service)
             # Capture positional and keyword spellings of the two public signatures.
             if direct:
                 handler = args[0] if args else kwargs.pop("handler")
@@ -171,6 +182,7 @@ def tap_llm_registrations(*ignored: LLMService) -> Iterator[Registrations]:
             if service in ignored:
                 method(service, argument)
                 return
+            _protect_external(service)
             tools = tap.tools(service, None)
             method(service, argument)
             name = DirectFunctionWrapper(argument).name if direct else argument
@@ -185,6 +197,7 @@ def tap_llm_registrations(*ignored: LLMService) -> Iterator[Registrations]:
 
     @wraps(original_init)
     def initialize(service: LLMService, *args: Any, **kwargs: Any) -> None:
+        created_here.add(id(service))
         tap.records[service] = {}
         original_init(service, *args, **kwargs)
 
@@ -198,4 +211,9 @@ def tap_llm_registrations(*ignored: LLMService) -> Iterator[Registrations]:
         ):
             wrapped = make(getattr(LLMService, name), direct="direct" in name)
             stack.enter_context(patches.attribute(LLMService, name, wrapped))
-        yield tap
+        try:
+            yield tap
+        finally:
+            for svc, orig_funcs in saved_functions.values():
+                if "_functions" in vars(svc):
+                    svc._functions = orig_funcs

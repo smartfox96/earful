@@ -114,8 +114,64 @@ def patch_runner_run(on_run: Callable[..., Awaitable[None]]) -> Iterator[None]:
 def client_id(client: Any, default: str) -> str:
     """Read the client identifier from a Pipecat transport client dict or object."""
     if isinstance(client, dict):
-        return str(client.get("id", default))
-    return str(getattr(client, "id", default))
+        return str(client.get("id") or client.get("pc_id") or default)
+    return str(getattr(client, "id", None) or getattr(client, "pc_id", None) or default)
+
+
+def disable_runner_signals(runner: WorkerRunner) -> None:
+    """Prevent ``WorkerRunner`` from registering SIGINT/SIGTERM handlers during virtual runs."""
+    if hasattr(runner, "_handle_sigint"):
+        patches.setattr(runner, "_handle_sigint", False)
+    if hasattr(runner, "_handle_sigterm"):
+        patches.setattr(runner, "_handle_sigterm", False)
+
+
+@contextmanager
+def patch_create_transport(
+    entry_fn: Any,
+    make_transport: Callable[[Any, Any], Awaitable[Any]],
+) -> Iterator[None]:
+    """Patch ``pipecat.runner.utils.create_transport`` and any direct import in ``entry_fn``."""
+    from pipecat.runner import utils as runner_utils
+
+    orig = getattr(runner_utils, "create_transport", None)
+    with patches.scope():
+        patches.setattr(runner_utils, "create_transport", make_transport)
+        globs = getattr(entry_fn, "__globals__", None)
+        if isinstance(globs, dict) and orig is not None:
+            for key, value in list(globs.items()):
+                if value is orig:
+                    patches.setitem(globs, key, make_transport)
+        yield
+
+
+def extract_transport_vad(
+    transport_params: Any,
+) -> tuple[Any | None, float | None, float | None, Any | None]:
+    """Extract ``(vad_analyzer, start_secs, stop_secs, turn_analyzer)`` from params."""
+    if not isinstance(transport_params, dict) or not transport_params:
+        return None, None, None, None
+    ordered = [
+        *(k for k in ("webrtc", "daily") if k in transport_params),
+        *(k for k in transport_params if k not in ("webrtc", "daily")),
+    ]
+    for key in ordered:
+        factory = transport_params[key]
+        try:
+            params = factory() if callable(factory) else factory
+        except Exception:  # noqa: BLE001, S112
+            continue
+        vad = getattr(params, "vad_analyzer", None)
+        turn = getattr(params, "turn_analyzer", None)
+        if vad is not None or turn is not None:
+            vad_params = getattr(vad, "params", None)
+            return (
+                vad,
+                getattr(vad_params, "start_secs", None),
+                getattr(vad_params, "stop_secs", None),
+                turn,
+            )
+    return None, None, None, None
 
 
 def runner_workers(runner: WorkerRunner) -> list[Any]:
@@ -166,13 +222,15 @@ def configure_worker(worker: PipelineWorker, *, clock: Any | None, sample_rate: 
 
 
 def _holding(pipeline: Pipeline, member: FrameProcessor) -> Pipeline | None:
-    """The ``Pipeline`` whose own list holds ``member``, searched through nested pipelines."""
+    """The plain ``Pipeline`` whose own list holds ``member``, through plain nested pipelines."""
+    if type(pipeline) is not Pipeline:
+        return None
     processors = getattr(pipeline, "_processors", None)
     if not isinstance(processors, list):
         return None
     if any(proc is member for proc in processors):
         return pipeline
-    nested = (_holding(proc, member) for proc in processors if isinstance(proc, Pipeline))
+    nested = (_holding(proc, member) for proc in processors if type(proc) is Pipeline)
     return next((found for found in nested if found is not None), None)
 
 
@@ -252,6 +310,27 @@ def call_event(obj: BaseObject, name: str, *args: Any) -> Awaitable[None]:
     return obj._call_event_handler(name, *args)
 
 
+async def call_event_adaptive(obj: BaseObject, name: str, *optional_args: Any) -> None:
+    """Invoke registered handlers for ``name``, passing ``optional_args`` only if accepted."""
+    entry = getattr(obj, "_event_handlers", {}).get(name)
+    if entry is None:
+        return
+    for handler in list(entry.handlers):
+        try:
+            params = list(inspect.signature(handler).parameters.values())
+            accepts_varargs = any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params)
+            pos = sum(
+                1
+                for p in params
+                if p.kind
+                in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            )
+            pass_args = optional_args if accepts_varargs else optional_args[: max(0, pos - 1)]
+        except (TypeError, ValueError):
+            pass_args = ()
+        await obj._run_handler(entry.name, handler, *pass_args)
+
+
 def has_event_handlers(obj: BaseObject, name: str) -> bool:
     """Whether ``obj`` has any handlers registered for ``name``."""
     entry = getattr(obj, "_event_handlers", {}).get(name)
@@ -303,6 +382,13 @@ def virtualize_turn_completion(user_agg: Any, fallback_speech_timeout: float) ->
             user_stop.SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=fallback_speech_timeout)
         )
     patches.setattr(strategies, "stop", remaining)
+    param_strategies = getattr(params, "user_turn_strategies", None)
+    if param_strategies is not None and param_strategies is not strategies:
+        param_declared = list(getattr(param_strategies, "stop", None) or ())
+        param_remaining = [s for s in param_declared if not is_completion(getattr(s, "inner", s))]
+        if not param_remaining:
+            param_remaining = list(remaining)
+        patches.setattr(param_strategies, "stop", param_remaining)
     resolve = getattr(controller, "_stop_strategies_of", None)
     active_now = resolve(strategies) if resolve else list(remaining)
     patches.setattr(controller, "_user_turn_stop_strategies", active_now)
@@ -315,6 +401,24 @@ def virtualize_turn_completion(user_agg: Any, fallback_speech_timeout: float) ->
         if completion is not None
         else "LLMTurnCompletionUserTurnStopStrategy"
     )
+
+
+def stop_mode(user: Any) -> str:
+    """Return the user aggregator's stop strategy combination mode ('all' or 'first')."""
+    params = aggregator_params(user)
+    strat_params = getattr(params, "user_turn_strategies_params", None)
+    mode = getattr(strat_params, "stop_mode", None)
+    val = getattr(mode, "value", mode)
+    return str(val) if val is not None else "all"
+
+
+def set_stop_timeout(user: Any, timeout: float) -> None:
+    """Override ``user_turn_stop_timeout`` on an entrypoint's ``LLMUserAggregator``."""
+    params = aggregator_params(user)
+    patches.setattr(params, "user_turn_stop_timeout", timeout)
+    controller = turn_controller(user)
+    if hasattr(controller, "_user_turn_stop_timeout"):
+        patches.setattr(controller, "_user_turn_stop_timeout", timeout)
 
 
 def turn_analyzer_strategies(user: Any) -> list[TurnAnalyzerUserTurnStopStrategy]:

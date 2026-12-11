@@ -81,6 +81,39 @@ def realtime_turn_detection_disabled(service: Any) -> bool:
     return bool(fn()) if callable(fn) else False
 
 
+def realtime_outputs_text_only(service: Any) -> bool:
+    """Whether a Pipecat realtime LLM is configured to output text without audio."""
+    props = getattr(getattr(service, "settings", None), "session_properties", None)
+    if props is None:
+        return False
+    mods = (
+        props.get("output_modalities") or props.get("modalities")
+        if isinstance(props, dict)
+        else getattr(props, "output_modalities", None) or getattr(props, "modalities", None)
+    )
+    if not isinstance(mods, (list, tuple)):
+        return False
+    norm = {str(m).lower() for m in mods}
+    return "text" in norm and "audio" not in norm
+
+
+def wrap_missing_function_handler(service: Any, on_missing: Callable[[str], None]) -> None:
+    """Record ``tool_call_id`` when ``LLMService`` dispatches a missing-function fallback."""
+    if not callable(getattr(service, "_missing_function_call_handler", None)):
+        return
+
+    def _make(orig: Any) -> Any:
+        async def _wrapped(params: Any) -> Any:
+            call_id = getattr(params, "tool_call_id", None)
+            if isinstance(call_id, str) and call_id:
+                on_missing(call_id)
+            return await orig(params)
+
+        return _wrapped
+
+    patches.wrap(service, "_missing_function_call_handler", _make)
+
+
 # The function-call settings an ``LLMService`` keeps, and which run its handlers.
 _LLM_SETTINGS = {
     "function_call_timeout_secs": "_function_call_timeout_secs",
@@ -181,8 +214,8 @@ def service_member(service: Any, name: str) -> Any:
         return getattr(service, name)
     except AttributeError:
         raise ValueError(
-            f"this pipecat-ai release keeps LLMService.{name} where Earful cannot read it, "
-            "so the functions the bot registers could not be witnessed"
+            f"this pipecat-ai release keeps {type(service).__name__}.{name} where Earful cannot "
+            "read it, so the run could not inspect the service"
         ) from None
 
 

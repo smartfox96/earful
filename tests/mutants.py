@@ -3554,8 +3554,8 @@ MUTANTS = [
     Mutant(
         "pipecat: a bot that is not a function is called",
         "src/earful/pipecat/harness.py",
-        "    if case.bot is not None and not callable(case.bot):\n",
-        "    if False:\n",
+        "        if not callable(case.bot):\n",
+        "        if False:\n",
         first="pipecat_refuses_a_case_that_could_not_run",
     ),
     Mutant(
@@ -6138,7 +6138,7 @@ MUTANTS = [
     Mutant(
         "pipecat scaffold: a function registered by name alone is not found",
         "src/earful/pipecat/scaffold.py",
-        "        found.setdefault(name, None)\n",
+        "        if found.get(name) is None:\n            found[name] = params\n",
         "        pass\n",
         first="needs_more_than_its_model",
     ),
@@ -6946,7 +6946,7 @@ MUTANTS = [
     ),
     Mutant(
         "pipecat container: ScriptedTurnAnalyzer ignores late_eou fault",
-        "src/earful/pipecat/container.py",
+        "src/earful/pipecat/transport.py",
         "        if self._turns in self._late:\n",
         "        if False:\n",
         first="pipecat_stt_revise_and_turn_analyzer_faults",
@@ -6974,7 +6974,7 @@ MUTANTS = [
     ),
     Mutant(
         "pipecat container: VirtualTransport.fire_disconnected skips on_client_disconnected",
-        "src/earful/pipecat/container.py",
+        "src/earful/pipecat/transport.py",
         '        await seams.call_event(self, "on_client_disconnected", self._client)\n',
         "        pass\n",
         first="function_calling_entrypoint_with_silero_vad_smart_turn_and_connect_greeting",
@@ -7619,7 +7619,7 @@ MUTANTS = [
     ),
     Mutant(
         "pipecat/container: ScriptedTurnAnalyzer.analyze_end_of_turn omit self._ledger.append('world', 'provider.fault_injected', of='turn.late_eou',…",
-        "src/earful/pipecat/container.py",
+        "src/earful/pipecat/transport.py",
         '                self._ledger.append(\n                    "world", "provider.fault_injected", of="turn.late_eou", nth=self._turns, us=us\n                )\n',
         "                pass\n",
         first="pipecat_stt_revise_and_turn_analyzer_faults",
@@ -7632,29 +7632,22 @@ MUTANTS = [
         first="realtime_llm_service_runs_in_memory_and_records_substitution",
     ),
     Mutant(
-        "pipecat/container: ScriptedTurnAnalyzer.analyze_end_of_turn reverse self._turns in self._early",
-        "src/earful/pipecat/container.py",
-        "        if self._turns in self._early:\n",
-        "        if not (self._turns in self._early):\n",
-        first="entrypoint_accepts_module_function_string_and_runner_args_body",
-    ),
-    Mutant(
         "pipecat/container: ScriptedTurnAnalyzer.analyze_end_of_turn reverse self._turns in self._late",
-        "src/earful/pipecat/container.py",
+        "src/earful/pipecat/transport.py",
         "        if self._turns in self._late:\n",
         "        if not (self._turns in self._late):\n",
         first="entrypoint_accepts_module_function_string_and_runner_args_body",
     ),
     Mutant(
         "pipecat/container: ScriptedTurnAnalyzer.analyze_end_of_turn reverse self._ledger is not None",
-        "src/earful/pipecat/container.py",
+        "src/earful/pipecat/transport.py",
         "            us = self._late[self._turns]\n            if self._ledger is not None:\n                self._ledger.append(\n",
         "            us = self._late[self._turns]\n            if not (self._ledger is not None):\n                self._ledger.append(\n",
         first="pipecat_stt_revise_and_turn_analyzer_faults",
     ),
     Mutant(
         "pipecat/container: ScriptedTurnAnalyzer.analyze_end_of_turn reverse us > 0",
-        "src/earful/pipecat/container.py",
+        "src/earful/pipecat/transport.py",
         "            if us > 0:\n",
         "            if not (us > 0):\n",
         first="pipecat_stt_revise_and_turn_analyzer_faults",
@@ -7723,17 +7716,17 @@ MUTANTS = [
         first="realtime_llm_service_runs_in_memory_and_records_substitution",
     ),
     Mutant(
-        "pipecat/entrypoint: _find_pipeline_worker reverse isinstance(worker, PipelineWorker)",
+        "pipecat/entrypoint: _find_pipeline_worker reverse worker is not None",
         "src/earful/pipecat/entrypoint.py",
-        "    if isinstance(worker, PipelineWorker):\n",
-        "    if not (isinstance(worker, PipelineWorker)):\n",
+        "    if worker is not None and not any(w is worker for w in all_workers):\n",
+        "    if False:\n",
         first="realtime_llm_service_runs_in_memory_and_records_substitution",
     ),
     Mutant(
-        "pipecat/entrypoint: _find_pipeline_worker reverse isinstance(candidate, PipelineWorker)",
+        "pipecat/entrypoint: _find_pipeline_worker reverse isinstance(w, PipelineWorker)",
         "src/earful/pipecat/entrypoint.py",
-        "        if isinstance(candidate, PipelineWorker):\n",
-        "        if not (isinstance(candidate, PipelineWorker)):\n",
+        "    pipeline_workers = [w for w in all_workers if isinstance(w, PipelineWorker)]\n",
+        "    pipeline_workers = [w for w in all_workers if not isinstance(w, PipelineWorker)]\n",
         first="worker_runner_add_workers_and_custom_vad_params",
     ),
     Mutant(
@@ -7998,7 +7991,7 @@ MUTANTS = [
     Mutant(
         "pipecat/seams/pipeline: replace_in_pipeline return False (2)",
         "src/earful/pipecat/seams/pipeline.py",
-        "    nested = (_holding(proc, member) for proc in processors if isinstance(proc, Pipeline))\n    return next((found for found in nested if found is not None), None)\n",
+        "    nested = (_holding(proc, member) for proc in processors if type(proc) is Pipeline)\n    return next((found for found in nested if found is not None), None)\n",
         "    return None\n",
         first="pipeline_and_worker_mutation_seams",
     ),

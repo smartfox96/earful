@@ -15,6 +15,7 @@ from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.services.llm_service import LLMService
 
 from ..scripted.discovery import dry_boot
+from ..scripted.env import VirtualEnv
 from ..scripted.playbook import ScriptedModel
 from ..scripted.scaffold import (
     Scaffold,
@@ -37,16 +38,21 @@ class _Reader(LLMService):
 
     def __init__(self) -> None:
         super().__init__()
-        self.declared_names: dict[str, None] = {}
+        self.declared_names: dict[str, dict[str, Any] | None] = {}
 
     def register_function(self, function_name: str | None, handler: Any, **kwargs: Any) -> None:
         super().register_function(function_name, handler, **kwargs)
         if function_name is not None:
-            self.declared_names[function_name] = None
+            self.declared_names.setdefault(function_name, None)
 
     def register_direct_function(self, handler: Any, **kwargs: Any) -> None:
         super().register_direct_function(handler, **kwargs)
-        self.declared_names[DirectFunctionWrapper(handler).name] = None
+        schema = DirectFunctionWrapper(handler).to_function_schema()
+        self.declared_names[schema.name] = {
+            "type": "object",
+            "properties": schema.properties,
+            "required": schema.required,
+        }
 
     def unregister_function(self, function_name: str | None) -> None:
         super().unregister_function(function_name)
@@ -111,19 +117,42 @@ def _functions(bot: Any, needs: list[inspect.Parameter]) -> dict[str, dict[str, 
     found: dict[str, dict[str, Any] | None] = {}
     tools = seams.advertised_tools(context)
     _schemas(found, tools)
-    for name in reader.declared_names:
-        found.setdefault(name, None)
+    for name, params in reader.declared_names.items():
+        if found.get(name) is None:
+            found[name] = params
     return dict(sorted(found.items()))
 
 
 def _schemas(found: dict[str, dict[str, Any] | None], tools: Any) -> None:
-    for schema in tools.standard_tools if isinstance(tools, ToolsSchema) else []:
-        if isinstance(schema, FunctionSchema):
-            found[schema.name] = {
-                "type": "object",
-                "properties": schema.properties,
-                "required": schema.required,
-            }
+    if isinstance(tools, ToolsSchema):
+        for schema in tools.standard_tools:
+            if isinstance(schema, FunctionSchema):
+                found[schema.name] = {
+                    "type": "object",
+                    "properties": schema.properties,
+                    "required": schema.required,
+                }
+    elif isinstance(tools, list):
+        for entry in tools:
+            if isinstance(entry, FunctionSchema):
+                found[entry.name] = {
+                    "type": "object",
+                    "properties": entry.properties,
+                    "required": entry.required,
+                }
+            elif isinstance(entry, dict) and entry.get("type") == "function":
+                fn = entry.get("function", entry)
+                if isinstance(fn, dict) and isinstance(fn.get("name"), str):
+                    params = fn.get("parameters")
+                    found[fn["name"]] = (
+                        {
+                            "type": "object",
+                            "properties": params.get("properties", {}),
+                            "required": params.get("required", []),
+                        }
+                        if isinstance(params, dict)
+                        else None
+                    )
 
 
 def _call(functions: dict[str, dict[str, Any] | None]) -> tuple[str, dict[str, Any]]:
@@ -163,32 +192,36 @@ def scaffold(
             raise ValueError(f"{name} is not a function")
     entry = entrypoint_kind(bot) == "pipecat-ai"
     needs: list[inspect.Parameter] = []
-    if entry:
-        from .harness import run_case
+    from .api import _quiet_framework
 
-        functions: dict[str, dict[str, Any] | None] = {}
+    with _quiet_framework():
+        if entry:
+            from .harness import run_case
 
-        def collect(registered: set[str], advertised: Any) -> None:
-            for n in registered - {"*"}:
-                functions.setdefault(n, None)
-            _schemas(functions, advertised)
+            functions: dict[str, dict[str, Any] | None] = {}
 
-        dry_boot(
-            Case(
-                name="init",
-                entrypoint=bot,
-                policy=ScriptedModel().otherwise(say="Ok."),
-                drain_delay=0.1,
-                drain_timeout=2.0,
-                allow_daemon_threads=True,
-            ),
-            run_case,
-            collect,
-            writes=bool(writes),
-        )
-    else:
-        needs = _needs(bot)
-        functions = _functions(bot, needs)
+            def collect(registered: set[str], advertised: Any) -> None:
+                for n in registered - {"*"}:
+                    functions.setdefault(n, None)
+                _schemas(functions, advertised)
+
+            dry_boot(
+                Case(
+                    name="init",
+                    entrypoint=bot,
+                    policy=ScriptedModel().otherwise(say="Ok."),
+                    drain_delay=0.1,
+                    drain_timeout=2.0,
+                    allow_daemon_threads=True,
+                ),
+                run_case,
+                collect,
+                writes=bool(writes),
+            )
+        else:
+            needs = _needs(bot)
+            with VirtualEnv():
+                functions = _functions(bot, needs)
     names = sorted(functions)
     selected = select_writes(writes, names)
     called, arguments = _call({n: functions[n] for n in selected}) if selected else ("", {})
