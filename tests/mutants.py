@@ -2019,7 +2019,7 @@ MUTANTS = [
         "L1: a timed-out wait is not declared time",
         "src/earful/core/checker/l1_faults.py",
         '            if e.timed_out is not None:\n                intervals.append(\n                    (max(t_start, req_t), min(t_end, req_t + int(e.timed_out["data"]["after_us"])))\n                )\n                continue\n',
-        "            if False:\n                continue\n",
+        "            if e.timed_out is not None:\n                continue\n",
         first="a_write_the_caller_gave_up_on_adds_the_wait",
     ),
     Mutant(
@@ -2623,9 +2623,9 @@ MUTANTS = [
     ),
     Mutant(
         "harness: a run with an unpatched clock is valid",
-        "src/earful/scripted/kernel/run.py",
-        "patch_report().unpatched if on_virtual_clock else ()",
-        "()",
+        "src/earful/scripted/clock_models.py",
+        "_REPORT.unpatched = sorted(unpatched)",
+        "_REPORT.unpatched = []",
         first="cannot_be_patched",
     ),
     Mutant(
@@ -4672,8 +4672,8 @@ MUTANTS = [
     Mutant(
         "scaffold: a whole number is given a text",
         "src/earful/scripted/scaffold.py",
-        '_PLAIN = {"integer": 1, ',
-        '_PLAIN = {"integer": "example", ',
+        'if kind == "integer":\n            return int(val)',
+        'if kind == "integer":\n            return "example"',
         first="a_value_for_each_argument_the_tool_requires",
     ),
     Mutant(
@@ -5192,7 +5192,7 @@ MUTANTS = [
         "src/earful/pipecat/memory.py",
         "(call_id in error_results and error_results[call_id] == text)",
         "False",
-        first="recognizes_a_framework_refusal",
+        first="matches_the_recorded_refusal",
     ),
     Mutant(
         "pipecat: an async tool's final result is read as a system message",
@@ -5545,7 +5545,7 @@ MUTANTS = [
         "src/earful/livekit/witness.py",
         "    if any(agent is seen for seen in checked):\n        return\n",
         "    if True:\n        return\n",
-        first="handed_over_to_is_held",
+        first="the_witness_follow_a_handoff",
     ),
     Mutant(
         "livekit options: Case.allow_interruptions does not reach the session",

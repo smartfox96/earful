@@ -11,13 +11,14 @@ from typing import Any
 
 import pytest
 
-from earful import expect
+from earful import ContextPolicy, expect
 from earful.core.checker import NOT_EXERCISED, PASS, View, check, l1_faults
 from earful.core.checker.playing import Playing
 from earful.core.checker.records import Playout, Segment, Spoken, Utterance
 from earful.core.checker.wording import (
     has_spoken_stems,
     is_tts_transformed,
+    map_remembered_words,
     project_word_span,
     spoken_words_of,
     strip_tts_markup,
@@ -465,3 +466,205 @@ def test_semantic_vad_hardening() -> None:
     assert not is_complete_clause("Wait..")
     assert not is_complete_clause("Wait . . .")
     assert not is_complete_clause("Wait . .")
+
+
+@pytest.mark.parametrize(
+    ("raw", "spoken", "bounds", "expected"),
+    [
+        ("- alpha beta", ["-", "alpha", "beta"], (1, 2), (1, 2)),
+        ("- alpha beta", ["alpha", "beta", "!"], (1, 2), (0, 1)),
+        ("- alpha beta", ["intro", "alpha", "beta"], (1, 2), (1, 2)),
+        ("- alpha beta", ["…", "alpha", "beta"], (2, 2), (2, 2)),
+        ("- alpha beta", ["alpha"], (1, 2), (0, 0)),
+        ("- alpha beta", ["alpha"], (2, 2), (2, 2)),
+        ("<break/> alpha beta", [], (1, 2), (1, 2)),
+        ("- unrelated", ["a", "b"], (1, 1), (1, 1)),
+    ],
+)
+def test_claim_span_uses_only_matching_spoken_words(raw, spoken, bounds, expected):
+    assert project_word_span(raw, spoken, *bounds) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "voiced", "transformed"),
+    [
+        ("**One** two", "One three", False),
+        ("**One** two", "one two", False),
+        ("One", "One more", False),
+        ("", "One", False),
+        ("One", "", False),
+        ("**One** two", "One two", True),
+    ],
+)
+def test_tts_transforms_preserve_the_order_and_case_of_word_stems(raw, voiced, transformed):
+    utterance = Utterance(1, {"data": {}}, 1, 0, voiced.split(), [])
+    item = Spoken("reply 1", {"reply": 1}, raw.split(), {"seq": 1}, 1, [utterance])
+    assert is_tts_transformed(item) is transformed
+
+
+@pytest.mark.parametrize(
+    ("kind", "nth", "when", "extra"),
+    [
+        ("llm.stall", 1, 220, 0),
+        ("turn.late_eou", 1, 199, 50),
+        ("turn.late_eou", 2, 199, 0),
+        ("turn.late_eou", 2, 200, 50),
+        ("turn.late_eou", 2, 300, 50),
+        ("turn.late_eou", 2, 301, 0),
+    ],
+)
+def test_late_eou_matches_the_target_or_the_current_turn_window(kind, nth, when, extra):
+    view = View(_barge())
+    first = view.speeches[0]
+    first.start, first.end, first.final = 100, 200, None
+    view.speeches = [first]
+    view.providers["vad"]["min_silence_us"] = 0
+    view.session["min_endpointing_delay_us"] = 100
+    view.faults_injected = [
+        {
+            "kind": "fault.injected",
+            "seq": 2,
+            "t_us": when,
+            "data": {"of": kind, "nth": nth, "us": 50},
+        }
+    ]
+    assert view.turn_over_us(first) == 300 + extra
+
+
+@pytest.mark.parametrize(("next_start", "turn_over"), [(299, 449), (300, 300), (301, 300)])
+def test_speech_starting_before_turn_over_extends_the_turn(next_start, turn_over):
+    view = View(_barge())
+    first, second = view.speeches
+    first.start, first.end, first.final = 100, 200, None
+    second.start, second.end, second.final = next_start, next_start + 50, None
+    view.providers["vad"]["min_silence_us"] = 0
+    view.session["min_endpointing_delay_us"] = 100
+    assert view.turn_over_us(first) == turn_over
+
+
+@pytest.mark.parametrize(
+    ("spoken", "remembered", "expected"),
+    [
+        (["alpha", "beta", "gamma"], "**alpha** b", (1, 1, False)),
+        (["intro", "alpha", "beta"], "**alpha** beta", (3, 0, False)),
+        (["…", "alpha", "beta"], "**alpha** beta gamma", (3, 0, False)),
+        (["alpha"], "**alpha** beta gamma", (1, 0, False)),
+        (["alpha"], "**alpha** b", (1, 0, False)),
+    ],
+)
+def test_interrupted_markdown_prefix_maps_to_the_spoken_word_count(spoken, remembered, expected):
+    item = Spoken("reply 1", {"reply": 1}, ["**alpha**", "beta", "gamma"], {"seq": 1}, 1)
+    assert (
+        map_remembered_words(item, spoken, remembered, ContextPolicy(), cut_short=True) == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("pause_at", "resume_at", "expected"),
+    [(10, 20, 20), (10, 21, 10), (11, 19, 10), (10, None, 10)],
+)
+def test_pause_at_first_word_start_delays_it_only_until_completion(pause_at, resume_at, expected):
+    paused = {"t_us": pause_at}
+    resumed = None if resume_at is None else {"t_us": resume_at}
+    segment = Segment(1, started={"t_us": 10}, pauses=[(paused, resumed)])
+    playout = Playout("reply 1", [], segments=[segment], completed_us={0: 20}, first_audible_us=10)
+    assert Playing().word_start_us(playout, 0) == expected
+
+
+@pytest.mark.parametrize(
+    ("hangup", "audible", "expected_text", "expected_us"),
+    [
+        (None, True, "hello world", 20),
+        (30, True, "hello world", 20),
+        (29, True, "", 19),
+        (10, True, "", 0),
+        (None, False, "", 0),
+    ],
+)
+def test_unstamped_playout_credits_text_only_when_the_audible_segment_finishes(
+    hangup, audible, expected_text, expected_us
+):
+    view = Playing()
+    view.end = {"t_us": 40}
+    view.hangup = None if hangup is None else {"t_us": hangup}
+    view.utterances = {1: Utterance(1, {}, 1, 0, ["hello", "world"], [])}
+    view.segments = {
+        1: Segment(
+            1,
+            started={"seq": 1, "t_us": 10},
+            finished={
+                "seq": 2,
+                "t_us": 30,
+                "data": {
+                    "utterances": [1],
+                    "audible": audible,
+                    "position_us": 20,
+                    "text_played": "hello world",
+                },
+            },
+        )
+    }
+    (segment,) = view.heard_segments()
+    assert segment.text_synthesized == "hello world"
+    assert (segment.text_played, segment.played_us) == (expected_text, expected_us)
+    assert view.segment_played_us_for(segment, {1}) == expected_us
+    assert view.segment_played_us_for(segment, {2}) == 0
+
+
+@pytest.mark.parametrize(
+    ("linked_effect", "fault", "closed_at", "expected"),
+    [
+        (True, "backend.drop", None, 30),
+        (True, "backend.stall", None, 80),
+        (True, "http.connection_reset", None, 30),
+        (True, "http.connection_reset", 100, 80),
+        (True, "http.connection_reset", 101, 30),
+        (True, None, None, 10),
+        (False, "http.connection_reset", None, 30),
+        (False, None, 70, 50),
+        (False, None, None, 0),
+    ],
+)
+def test_l1_counts_only_the_http_wait_observed_by_the_tool(
+    linked_effect, fault, closed_at, expected
+):
+    view = View(_fixed())
+    effect = next(iter(view.effects.values()))
+    tool = view.tools[effect.requested["data"]["tool"]]
+    tool.called["t_us"] = 0
+    assert tool.outcome is not None
+    tool.outcome["t_us"] = 100
+    view.effects = {effect.request: effect} if linked_effect else {}
+    effect.requested["t_us"] = 20
+    effect.requested["data"].update(http=1, latency_us=10)
+    view.http_requests = {1: {"t_us": 20, "data": {"tool": tool.tool}}}
+    view.events = (
+        []
+        if closed_at is None
+        else [{"kind": "http.client_closed", "t_us": closed_at, "data": {"request": 1}}]
+    )
+    if fault and fault.startswith("backend."):
+        view.scenario["faults"] = [{"of": fault, "nth": effect.request, "us": 30}]
+    elif fault:
+        view.faults_injected = [{"t_us": 25, "data": {"of": fault, "nth": 1, "us": 30}}]
+    assert l1_faults.tool_wait_us(view, [tool]) == expected
+
+
+def test_http_retry_report_identifies_both_requests_and_their_intent():
+    events = _load_jsonl(GOLDENS / "pc-1.17.0.http_keyed_retry.ledger.normalized.jsonl")
+    view = View(events)
+    requests = view.requests_for("book-table-1")
+    assert [event["data"]["request"] for event in requests] == [1, 2]
+    assert view.requests_for("another-booking") == []
+    assert check(events).http_retries == (
+        "http 2 (POST https://api.example/bookings) retried http 1 via aiohttp 3.14.5",
+    )
+
+
+def test_speech_schedule_is_relative_to_the_reported_origin():
+    events = _barge()
+    _of(events, "user.origin")["t_us"] = 5_000_000
+    view = View(events)
+    for speech, declared in zip(view.speeches, view.scenario["speeches"]):
+        assert speech.start == 5_000_000 + declared["start_us"]
+        assert speech.end == 5_000_000 + declared["end_us"]

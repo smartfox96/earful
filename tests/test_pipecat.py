@@ -814,6 +814,18 @@ def test_pipecat_reads_async_tool_results_from_the_context():
     )
 
 
+def test_tool_result_is_an_error_when_it_matches_the_recorded_refusal():
+    from earful.pipecat.memory import summarize
+
+    messages = [
+        {"role": "tool", "tool_call_id": "one", "content": "refused"},
+        {"role": "tool", "tool_call_id": "two", "content": "ok"},
+        {"role": "tool", "tool_call_id": "three", "content": "refused"},
+    ]
+    items = summarize(messages, {"one": "refused", "two": "refused"}, None)
+    assert [item["is_error"] for item in items] == [True, False, False]
+
+
 def test_pipecat_recognizes_a_framework_refusal_without_an_application_tool():
     built = greeting()
     built.policy = (
