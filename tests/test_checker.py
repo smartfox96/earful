@@ -2211,6 +2211,7 @@ def test_l1_a_write_the_caller_gave_up_on_adds_the_wait_and_not_the_writes_laten
     events = _never_voiced(_nothing_to_spare(affected), call=2, segment=2)
     requested = of(events, "effect.requested", 1)
     requested["data"]["latency_us"] = 2_000_000
+    of(events, "tool.returned", 1)["t_us"] = requested["t_us"] + 500_000
     of(events, "effect.committed", 1)["t_us"] = requested["t_us"] + 2_000_000
     gave_up = copy.deepcopy(of(events, "effect.committed", 1))
     gave_up["kind"], gave_up["t_us"] = "effect.timed_out", requested["t_us"] + 500_000

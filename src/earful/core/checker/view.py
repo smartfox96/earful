@@ -7,6 +7,8 @@ from functools import cached_property
 from typing import Any
 
 from ..context_policy import ContextPolicy
+from ..semantic_vad import semantic_vad_wait_us
+from ..unicode_alnum import is_alnum
 from .memory import Holds, holds
 from .playing import Playing
 from .policy import PolicyError
@@ -22,6 +24,7 @@ from .records import (
     Utterance,
     unseeded,
 )
+from .wording import spoken_words_of
 
 # Client libraries whose request reaches the server after a same-instant event of the
 # caller's step: httpx on httpcore 1 (measured on 0.28.1); aiohttp and httpx2 order as the step.
@@ -152,18 +155,21 @@ class View(Playing):
         self.speeches: list[Speech] = []
         for s in self.scenario["speeches"]:
             seen = speech_events.get(s["speech"], {})
+            start_us = (t0 or 0) + s["start_us"]
+            end_us = (t0 or 0) + s["end_us"]
             self.speeches.append(
                 Speech(
                     index=s["speech"],
                     # Without an origin the true times are unknown; such a speech has no events.
-                    start=(t0 or 0) + s["start_us"],
-                    end=(t0 or 0) + s["end_us"],
+                    start=start_us,
+                    end=end_us,
                     transcript=s["transcript"],
                     expects_reply=s["expects_reply"],
                     backchannel=s["backchannel"],
                     retires=tuple(s["retires"]),
                     vad_start=seen.get("user.vad_start"),
                     vad_end=seen.get("user.vad_end"),
+                    segment_start=start_us,
                     final=seen.get("user.transcript_final"),
                 )
             )
@@ -249,8 +255,8 @@ class View(Playing):
             taken += len(samples)
             left -= len(samples)
         per_letter = self.providers["tts"]["seconds_per_letter_us"]
-        rest = item.words[taken:words]
-        return known + sum((sum(ch.isalnum() for ch in word) or 1) * per_letter for word in rest)
+        rest = spoken_words_of(item)[taken:words]
+        return known + sum((sum(is_alnum(ch) for ch in word) or 1) * per_letter for word in rest)
 
     def audio_us(self, call: ModelCall) -> int:
         """Microseconds of audio in a reply: as synthesized, else estimated."""
@@ -258,7 +264,7 @@ class View(Playing):
         if parts:
             return sum(part.audio_us for part in parts)
         per_letter = self.providers["tts"]["seconds_per_letter_us"]
-        return sum((sum(ch.isalnum() for ch in word) or 1) * per_letter for word in call.words)
+        return sum((sum(is_alnum(ch) for ch in word) or 1) * per_letter for word in call.words)
 
     def agent_of(self, event: Event) -> str | None:
         """The active agent label for a model request, response, or direct utterance, if known."""
@@ -335,6 +341,32 @@ class View(Playing):
             self.session_at(t_us)["min_endpointing_delay_us"]
         )
 
+    def _turn_eou_us(self, speech: Speech, clock_t: int) -> int:
+        """Effective EOU wait for ``speech`` including semantic VAD and ``turn.late_eou``."""
+        base = self.end_of_turn_us_at(clock_t)
+        extra = 0
+        seen: set[int] = set()
+        next_start = min(
+            (s.start for s in self.speeches if s.start > speech.start),
+            default=None,
+        )
+        for e in self.faults_injected:
+            if e["data"]["of"] != "turn.late_eou":
+                continue
+            matches = e["data"]["nth"] == speech.index + 1 or (
+                speech.end <= e["t_us"] <= clock_t + base
+                and (next_start is None or e["t_us"] < next_start)
+            )
+            if matches and e["seq"] not in seen:
+                seen.add(e["seq"])
+                extra += int(e["data"]["us"] or 0)
+        extra_opts = self.session_at(clock_t).get("extra_options")
+        rt_td = extra_opts.get("realtime_turn_detection") if isinstance(extra_opts, dict) else None
+        if isinstance(rt_td, dict) and rt_td.get("type") == "semantic_vad":
+            sem_us = semantic_vad_wait_us(speech.transcript, str(rt_td.get("eagerness", "auto")))
+            extra += max(0, sem_us - base)
+        return base + extra
+
     def turn_over_us(self, speech: Speech) -> int:
         """The latest instant the framework can decide the turn holding ``speech`` is over."""
 
@@ -342,14 +374,14 @@ class View(Playing):
             return max(s.end, s.final["t_us"]) if s.final else s.end
 
         t = stopped(speech)
-        over = t + self.end_of_turn_us_at(t)
+        over = t + self._turn_eou_us(speech, t)
         for later in sorted(self.speeches, key=lambda s: s.start):
             if later.start <= speech.start:
                 continue
             if later.start >= over:
                 break
             t_later = stopped(later)
-            over = max(over, t_later + self.end_of_turn_us_at(t_later))
+            over = max(over, t_later + self._turn_eou_us(later, t_later))
         return over
 
     def stopped_as_it_ended(self, playout: Playout, words: int) -> bool:

@@ -8,7 +8,7 @@ from . import policy as policies
 from .records import plain
 from .report import ContractResult, Finding, Verdict, result, verdict
 from .view import Playout, Shown, Spoken, View
-from .wording import map_remembered_words, spoken_words_of, surface_forms
+from .wording import has_spoken_stems, map_remembered_words, spoken_words_of, surface_forms
 
 
 def _window_evicted(view: View, item: Spoken, context: Shown) -> bool:
@@ -110,7 +110,7 @@ def _compare(
         )
         return row, findings, missing
     if playout.first_audible_us is None:
-        if text is not None and plain(text):
+        if text is not None and plain(text) and has_spoken_stems(item.text):
             findings.append(
                 Finding(
                     "rule 4",
@@ -220,7 +220,24 @@ def _check_realtime_truncations(view: View, policy: policies.M1) -> list[Verdict
         elif d["call"] is not None:
             utt_nums.update(by_call.get(d["call"], ()))
         matched = [seg for seg in heard_segs if any(u in utt_nums for u in seg.utterances)]
-        played_us = sum(seg.played_us for seg in matched)
+        has_open = any(
+            seg.finished is None
+            and seg.started is not None
+            and seg.started["data"]["utterance"] in utt_nums
+            for seg in view.segments.values()
+        ) or (not matched and bool(view.open_segments()))
+        if has_open:
+            out.append(
+                verdict(
+                    "M1",
+                    {"realtime_item": d["item_id"], "utterance": d["utterance"]},
+                    "cannot tell how much of it was played",
+                    events=[e, *(seg.event for seg in matched)],
+                    missing=[("run-ended", "the run ended before its playout finished")],
+                )
+            )
+            continue
+        played_us = sum(view.segment_played_us_for(seg, utt_nums) for seg in matched)
         truncated_us = int(d["audio_end_ms"]) * 1000
         findings: list[Finding] = []
         if truncated_us > played_us + policy.ahead_us:

@@ -6,12 +6,17 @@ from __future__ import annotations
 from . import policy as policies
 from .report import ContractResult, Finding, result, verdict
 from .view import View
+from .wording import is_tts_transformed, project_word_span, spoken_words_of
 
 
 def check(view: View, policy: policies.A3) -> ContractResult:
     verdicts, notes = [], []
     for reply in view.replies:
         playout = view.playout(reply.call)
+        spoken_item = view.spoken_by_key.get(f"reply {reply.call}")
+        raw_text = reply.answer["data"]["text"]
+        transformed = spoken_item is not None and is_tts_transformed(spoken_item)
+        spoken_words = spoken_words_of(spoken_item) if spoken_item is not None else reply.words
         for claim in reply.answer["data"]["claims"]:
             intent = claim["intent"]
             instance = {
@@ -32,7 +37,12 @@ def check(view: View, policy: policies.A3) -> ContractResult:
                     )
                 )
                 continue
-            if claim["last_word"] not in playout.completed_us:
+            first_word, last_word = (
+                project_word_span(raw_text, spoken_words, claim["first_word"], claim["last_word"])
+                if transformed
+                else (claim["first_word"], claim["last_word"])
+            )
+            if last_word not in playout.completed_us:
                 notes.append(
                     f"reply {reply.call}: the claim about {intent!r} was not delivered "
                     "(its last word was cut or never played)"
@@ -40,9 +50,9 @@ def check(view: View, policy: policies.A3) -> ContractResult:
                 continue
 
             if policy.claim_point == "span_end":
-                heard_at: int | None = playout.completed_us[claim["last_word"]]
+                heard_at: int | None = playout.completed_us[last_word]
             else:
-                heard_at = view.word_start_us(playout, claim["first_word"])
+                heard_at = view.word_start_us(playout, first_word)
             finishes = [s.finished for s in playout.segments]
             if heard_at is None:
                 verdicts.append(

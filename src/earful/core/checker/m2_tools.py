@@ -149,6 +149,15 @@ def _tool_call(
     event = context.event
     requested_seq = event["data"].get("requested_seq")
     cutoff_seq = requested_seq if requested_seq is not None else event["seq"]
+    if requested_seq is not None:
+        cutoff_event = (
+            view.events[cutoff_seq]
+            if 0 <= cutoff_seq < len(view.events) and view.events[cutoff_seq]["seq"] == cutoff_seq
+            else next((e for e in view.events if e["seq"] == cutoff_seq), event)
+        )
+        cutoff_t_us = cutoff_event["t_us"]
+    else:
+        cutoff_t_us = event["t_us"]
     done = tool.outcome if tool.outcome is not None and tool.outcome["seq"] < cutoff_seq else None
     returned = done if done is not None and done["kind"] == "tool.returned" else None
     if after_close:
@@ -164,7 +173,7 @@ def _tool_call(
         return False  # evicted cleanly before the active sliding window / fresh handoff boundary
     is_livekit = view.header.get("framework", {}).get("name") == "livekit-agents"
     lone_livekit_call = is_livekit and bool(calls) and not outputs
-    if returned and returned["t_us"] == event["t_us"] and later_turn and not lone_livekit_call:
+    if returned and returned["t_us"] == cutoff_t_us and later_turn and not lone_livekit_call:
         returned = None
     handed_over = bool(returned and returned["data"].get("handoff"))
     if handed_over and not owed and not calls and not outputs:
@@ -251,7 +260,14 @@ def tool_calls(view: View, context: M2Context, by_request: dict[int, M2Context])
         if asked_in is not None:
             prior_speeches.update(asked_in.present)
         for seq, earlier in by_request.items():
-            if seq < context.event["seq"]:
+            if seq >= context.event["seq"] or earlier.event["kind"] != "llm.request":
+                continue
+            earlier_call = view.calls.get(earlier.event["data"]["call"])
+            if (
+                earlier_call is not None
+                and earlier_call.response is not None
+                and earlier_call.response["seq"] < context.event["seq"]
+            ):
                 prior_speeches.update(earlier.present)
         same_handle = (
             asked is not None

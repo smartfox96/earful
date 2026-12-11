@@ -260,12 +260,18 @@ class Playing:
                     # First in its segment: it began when the segment did.
                     began.append(segment.started["t_us"])
                 elif first_stamp in d["words_played"]:
-                    # Not first in its segment: it began when the word before it completed.
+                    # Not first in its segment: it began when the word before it completed,
+                    # or when the segment started if earlier utterances had zero words.
                     position = d["words_played"].index(first_stamp)
                     if position > 0:
                         began.append(d["words_completed_us"][position - 1])
-                elif d["word_cut"] == first_stamp and d["words_completed_us"]:
-                    began.append(d["words_completed_us"][-1])
+                    else:
+                        began.append(segment.started["t_us"])
+                elif d["word_cut"] == first_stamp:
+                    if d["words_completed_us"]:
+                        began.append(d["words_completed_us"][-1])
+                    else:
+                        began.append(segment.started["t_us"])
             if playout.settled is None or done["seq"] > playout.settled["seq"]:
                 playout.settled = done
         if cut_stamps:
@@ -299,12 +305,70 @@ class Playing:
             start = playout.completed_us.get(index - 1)
         if start is None:
             return None
-        # A pause that began exactly as the previous word completed delays this word's start.
+        # A pause that began exactly as the previous word completed (or at word 0 start)
+        # delays this word's start, provided the word did not finish before the pause ended.
+        completed_at = playout.completed_us[index]
         for segment in playout.segments:
             for paused, resumed in segment.pauses:
-                if paused["t_us"] == start and resumed is not None and index > 0:
+                if (
+                    paused["t_us"] == start
+                    and resumed is not None
+                    and resumed["t_us"] <= completed_at
+                ):
                     start = resumed["t_us"]
         seg = playout.word_segment.get(index)
         if seg is not None and seg.started is not None:
             start = max(start, seg.started["t_us"])
         return start
+
+    def segment_played_us_for(self, seg: HeardSegment, utt_nums: set[int]) -> int:
+        """Played audio microseconds in ``seg`` attributable to utterances in ``utt_nums``."""
+        if not seg.audible or seg.played_us <= 0:
+            return 0
+        if set(seg.utterances) <= utt_nums:
+            return seg.played_us
+        d = seg.event["data"]
+        words_played = d.get("words_played", ())
+        completed = d.get("words_completed_us", ())
+        left = self.hangup_us
+        target_by_rate: dict[int, int] = {}
+        all_by_rate: dict[int, int] = {}
+        seen: set[int] = set()
+        first_unheard: int | None = None
+        for stamp, at in zip(words_played, completed):
+            if stamp in seen:
+                continue
+            seen.add(stamp)
+            if not word_heard(at, left):
+                if first_unheard is None:
+                    first_unheard = stamp
+                continue
+            owner = self.stamp_owner.get(stamp)
+            if owner is None:
+                continue
+            u_num, word_idx = owner
+            utt = self.utterances.get(u_num)
+            if utt is None:
+                continue
+            ud = utt.event["data"]
+            samples_list = ud["word_samples"]
+            if word_idx >= len(samples_list):
+                continue
+            rate = int(ud["sample_rate"])
+            n_samples = int(samples_list[word_idx])
+            all_by_rate[rate] = all_by_rate.get(rate, 0) + n_samples
+            if u_num in utt_nums:
+                target_by_rate[rate] = target_by_rate.get(rate, 0) + n_samples
+
+        def _to_us(by_rate: dict[int, int]) -> int:
+            return sum(-(-samples * 1_000_000 // rate) for rate, samples in by_rate.items())
+
+        all_complete_us = _to_us(all_by_rate)
+        target_us = _to_us(target_by_rate)
+        rem_us = max(0, seg.played_us - all_complete_us)
+        partial_stamp = first_unheard if first_unheard is not None else d.get("word_cut")
+        if partial_stamp is not None and rem_us > 0:
+            partial_owner = self.stamp_owner.get(partial_stamp)
+            if partial_owner is not None and partial_owner[0] in utt_nums:
+                target_us += rem_us
+        return min(seg.played_us, target_us)

@@ -637,7 +637,7 @@ MUTANTS = [
     Mutant(
         "M2: a call made as its tool returns is held to an order",
         "src/earful/core/checker/m2_tools.py",
-        '    if returned and returned["t_us"] == event["t_us"] and later_turn and not lone_livekit_call:\n',
+        '    if returned and returned["t_us"] == cutoff_t_us and later_turn and not lone_livekit_call:\n',
         "    if False:\n",
         first="later_turn_made_as_the_tool_returns or returns_as_the_next_turn",
     ),
@@ -1059,14 +1059,14 @@ MUTANTS = [
     Mutant(
         "M2: rule b owes the transcript the moment the speech stops",
         "src/earful/core/checker/view.py",
-        "        over = t + self.end_of_turn_us_at(t)\n",
+        "        over = t + self._turn_eou_us(speech, t)\n",
         "        over = t\n",
         first="owed_once_the_turn or extends_it",
     ),
     Mutant(
         "M2: rule b ignores a later speech that extends the turn",
         "src/earful/core/checker/view.py",
-        "            over = max(over, t_later + self.end_of_turn_us_at(t_later))\n",
+        "            over = max(over, t_later + self._turn_eou_us(later, t_later))\n",
         "            pass\n",
         first="extends_it",
     ),
@@ -1334,14 +1334,14 @@ MUTANTS = [
     Mutant(
         "M2: the call that follows up a tool is not held to a return at its instant",
         "src/earful/core/checker/m2_tools.py",
-        '    if returned and returned["t_us"] == event["t_us"] and later_turn and not lone_livekit_call:\n',
-        '    if returned and returned["t_us"] == event["t_us"]:\n',
+        '    if returned and returned["t_us"] == cutoff_t_us and later_turn and not lone_livekit_call:\n',
+        '    if returned and returned["t_us"] == cutoff_t_us:\n',
         first="follows_up_a_tool_is_held",
     ),
     Mutant(
         "M2: a call for a later turn is held to no tool that returned before it",
         "src/earful/core/checker/m2_tools.py",
-        '    if returned and returned["t_us"] == event["t_us"] and later_turn and not lone_livekit_call:\n',
+        '    if returned and returned["t_us"] == cutoff_t_us and later_turn and not lone_livekit_call:\n',
         "    if returned and later_turn:\n",
         first="returned_a_microsecond_before",
     ),
@@ -2018,7 +2018,7 @@ MUTANTS = [
     Mutant(
         "L1: a timed-out wait is not declared time",
         "src/earful/core/checker/l1_faults.py",
-        '            if e.timed_out is not None:\n                intervals.append((req_t, req_t + int(e.timed_out["data"]["after_us"])))\n                continue\n',
+        '            if e.timed_out is not None:\n                intervals.append(\n                    (max(t_start, req_t), min(t_end, req_t + int(e.timed_out["data"]["after_us"])))\n                )\n                continue\n',
         "            if False:\n                continue\n",
         first="a_write_the_caller_gave_up_on_adds_the_wait",
     ),
@@ -5352,15 +5352,15 @@ MUTANTS = [
     Mutant(
         "checker: a speech's start is counted from the clock's zero",
         "src/earful/core/checker/view.py",
-        '                    start=(t0 or 0) + s["start_us"],\n',
-        '                    start=s["start_us"],\n',
+        '            start_us = (t0 or 0) + s["start_us"]\n',
+        '            start_us = s["start_us"]\n',
         first="test_where_the_clock_began_decides_nothing",
     ),
     Mutant(
         "checker: a speech's end is counted from the clock's zero",
         "src/earful/core/checker/view.py",
-        '                    end=(t0 or 0) + s["end_us"],\n',
-        '                    end=s["end_us"],\n',
+        '            end_us = (t0 or 0) + s["end_us"]\n',
+        '            end_us = s["end_us"]\n',
         first="test_where_the_clock_began_decides_nothing",
     ),
     Mutant(
@@ -6653,8 +6653,8 @@ MUTANTS = [
     Mutant(
         "temporal_trace: claim matches the first word instead of the last word of its span",
         "src/earful/core/temporal_view.py",
-        "            for intent, _first, last in claim_list:\n                if 0 <= last < len(ordered_stamps):\n                    stamp_to_intents.setdefault(ordered_stamps[last], set()).add(intent)\n",
-        "            for intent, first, _last in claim_list:\n                if 0 <= first < len(ordered_stamps):\n                    stamp_to_intents.setdefault(ordered_stamps[first], set()).add(intent)\n",
+        "                if raw_text and spoken_words:\n                    _p_first, p_last = project_word_span(raw_text, spoken_words, first, last)\n                else:\n                    p_last = last\n                if 0 <= p_last < len(ordered_stamps):\n                    stamp_to_intents.setdefault(ordered_stamps[p_last], set()).add(intent)\n",
+        "                if raw_text and spoken_words:\n                    p_first, _p_last = project_word_span(raw_text, spoken_words, first, last)\n                else:\n                    p_first = first\n                if 0 <= p_first < len(ordered_stamps):\n                    stamp_to_intents.setdefault(ordered_stamps[p_first], set()).add(intent)\n",
         first="word_played_claim_requires_span_end_and_uses_exact_word_completion_time",
     ),
     Mutant(
@@ -7501,8 +7501,8 @@ MUTANTS = [
     Mutant(
         "hardening: M1 skips unmatched realtime.truncated events",
         "src/earful/core/checker/m1.py",
-        "        played_us = sum(seg.played_us for seg in matched)\n",
-        "        if not matched:\n            continue\n        played_us = sum(seg.played_us for seg in matched)\n",
+        "        played_us = sum(view.segment_played_us_for(seg, utt_nums) for seg in matched)\n",
+        "        if not matched:\n            continue\n        played_us = sum(view.segment_played_us_for(seg, utt_nums) for seg in matched)\n",
         first="l2_dynamic_allow_interruptions_and_m1_unmatched_realtime_truncation",
     ),
     Mutant(
@@ -8845,14 +8845,14 @@ MUTANTS = [
     Mutant(
         "core/temporal_trace: Trace construction omit stamps_by_call.setdefault(int(data['call']), []).append((int(data['part']), stamps))",
         "src/earful/core/temporal_view.py",
-        '                    stamps_by_call.setdefault(int(data["call"]), []).append(\n                        (int(data["part"]), stamps)\n                    )\n',
+        '                    stamps_by_call.setdefault(int(call_val), []).append(\n                        (int(data["part"]), stamps, words)\n                    )\n',
         "                    pass\n",
         first="word_played_claim_requires_span_end_and_uses_exact_word_completion_time",
     ),
     Mutant(
         "core/temporal_trace: Trace construction omit stamp_to_intents.setdefault(ordered_stamps[last], set()).add(intent)",
         "src/earful/core/temporal_view.py",
-        "                    stamp_to_intents.setdefault(ordered_stamps[last], set()).add(intent)\n",
+        "                    stamp_to_intents.setdefault(ordered_stamps[p_last], set()).add(intent)\n",
         "                    pass\n",
         first="word_played_claim_requires_span_end_and_uses_exact_word_completion_time",
     ),
@@ -9545,7 +9545,7 @@ MUTANTS = [
     Mutant(
         "wording: strip_tts_markup leaves TTS tags unstripped",
         "src/earful/core/checker/wording.py",
-        '    cleaned = _TTS_MARKUP.sub("", text)\n',
+        "    cleaned = _TTS_MARKUP.sub(_replace_tts_tag, text)\n",
         "    cleaned = text\n",
         first="m1_and_m2_accept_tts_filtered",
     ),

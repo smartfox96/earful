@@ -7,6 +7,7 @@ from . import m2_tools
 from . import policy as policies
 from .m2_context import TOOL_ITEMS as _TOOL_ITEMS
 from .m2_context import M2Context as _Context
+from .memory import key_of
 from .records import plain, redact_forms
 from .report import ContractResult, Finding, result, verdict
 from .view import Event, Speech, View
@@ -87,7 +88,8 @@ def _user_text(view: View, context: _Context) -> None:
                 msg = f"item {index} holds {got!r}, but its speeches {speeches} said {expected!r}"
                 context.findings.append(Finding("rule a", msg, seq))
         seen.extend(speeches)
-    if seen != sorted(seen) or len(seen) != len(set(seen)):
+    seen_times = [by_index[s].delivery["t_us"] for s in seen]
+    if seen_times != sorted(seen_times) or len(seen) != len(set(seen)):
         msg = f"user speeches appear duplicated or out of order: {seen}"
         context.findings.append(Finding("rule a", msg, seq))
 
@@ -152,8 +154,7 @@ def _no_loss(
             for s in context.delivered
             if not s.backchannel and s.words and s.index in context.present
         ]
-        all_turns = [s for s in context.delivered if not s.backchannel and s.words]
-        need = min(len(all_turns), cp.min_kept_turns)
+        need = min(len(owed), cp.min_kept_turns)
         if not present_all:
             # Check whether all owed turns were wholesale lineage-stripped into stray items.
             uncovered = [s for s in owed if not _stray_covers_speech(view, context, s)]
@@ -172,7 +173,14 @@ def _no_loss(
                 )
             return prev_cutoff
         earliest = present_all[0]
-        if prev_cutoff is not None and earliest.index < prev_cutoff:
+        earliest_t = int(earliest.delivery["t_us"])
+        prev_speech = (
+            next((s for s in view.speeches if s.index == prev_cutoff and s.final is not None), None)
+            if prev_cutoff is not None
+            else None
+        )
+        prev_t = int(prev_speech.delivery["t_us"]) if prev_speech is not None else None
+        if prev_t is not None and earliest_t < prev_t:
             context.findings.append(
                 Finding(
                     "rule b",
@@ -181,7 +189,9 @@ def _no_loss(
                     (earliest.delivery["seq"], event["seq"]),
                 )
             )
-        suffix = [s for s in owed if s.index >= earliest.index]
+        suffix = [
+            s for s in owed if s.index == earliest.index or int(s.delivery["t_us"]) > earliest_t
+        ]
         if len(present_all) < need:
             context.findings.append(
                 Finding(
@@ -205,7 +215,9 @@ def _no_loss(
                 )
             )
         context.window_cutoff_seq = earliest.delivery["seq"]
-        return max(prev_cutoff or 0, earliest.index)
+        if prev_t is None or earliest_t > prev_t:
+            return earliest.index
+        return prev_cutoff
 
     for speech in owed:
         if speech.index in context.present:
@@ -256,7 +268,7 @@ def _replies(view: View, context: _Context) -> None:
                 )
             )
     by_key = view.spoken_by_key
-    order: list[tuple[int, int, str]] = []
+    order: list[tuple[int, int, int, str]] = []
     for key, entries in context.holds.said.items():
         spoken = by_key.get(key)
         if spoken is None or spoken.born["seq"] >= event["seq"]:
@@ -280,10 +292,18 @@ def _replies(view: View, context: _Context) -> None:
                     )
                 )
         if spoken.call is not None:
-            order.append((first_idx, spoken.born["seq"], key))
+            first_from = next(
+                (
+                    int(p["from"])
+                    for p in context.items[first_idx].get("parts", ())
+                    if key_of(p) == key
+                ),
+                0,
+            )
+            order.append((first_idx, first_from, spoken.born["seq"], key))
     order.sort()
     last_born = -1
-    for _index, born, key in order:
+    for _index, _offset, born, key in order:
         if born < last_born:
             context.findings.append(
                 Finding(
@@ -406,6 +426,8 @@ def check(view: View, policy: policies.M2) -> ContractResult:
     verdicts = []
     prev_cutoff: int | None = None
     for context in contexts:
+        if context.window_cutoff_seq is not None:
+            prev_cutoff = None
         _system_injections(view, context)
         _user_text(view, context)
         prev_cutoff = _no_loss(view, policy, context, prev_cutoff)
