@@ -330,7 +330,7 @@ def test_entrypoint_refusals_and_agent_update_options():
             )
         )
 
-    # Agent.update_options on 1.8+/1.9+: records substitution and refuses expressive=True.
+    # Agent.update_options on 1.8+/1.9+ records the provider it substitutes.
     if hasattr(lk.Agent, "update_options"):
 
         class DynamicAgent(lk.Agent):

@@ -1,12 +1,12 @@
 # Capability descriptions and the tests that exercise them.
 
 [livekit_options]
-PASSED = ["max_tool_steps", "min_consecutive_speech_delay", "session_close_transcript_timeout", "tools", "transcription_timeout", "tts_text_transforms", "user_away_timeout", "userdata"]
+PASSED = ["expressive", "max_tool_steps", "min_consecutive_speech_delay", "session_close_transcript_timeout", "tools", "transcription_timeout", "tts_text_transforms", "user_away_timeout", "userdata"]
 FROM_CASE = ["allow_interruptions", "false_interruption_timeout", "llm", "max_endpointing_delay", "min_endpointing_delay", "min_interruption_duration", "preemptive_generation", "stt", "tts", "turn_handling", "vad"]
-REFUSED = ["aec_warmup_duration", "agent_false_interruption_timeout", "conn_options", "discard_audio_if_uninterruptible", "expressive", "ivr_detection", "keyterms_options", "loop", "mcp_servers", "min_interruption_words", "resume_false_interruption", "stt_context_options", "tool_handling", "turn_detection", "use_tts_aligned_transcript", "video_sampler"]
-AGENT_RUN = ["chat_ctx", "id", "instructions", "min_consecutive_speech_delay", "tools"]
+REFUSED = ["aec_warmup_duration", "agent_false_interruption_timeout", "conn_options", "discard_audio_if_uninterruptible", "ivr_detection", "keyterms_options", "loop", "mcp_servers", "min_interruption_words", "resume_false_interruption", "stt_context_options", "tool_handling", "turn_detection", "use_tts_aligned_transcript", "video_sampler"]
+AGENT_RUN = ["chat_ctx", "expressive", "id", "instructions", "min_consecutive_speech_delay", "tools"]
 AGENT_TURNS = ["allow_interruptions", "max_endpointing_delay", "min_endpointing_delay", "turn_detection", "turn_handling"]
-AGENT_REFUSED = ["expressive", "llm", "mcp_servers", "stt", "tool_handling", "tts", "use_tts_aligned_transcript", "vad"]
+AGENT_REFUSED = ["llm", "mcp_servers", "stt", "tool_handling", "tts", "use_tts_aligned_transcript", "vad"]
 
 [[option_tables.session]]
 options = "`vad`, `stt`, `llm`, `tts`"
@@ -39,7 +39,7 @@ detail = "The framework's default on the scripted VAD"
 header = "`session.turn_detection`, null"
 
 [[option_tables.session]]
-options = "`tools`, `max_tool_steps`, `userdata`, `min_consecutive_speech_delay`, `user_away_timeout`, `session_close_transcript_timeout`, `transcription_timeout`, `tts_text_transforms`"
+options = "`tools`, `max_tool_steps`, `userdata`, `min_consecutive_speech_delay`, `user_away_timeout`, `session_close_transcript_timeout`, `transcription_timeout`, `tts_text_transforms`, `expressive`"
 detail = "Passed as they are"
 header = "`session.extra_options`"
 
@@ -89,17 +89,12 @@ detail = "Refused: asynchronous tools are not modelled"
 header = ""
 
 [[option_tables.session]]
-options = "`expressive`"
-detail = "Refused: it needs a real voice"
-header = ""
-
-[[option_tables.session]]
 options = "`discard_audio_if_uninterruptible`, `min_interruption_words`, `resume_false_interruption`, `agent_false_interruption_timeout`"
 detail = "Refused: deprecated, and ignored by livekit-agents once `turn_handling` is given, as Earful gives it"
 header = ""
 
 [[option_tables.agent]]
-options = "`instructions`, `id`, `chat_ctx`, `tools`, `min_consecutive_speech_delay`"
+options = "`instructions`, `id`, `chat_ctx`, `tools`, `min_consecutive_speech_delay`, `expressive`"
 detail = "Run as written. Each tool is witnessed"
 
 [[option_tables.agent]]
@@ -123,7 +118,7 @@ options = "`stt`, `vad`, `llm`, `tts`"
 detail = "Refused: the agent's own would replace Earful's scripted providers"
 
 [[option_tables.agent]]
-options = "`mcp_servers`, `tool_handling`, `expressive`, `use_tts_aligned_transcript`"
+options = "`mcp_servers`, `tool_handling`, `use_tts_aligned_transcript`"
 detail = "Refused, as on the session"
 
 [[capability]]

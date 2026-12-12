@@ -7,7 +7,7 @@ Earful needs [uv](https://docs.astral.sh/uv/) and nothing else installed by hand
 ```bash
 git clone https://github.com/smartfox96/earful && cd earful
 scripts/make_env.sh                     # newest tested LiveKit release
-.venvs/lk-1.9.1/bin/python -m pytest -m "not slow"
+.venvs/lk-1.9.2/bin/python -m pytest -m "not slow"
 ```
 
 `make_env.sh` takes a livekit-agents release and the date its dependencies are resolved
@@ -15,8 +15,8 @@ as of. `docs/compatibility.md` lists the supported releases with their dates. Th
 is installed editable, so the `earful` command and the pytest plugin in that environment
 run the code in your checkout.
 
-For Pipecat 1.17.0, run `scripts/make_pipecat_env.sh` and
-`.venvs/pc-1.17.0/bin/python -m pytest -q`. Use
+For Pipecat 1.18.0, run `scripts/make_pipecat_env.sh` and
+`.venvs/pc-1.18.0/bin/python -m pytest -q`. Use
 `scripts/make_pipecat_env.sh 1.16.0 2026-11-18` for the earlier release. Each environment
 runs the tests of the core and of its own framework, and pytest reports the test files
 of the other framework as skipped.
@@ -35,7 +35,7 @@ on the files it changes (`.pre-commit-config.yaml`).
 
 | Command | What it runs | Time |
 | --- | --- | --- |
-| `.venvs/lk-1.9.1/bin/python -m pytest -m "not slow"` | Every test under a second, on one release | 20 s |
+| `.venvs/lk-1.9.2/bin/python -m pytest -m "not slow"` | Every test under a second, on one release | 20 s |
 | `scripts/lint.sh` | ruff format, ruff, mypy, and that every deliberate break still applies. `--fix` reformats first | 20 s |
 | `scripts/wheel_smoke.sh` | Builds the wheel and the source distribution, installs the wheel alone outside the repository and uses it | 5 s |
 | `scripts/quickstart_check.sh` | Follows `docs/quickstart.md` from the wheel, with livekit-agents, outside the repository | 90 s |
@@ -113,6 +113,7 @@ macOS and the other Pythons run in the full tier.
 | `src/earful/livekit/**` | livekit |
 | `examples/booking/**` | livekit |
 | `examples/qa/**` | livekit |
+| `examples/worker/**` | livekit |
 | `skills/**` | livekit |
 | `tests/golden/lk-*` | livekit |
 | `tests/bundles/pc-**` | pipecat |
@@ -149,15 +150,15 @@ macOS and the other Pythons run in the full tier.
 | --- | --- |
 | declared | the group of the framework the file needs: livekit, pipecat or core |
 | prose | the tests that read the pages |
-| pipecat | format, lint, types; Pipecat 1.16.0 and 1.17.0 |
-| livekit | format, lint, types; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1 |
+| pipecat | format, lint, types; Pipecat 1.16.0, 1.17.0 and 1.18.0 |
+| livekit | format, lint, types; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.2 |
 | its release | LiveKit, that release alone |
-| core | format, lint, types; the quickstart from the wheel; the wheel installs clean; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
-| checker | format, lint, types; the quickstart from the wheel; the wheel installs clean; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
-| report | format, lint, types; the example reports; LiveKit 1.9.1 |
-| build | format, lint, types; the wheel installs clean; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 from the wheel |
+| core | format, lint, types; the quickstart from the wheel; the wheel installs clean; LiveKit 1.5.6 and 1.9.2; Pipecat 1.18.0 |
+| checker | format, lint, types; the quickstart from the wheel; the wheel installs clean; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.2; Pipecat 1.18.0 |
+| report | format, lint, types; the example reports; LiveKit 1.9.2 |
+| build | format, lint, types; the wheel installs clean; the quickstart from the wheel; LiveKit 1.5.6 and 1.9.2; Pipecat 1.18.0 from the wheel |
 | breaks | format, lint, types |
-| broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.1; Pipecat 1.17.0 |
+| broad | format, lint, types; the quickstart from the wheel; the wheel installs clean; the example reports; no framework, the oldest jsonschema; LiveKit 1.5.6 and 1.9.2; Pipecat 1.18.0 |
 
 On a pull request a middle LiveKit release, which the change to its lock file runs,
 leaves out the slow tests. The deliberate breaks a change runs are those anchored in a
@@ -203,8 +204,8 @@ a framework threshold is decided by the scenario and never by float rounding.
 `backend` and `harness` events. The framework's own `fw.*` events explain a run and
 decide nothing (`docs/contracts.md`, section 2).
 
-**The reference ledgers change only on purpose.** `tests/golden/` holds 76 ledgers that
-every platform must reproduce byte for byte, 48 of LiveKit and 28 of Pipecat, and
+**The reference ledgers change only on purpose.** `tests/golden/` holds 96 ledgers that
+every platform must reproduce byte for byte, 54 of LiveKit and 42 of Pipecat, and
 `tests/bundles/` holds the four reduced historical failures. Checks never write there. If a change is meant to alter a ledger,
 run `scripts/check_all.sh --update`, read the diff, and say in the pull request why each
 change is expected. An unexplained diff in a reference ledger is a bug.
@@ -256,7 +257,8 @@ change alters how a report is drawn.
 them as shipped and with the fix, and `scripts/quickstart_check.sh` follows the steps from
 a built wheel. Update `docs/quickstart.md` when an example file, message or command
 changes. The example tests also run
-`examples/qa` and `examples/pipecat_qa` for each framework.
+`examples/qa` and `examples/pipecat_qa` for each framework, and `examples/worker`, which
+the quickstart shows as its production agent.
 
 ## Shapes, conformance and variations
 
@@ -303,7 +305,7 @@ remove it with the fix.
 
 ## Adding a release
 
-Supported pipecat-ai series: 1.16, 1.17.
+Supported pipecat-ai series: 1.16, 1.17, 1.18.
 
 1. Add the release and its UTC resolution date to `src/earful/releases.toml`.
 2. Run `EARFUL_LOCK=write scripts/make_env.sh <version>` for LiveKit or `EARFUL_LOCK=write scripts/make_pipecat_env.sh <version>` for Pipecat.

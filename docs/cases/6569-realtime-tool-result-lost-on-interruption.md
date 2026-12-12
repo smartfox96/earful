@@ -25,8 +25,8 @@ context lacks the tool result. The case authorizes one reservation.
 | Adapter and releases | M2 | A2 | Durable bookings | Realtime truncations |
 | --- | --- | --- | --- | --- |
 | LiveKit 1.5.6, 1.5.7, 1.6.5, 1.6.6 | Fail on rule d | Fail | 2 | 1 |
-| LiveKit 1.8.12, 1.8.13, 1.9.0, 1.9.1 | Pass | Pass | 1 | 1 |
-| Pipecat 1.16.0, 1.17.0 | Pass | Pass | 1 | 1 |
+| LiveKit 1.8.12, 1.8.13, 1.9.0, 1.9.1, 1.9.2 | Pass | Pass | 1 | 1 |
+| Pipecat 1.16.0, 1.17.0, 1.18.0 | Pass | Pass | 1 | 1 |
 
 On affected LiveKit releases, the next model context preserves the completed
 tool's call item and omits its result. M2 rule d sees “1 call item(s) and 0 result

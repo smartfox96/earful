@@ -154,12 +154,6 @@ def make_agent_options_handler(
         agent: lk.Agent, agent_name: str, orig_update: Any, *args: Any, **kwargs: Any
     ) -> Any:
         _ = agent
-        expressive = kwargs.get("expressive", seams.NOT_GIVEN)
-        if is_given(expressive) and bool(expressive):
-            msg = f"{agent_name}.update_options(expressive=...): {options.REFUSED['expressive']}"
-            if witness.refusal is None:
-                witness.refusal = msg
-            raise CaseRefused(msg)
         if not entrypoint:
             for opt in ("stt", "vad", "llm", "tts"):
                 if opt in kwargs and is_given(kwargs[opt]):

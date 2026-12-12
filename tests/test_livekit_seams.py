@@ -548,5 +548,8 @@ async def test_pre_101_seams_toolsets_server_bap_tagger_and_update_options():
     with seams.stub_silero_vad():
         pass
 
+    with seams.skip_turn_detector_languages():
+        pass
+
     agent = lk.Agent(instructions="test")
     seams.wrap_agent_update_options(agent, lambda orig: orig)

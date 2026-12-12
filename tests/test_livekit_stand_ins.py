@@ -13,6 +13,7 @@ pytest.importorskip("livekit.agents")
 
 import livekit.agents as lk
 from livekit import rtc
+from livekit.agents.ipc.inference_executor import InferenceExecutor
 
 from earful.core.witnessing import failures_into
 from earful.livekit.container import NotModelled, VirtualJobContext
@@ -20,7 +21,6 @@ from earful.livekit.container import NotModelled, VirtualJobContext
 _JOB_CONTEXT_15 = {
     "add_participant_entrypoint",
     "add_sip_participant",
-    "inference_executor",
     "make_session_report",
     "session_directory",
     "token_claims",
@@ -52,21 +52,25 @@ _SURFACE_15 = {
     "JobContext": _JOB_CONTEXT_15,
     "Room": _ROOM_15,
     "RemoteParticipant": _PARTICIPANT_15,
+    "InferenceExecutor": set(),
 }
 _SURFACE_16 = {
     "JobContext": _JOB_CONTEXT_15,
     "Room": _ROOM_16,
     "RemoteParticipant": _PARTICIPANT_16,
+    "InferenceExecutor": set(),
 }
 _SURFACE_18 = {
     "JobContext": _JOB_CONTEXT_18,
     "Room": _ROOM_16,
     "RemoteParticipant": _PARTICIPANT_16,
+    "InferenceExecutor": set(),
 }
 _SURFACE_191 = {
     "JobContext": _JOB_CONTEXT_191,
     "Room": _ROOM_16,
     "RemoteParticipant": _PARTICIPANT_16,
+    "InferenceExecutor": set(),
 }
 
 # What each stand-in does not model, by livekit-agents release. A release that adds a member
@@ -80,6 +84,7 @@ UNMODELLED: dict[str, dict[str, set[str]]] = {
     "1.8.13": _SURFACE_18,
     "1.9.0": _SURFACE_18,
     "1.9.1": _SURFACE_191,
+    "1.9.2": _SURFACE_191,
 }
 
 
@@ -90,6 +95,7 @@ def _pairs() -> list[tuple[str, object, type]]:
         ("JobContext", ctx, lk.JobContext),
         ("Room", ctx.room, rtc.Room),
         ("RemoteParticipant", caller, rtc.RemoteParticipant),
+        ("InferenceExecutor", ctx.inference_executor, InferenceExecutor),
     ]
 
 
@@ -119,13 +125,13 @@ def unmodelled() -> dict[str, set[str]]:
     return UNMODELLED[lk.__version__]
 
 
-@pytest.mark.parametrize("index", range(3))
+@pytest.mark.parametrize("index", range(4))
 def test_a_stand_in_has_its_class_members_or_names_those_it_does_not_model(index, unmodelled):
     name, stand_in, real = _pairs()[index]
     assert _public(real) - _modelled(stand_in) == unmodelled[name]
 
 
-@pytest.mark.parametrize("index", range(3))
+@pytest.mark.parametrize("index", range(4))
 def test_a_modelled_method_takes_every_argument_the_real_one_takes(index, unmodelled):
     _name, stand_in, real = _pairs()[index]
     narrower = []

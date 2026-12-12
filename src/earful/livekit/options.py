@@ -36,6 +36,7 @@ PASSED = {
     "session_close_transcript_timeout": "how long a close waits for a transcript",
     "transcription_timeout": "how long the framework waits for a final transcript",
     "tts_text_transforms": "what the framework does to a reply's text before the voice",
+    "expressive": "expressive speech, which livekit-agents leaves off for a voice with no markup",
 }
 # AgentSession options a Case field sets.
 FROM_CASE = {
@@ -76,7 +77,6 @@ REFUSED = {
     "stt_context_options": "gives hints to a real speech-to-text, which the scripted one ignores",
     "keyterms_options": "gives hints to a real speech-to-text, which the scripted one ignores",
     "tool_handling": "runs tools asynchronously, which Earful does not model",
-    "expressive": "asks a real voice for expressive speech",
     "discard_audio_if_uninterruptible": _DEPRECATED,
     "min_interruption_words": _DEPRECATED,
     "resume_false_interruption": _DEPRECATED,
@@ -84,7 +84,9 @@ REFUSED = {
 }
 
 # Agent options run as the application wrote them.
-AGENT_RUN = frozenset({"instructions", "id", "chat_ctx", "tools", "min_consecutive_speech_delay"})
+AGENT_RUN = frozenset(
+    {"instructions", "id", "chat_ctx", "tools", "min_consecutive_speech_delay", "expressive"}
+)
 # Agent options that land in its turn_handling, which ``agent_refusal`` reads.
 AGENT_TURNS = frozenset(
     {
@@ -103,7 +105,6 @@ AGENT_REFUSED = {
     "tts": "would replace Earful's scripted voice",
     "mcp_servers": REFUSED["mcp_servers"],
     "tool_handling": REFUSED["tool_handling"],
-    "expressive": REFUSED["expressive"],
     "use_tts_aligned_transcript": REFUSED["use_tts_aligned_transcript"],
 }
 # An agent's turn option the header states -> the Case field that sets it. The two must agree.
@@ -159,7 +160,6 @@ def refuse_session_kwargs(given: Mapping[str, Any]) -> None:
 _ENTRYPOINT_REFUSED_SESSION = (
     "mcp_servers",
     "tool_handling",
-    "expressive",
     "use_tts_aligned_transcript",
     "ivr_detection",
 )

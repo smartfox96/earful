@@ -29,10 +29,15 @@ a defect of the framework, of the application or of the test is decided by a per
 - **The voice.** Each word's audio is as long as its letters times `seconds_per_letter`.
   A real voice drifts from the framework's estimate of what was spoken by other amounts,
   which is why M1's tolerance is declared and its measured drift is on every verdict
-  ([`contracts.md`](contracts.md#m1-played-vs-remembered)).
+  ([`contracts.md`](contracts.md#m1-played-vs-remembered)). On LiveKit the scripted voice
+  declares no markup, so livekit-agents leaves `expressive` off, and a scripted reply that
+  contains markup tags is spoken as written.
 - **Turns.** By default a turn ends on the scripted VAD's silence (or, in `entrypoint=`
   mode, a scripted turn detector or analyzer substituting for the application's own). A
-  real turn-taking model's predictions are outside what a run tests.
+  real turn-taking model's predictions are outside what a run tests. On LiveKit, a plugin
+  turn detector the entrypoint builds, such as `MultilingualModel()` or `EnglishModel()`,
+  is built without its downloaded model files and then replaced by the scripted one. A
+  model the application runs through `JobContext.inference_executor` makes the run invalid.
   In direct `agent=` mode on LiveKit, Earful traces typed and untyped `AgentSession`
   constructors, local variables, and module functions or methods in the selected agent's
   module to report scope; use `Case(entrypoint=...)` to run unmodified `entrypoint(ctx)`
@@ -141,7 +146,7 @@ placing turns relative to a prefix run:
   `MCPToolset` and remote/dynamic `AsyncToolset`s are refused by name. Unwitnessed tools
   make the run invalid or unobservable.
 - Unsupported runtime options and topologies are refused before running: on LiveKit,
-  `turn_detection="manual"`, `mcp_servers`, `tool_handling`, `expressive`,
+  `turn_detection="manual"`, `mcp_servers`, `tool_handling`,
   `use_tts_aligned_transcript`, `ivr_detection`, `RunContext.update()`, non-default
   `on_duplicate`, and mid-run cascade <-> realtime mode switches; on Pipecat,
   `ExternalUserTurnStrategies`, `EagerUserTurnStopStrategy`,
@@ -195,7 +200,7 @@ What the contracts leave alone:
   batch before committing `function_call` and `function_call_output` items into the chat
   context. While a sibling call in the batch is still running, M2 does not fault an earlier
   completed call in that batch for missing items on intermediate requests.
-- In stock `pipecat-ai` (`1.16.0`, `1.17.0`), `FunctionCallCancelFrame` is a `SystemFrame`
+- In stock `pipecat-ai` (`1.16.0`, `1.17.0`, `1.18.0`), `FunctionCallCancelFrame` is a `SystemFrame`
   that jumps ahead of `FunctionCallInProgressFrame` (`ControlFrame`) when the user barges in
   before `LLMAssistantAggregator` processes the in-progress frame; the aggregator ignores
   the early cancel and leaves `"IN_PROGRESS"` (or an async-tool status message) in
@@ -242,13 +247,13 @@ other work on the machine shows as drift
 
 | | Tested |
 | --- | --- |
-| livekit-agents | 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1 |
-| pipecat-ai | 1.16.0, 1.17.0 |
+| livekit-agents | 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1, 1.9.2 |
+| pipecat-ai | 1.16.0, 1.17.0, 1.18.0 |
 | Python | 3.10 to 3.14 with livekit-agents, 3.11 to 3.13 with pipecat-ai |
 | Systems | Linux and macOS. Windows is not tested |
 
 A release inside an extra's range that is not in the table is accepted with a warning.
-A release outside the range is refused. Supported pipecat-ai series: 1.16, 1.17. See the
+A release outside the range is refused. Supported pipecat-ai series: 1.16, 1.17, 1.18. See the
 release table ([`compatibility.md`](compatibility.md)).
 
 A search of your own agent on a release that has one of the known defects can meet
