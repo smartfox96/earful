@@ -8,6 +8,27 @@ formats have versions of their own
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-12
+
+- Support pipecat-ai 1.18.0. `earful[pipecat]` accepts releases from 1.16 up to, and not
+  including, 1.19.
+- Test livekit-agents 1.9.2, the release `pip install "earful[livekit]"` installs, so a
+  first run prints no `UntestedRelease` warning.
+- The README quickstart runs from a PyPI install: it downloads the two files of the
+  booking example in place of asking for a checkout.
+- `docs/quickstart.md` shows a production worker, `examples/worker`, tested through its
+  own entrypoint: an agent whose constructor needs arguments, an HTTP request at
+  startup, and a tool that writes through a client of its own.
+- A LiveKit entrypoint can build a plugin turn detector, such as `MultilingualModel()` or
+  `EnglishModel()`. `JobContext.inference_executor` is there to hold, the detector is
+  built without its downloaded files, and the scripted turn detector replaces it. A model
+  the application runs through the executor makes the run invalid.
+- `expressive` on `AgentSession`, on `Agent` and in `update_options` is passed to
+  livekit-agents as written. The scripted voice declares no markup, so livekit-agents
+  leaves expressive speech off and the run is the one without the option.
+- An exception raised during a LiveKit run no longer carries a `ModuleNotFoundError` for
+  `livekit.plugins` in its traceback when the Silero plugin is not installed.
+
 ## [1.0.2] - 2026-12-11
 
 - A1 now reports an ambiguous write when an aiohttp request ties an intent retirement
@@ -550,7 +571,8 @@ The first release.
 - The formats `earful.ledger/1`, `earful.case/1` and `earful.bundle/1`, each with a
   JSON Schema.
 
-[Unreleased]: https://github.com/smartfox96/earful/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/smartfox96/earful/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/smartfox96/earful/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/smartfox96/earful/compare/v1.0.0...v1.0.2
 [1.0.1]: https://github.com/smartfox96/earful/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/smartfox96/earful/compare/v0.9.1...v1.0.0
