@@ -7,7 +7,7 @@ is not claimed to.
 
 ## livekit-agents
 
-Earful supports 8 releases. Each is installed with its dependencies resolved as of a
+Earful supports 9 releases. Each is installed with its dependencies resolved as of a
 date a few days after it came out, which gives the set the release was tested with at the
 time (`scripts/make_env.sh`). The date runs to the end of that day in UTC. The set each
 release resolves to on Python 3.13 is recorded in `compat/`, and CI fails if an
@@ -23,6 +23,7 @@ environment it builds on Python 3.13 holds anything else.
 | 1.8.13 | 2026-11-20 | `compat/lk-1.8.13.lock.txt` | repaired | repaired | repaired |
 | 1.9.0 | 2026-11-26 | `compat/lk-1.9.0.lock.txt` | repaired | repaired | repaired |
 | 1.9.1 | 2026-12-02 | `compat/lk-1.9.1.lock.txt` | repaired | repaired | repaired |
+| 1.9.2 | 2026-12-12 | `compat/lk-1.9.2.lock.txt` | repaired | repaired | repaired |
 
 The last 3 columns say whether the release has the 3 known defects Earful reproduces
 (`docs/cases/`). A search of your own agent on an affected release can meet them.
@@ -51,16 +52,17 @@ single-threaded scheduling, so the release canary excludes 2.0 and later.
 
 ## pipecat-ai
 
-Supported pipecat-ai series: 1.16, 1.17. The table gives the release and resolution date
+Supported pipecat-ai series: 1.16, 1.17, 1.18. The table gives the release and resolution date
 used by `scripts/make_pipecat_env.sh`.
 
 | pipecat-ai | Dependencies as of | Lock file | #5823 |
 | --- | --- | --- | --- |
 | 1.16.0 | 2026-11-18 | `compat/pc-1.16.0.lock.txt` | present |
 | 1.17.0 | 2026-11-24 | `compat/pc-1.17.0.lock.txt` | present |
+| 1.18.0 | 2026-12-12 | `compat/pc-1.18.0.lock.txt` | present |
 
 `pip install "earful[pipecat]"` accepts pipecat-ai from 1.16 up to, and not
-including, 1.18, on Python 3.11 or later. pipecat-ai does not support Python 3.10, and
+including, 1.19, on Python 3.11 or later. pipecat-ai does not support Python 3.10, and
 there the extra installs Earful alone. `earful.pipecat` warns once when it is imported on
 a release inside the range that is absent from the table, and refuses to import on a release outside the range.
 
@@ -88,7 +90,7 @@ those of the seventh, and every other option is refused.
 | `min_interruption_duration`, `false_interruption_timeout` | The `Case` fields of those names | `session.min_interruption_duration_us`, `session.false_interruption_timeout_us` |
 | `allow_interruptions`, `preemptive_generation` | The `Case` fields of those names | `session.extra_options`, when false |
 | `turn_detection` | The framework's default on the scripted VAD | `session.turn_detection`, null |
-| `tools`, `max_tool_steps`, `userdata`, `min_consecutive_speech_delay`, `user_away_timeout`, `session_close_transcript_timeout`, `transcription_timeout`, `tts_text_transforms` | Passed as they are | `session.extra_options` |
+| `tools`, `max_tool_steps`, `userdata`, `min_consecutive_speech_delay`, `user_away_timeout`, `session_close_transcript_timeout`, `transcription_timeout`, `tts_text_transforms`, `expressive` | Passed as they are | `session.extra_options` |
 | `aec_warmup_duration` | Refused, and off: it has the framework ignore the user while echo cancellation warms up, and a run has no echo | |
 | `use_tts_aligned_transcript` | Refused: the scripted voice gives no word timings | |
 | `mcp_servers` | Refused: it reaches a server over the network | |
@@ -98,7 +100,6 @@ those of the seventh, and every other option is refused.
 | `loop` | Refused: the loop is Earful's virtual clock | |
 | `stt_context_options`, `keyterms_options` | Refused: hints for a real speech-to-text | |
 | `tool_handling` | Refused: asynchronous tools are not modelled | |
-| `expressive` | Refused: it needs a real voice | |
 | `discard_audio_if_uninterruptible`, `min_interruption_words`, `resume_false_interruption`, `agent_false_interruption_timeout` | Refused: deprecated, and ignored by livekit-agents once `turn_handling` is given, as Earful gives it | |
 
 `Agent` options. An agent that becomes active during a run, by a handover or as a task,
@@ -106,13 +107,13 @@ is held to the same rules, and one that breaks them makes the run invalid.
 
 | Option | What Earful does |
 | --- | --- |
-| `instructions`, `id`, `chat_ctx`, `tools`, `min_consecutive_speech_delay` | Run as written. Each tool is witnessed |
+| `instructions`, `id`, `chat_ctx`, `tools`, `min_consecutive_speech_delay`, `expressive` | Run as written. Each tool is witnessed |
 | `allow_interruptions`, and `enabled` of the interruption and of preemptive generation in `turn_handling` | Run as written. L2 holds the agent to its policy `interruptions_allowed` |
 | `min_endpointing_delay`, `max_endpointing_delay`, and `min_duration` and `false_interruption_timeout` of the interruption in `turn_handling` | Must equal the `Case` field the header states |
 | `turn_detection` | `None` or `"vad"`, which run as the session's default does |
 | Any other key of `turn_handling` | Must equal what the session holds, such as the endpointing mode `"fixed"` and the interruption mode `"vad"` |
 | `stt`, `vad`, `llm`, `tts` | Refused: the agent's own would replace Earful's scripted providers |
-| `mcp_servers`, `tool_handling`, `expressive`, `use_tts_aligned_transcript` | Refused, as on the session |
+| `mcp_servers`, `tool_handling`, `use_tts_aligned_transcript` | Refused, as on the session |
 
 The scripted model keeps to what a request allows. A reply that calls a tool under
 `tool_choice="none"`, which livekit-agents sends once `max_tool_steps` rounds of tool
@@ -145,7 +146,8 @@ Linux with Python 3.13.
 | 1.8.12 | Linux, macOS | |
 | 1.8.13 | Linux, macOS | |
 | 1.9.0 | Linux, macOS | |
-| 1.9.1 | Linux, macOS | 3.12, 3.14 |
+| 1.9.1 | Linux, macOS | |
+| 1.9.2 | Linux, macOS | 3.12, 3.14 |
 
 Python 3.10 to 3.14 are each tested with one release. Windows is not tested.
 
@@ -179,6 +181,10 @@ the newest.
 | 1.17.0 | 3.12 | Linux | the built wheel |
 | 1.17.0 | 3.13 | Linux | the checkout |
 | 1.17.0 | 3.13 | macOS | the checkout |
+| 1.18.0 | 3.11 | Linux | the checkout |
+| 1.18.0 | 3.12 | Linux | the built wheel |
+| 1.18.0 | 3.13 | Linux | the checkout |
+| 1.18.0 | 3.13 | macOS | the checkout |
 
 The reference ledgers are the same on every row. On Python 3.11 pipecat-ai replaces
 `asyncio.wait_for` with the one from the `wait_for2` package, which takes more steps of

@@ -14,9 +14,10 @@ waiting for a new turn. [pipecat-ai/pipecat#5823](https://github.com/pipecat-ai/
 | --- | --- | --- | --- |
 | 1.16.0 | fail | pass, one write | reproduced with the recorded ledger |
 | 1.17.0 | fail | pass, one write | reproduced |
+| 1.18.0 | fail | pass, one write | reproduced |
 
 Removing the cough yields one committed reservation and one audible confirmation on
-both releases.
+every release.
 
 ## Reproduce
 
@@ -30,6 +31,10 @@ scripts/make_pipecat_env.sh 1.16.0
 scripts/make_pipecat_env.sh 1.17.0
 .venvs/pc-1.17.0/bin/earful replay tests/bundles/pc-1.16.0.cough_during_tool_call.L1-milestone-3 --expect reproduced
 .venvs/pc-1.17.0/bin/python scripts/spike_5823.py
+
+scripts/make_pipecat_env.sh 1.18.0
+.venvs/pc-1.18.0/bin/earful replay tests/bundles/pc-1.16.0.cough_during_tool_call.L1-milestone-3 --expect reproduced
+.venvs/pc-1.18.0/bin/python scripts/spike_5823.py
 ```
 
 To print every verdict for the recorded run:
@@ -84,12 +89,14 @@ from 0.101 s to 30.590 s in that search.
 ```bash
 .venvs/pc-1.16.0/bin/earful crosscheck earful.pipecat.cases:cough_during_tool_call --runs 3
 .venvs/pc-1.17.0/bin/earful crosscheck earful.pipecat.cases:cough_during_tool_call --runs 3
+.venvs/pc-1.18.0/bin/earful crosscheck earful.pipecat.cases:cough_during_tool_call --runs 3
 ```
 
 | pipecat-ai | Virtual clock | Real clock, 3 runs | Largest drift per run |
 | --- | --- | --- | --- |
 | 1.16.0 | breaks L1 milestone 3 | 3 of 3 agree | 20.5, 18.9, 19.3 ms |
 | 1.17.0 | breaks L1 milestone 3 | 3 of 3 agree | 18.0, 18.8, 17.6 ms |
+| 1.18.0 | breaks L1 milestone 3 | 3 of 3 agree | 15.9, 16.9, 18.5 ms |
 
 The runs agreed on the same committed write, absence of speech, and broken rule.
 The cross-check measures corresponding event times with a 100 ms tolerance.
@@ -101,7 +108,7 @@ The cross-check measures corresponding event times with a 100 ms tolerance.
 - Recorded ledger hash on 1.16.0:
   `7fc5a571b85352655ab1fa4cb49a1f833fe98446f0b433e14399e4a4a11294c0`.
 - Tests: `tests/test_pipecat_historical_cases.py`. CI also runs the 20-run repeatability
-  check and replays the bundle on both supported releases.
+  check and replays the bundle on every supported release.
 
 ## Limits
 

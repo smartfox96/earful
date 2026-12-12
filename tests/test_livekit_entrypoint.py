@@ -25,6 +25,7 @@ from earful.livekit import (
     ScriptedModel,
     UserSpeech,
     run_case,
+    tool_failed,
     tool_returned,
     user_said,
 )
@@ -114,6 +115,115 @@ def test_starter_entrypoint_substitutes_providers_and_turn_detector_and_greets()
     assert "_DummyTurnDetector" in substituted["turn_detection"]
     assert "StarterAssistant.llm" in substituted
     assert "substituted providers" in result.report.session_scope
+
+
+class _ExecutorTurnDetector(_DummyTurnDetector):
+    """Holds the job's inference executor from its constructor, as LiveKit's plugin does."""
+
+    def __init__(self, inference_executor: Any = None) -> None:
+        self._executor = inference_executor or lk.get_job_context().inference_executor
+
+
+def _turn_detector_case(build: Any, *, on_agent: bool = False) -> Case:
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        detector = build()
+        session: lk.AgentSession[Any] = lk.AgentSession(
+            llm="openai/gpt-4o-mini", **({} if on_agent else {"turn_detection": detector})
+        )
+        agent = lk.Agent(
+            instructions="You host a bistro.", **({"turn_detection": detector} if on_agent else {})
+        )
+        await session.start(agent=agent, room=ctx.room)
+
+    return Case(
+        name="built_turn_detector",
+        entrypoint=entrypoint,
+        speeches=[UserSpeech(start=0.5, end=1.5, transcript="Hello there.")],
+        policy=ScriptedModel().otherwise(say="Welcome to the bistro."),
+    )
+
+
+@pytest.mark.parametrize("on_agent", [False, True])
+def test_a_turn_detector_holding_the_inference_executor_is_substituted(on_agent):
+    result = run_case(_turn_detector_case(_ExecutorTurnDetector, on_agent=on_agent))
+    assert result.report.valid
+    assert result.report.outcome("L1") == PASS
+    assert result.report.outcome("M2") == PASS
+    substituted = result.events[0]["data"]["scenario"]["substituted"]
+    key = "Agent.turn_detection" if on_agent else "turn_detection"
+    assert "_ExecutorTurnDetector" in substituted[key]
+    assert "substituted providers" in result.report.session_scope
+
+
+def test_running_a_model_through_the_inference_executor_makes_the_run_invalid():
+    class Host(lk.Agent):
+        @lk.function_tool
+        async def classify(self) -> str:
+            """Classify the caller's request with a local model."""
+            executor = lk.get_job_context().inference_executor
+            found = await executor.do_inference("intent_classifier", b"{}")
+            return found.decode() if found else ""
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        session: lk.AgentSession[Any] = lk.AgentSession(llm="openai/gpt-4o-mini")
+        await session.start(agent=Host(instructions="You host a bistro."), room=ctx.room)
+
+    case = Case(
+        name="local_inference",
+        entrypoint=entrypoint,
+        speeches=[UserSpeech(start=0.5, end=1.5, transcript="Hello there.")],
+        policy=ScriptedModel()
+        .when(tool_failed("classify"), say="Sorry.")
+        .otherwise(call="classify"),
+    )
+    result = run_case(case, require_valid=False)
+    assert not result.report.valid
+    assert result.invalid == [
+        "harness error: InferenceExecutor.do_inference('intent_classifier') is not modelled"
+    ]
+
+
+def test_the_turn_detector_plugin_is_built_without_its_downloaded_languages(monkeypatch):
+    import sys
+    import types
+
+    class EOUModelBase(_DummyTurnDetector):
+        def __init__(
+            self,
+            model_type: str = "en",
+            inference_executor: Any = None,
+            unlikely_threshold: float | None = None,
+            load_languages: bool = True,
+        ) -> None:
+            self._executor = inference_executor or lk.get_job_context().inference_executor
+            if load_languages:
+                raise RuntimeError('Could not find file "languages.json".')
+
+    class MultilingualModel(EOUModelBase):
+        def __init__(self) -> None:
+            super().__init__(model_type="multilingual")
+
+    plugin = types.ModuleType("livekit.plugins.turn_detector.base")
+    monkeypatch.setattr(plugin, "EOUModelBase", EOUModelBase, raising=False)
+    monkeypatch.setitem(sys.modules, "livekit.plugins.turn_detector.base", plugin)
+    init = EOUModelBase.__init__
+
+    result = run_case(_turn_detector_case(MultilingualModel))
+    assert result.report.valid and result.report.outcome("M2") == PASS
+    substituted = result.events[0]["data"]["scenario"]["substituted"]
+    assert "MultilingualModel" in substituted["turn_detection"]
+    assert EOUModelBase.__init__ is init
+
+
+def test_the_livekit_inference_turn_detector_built_in_the_entrypoint_is_substituted():
+    from livekit.agents import inference
+
+    if not hasattr(inference, "TurnDetector"):
+        pytest.skip(f"livekit-agents {lk.__version__} has no inference.TurnDetector")
+    result = run_case(_turn_detector_case(inference.TurnDetector))
+    assert result.report.valid and result.report.outcome("M2") == PASS
+    substituted = result.events[0]["data"]["scenario"]["substituted"]
+    assert substituted["turn_detection"].startswith("livekit.agents.inference.")
 
 
 def test_outbound_sip_entrypoint_uses_job_context_tool_wait_and_deletes_room():

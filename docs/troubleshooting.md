@@ -1,7 +1,7 @@
 # Troubleshooting
 
 This page is keyed on the message Earful prints. Each message is quoted as livekit-agents
-1.9.1 or pipecat-ai 1.16.0 gives it, with the names of the quickstart's booking example.
+1.9.2 or pipecat-ai 1.16.0 gives it, with the names of the quickstart's booking example.
 Search the page for a few words of yours.
 
 A message reaches you in one of three ways. The `earful` command prints a refusal as one
@@ -40,7 +40,7 @@ The adapter refuses to import on a release its extra does not accept
 ### The framework release is not tested
 
 ```text
-UntestedRelease: Earful is not tested on livekit-agents 1.8.11. The tested releases are: 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1
+UntestedRelease: Earful is not tested on livekit-agents 1.8.11. The tested releases are: 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1, 1.9.2
 ```
 
 A warning, given once when the adapter is imported. The release is in the range and no
@@ -334,6 +334,22 @@ invalid: harness error: __main__.Unbuilt.at reads the wall clock and could not b
 A pydantic model has a field whose default is a clock read, and its validator could not
 be rebuilt. The message names the model and the field
 ([`compatibility.md`](compatibility.md#the-virtual-clock)).
+
+### A LiveKit member Earful does not model
+
+```text
+invalid: harness error: JobContext.session_directory is not modelled
+invalid: harness error: InferenceExecutor.do_inference('lk_end_of_utterance_en') is not modelled
+```
+
+In `entrypoint=` mode the application runs on Earful's in-memory `JobContext` and `Room`.
+Reading a member they do not model makes the run invalid and names the member. When the
+error ends the entrypoint, the command refuses the run with the same message and exits 2.
+
+A plugin turn detector built in the entrypoint, such as `MultilingualModel()`, holds the
+job's inference executor and is replaced by the scripted turn detector, so it never runs.
+`do_inference` is reached only by a model the application runs itself, which would take
+real time outside the virtual clock. Stand in for that call in the test.
 
 ## A run that raises
 
@@ -825,7 +841,7 @@ to observe the outcome.
 ## LiveKit runtime option and close errors
 
 ```text
-session_kwargs 'custom' is not an AgentSession option Earful models on livekit-agents 1.9.1; it passes ['max_tool_steps']
+session_kwargs 'custom' is not an AgentSession option Earful models on livekit-agents 1.9.2; it passes ['max_tool_steps']
 session.update_options(turn_detection='manual'): Earful scripts the VAD, and runs only the framework's default on it (None or 'vad')
 tool 'book' awaited session.aclose(), which interrupts speech and deadlocks waiting for the tool itself to finish; call session.shutdown() instead
 ```
@@ -833,7 +849,7 @@ tool 'book' awaited session.aclose(), which interrupts speech and deadlocks wait
 Use a modeled session option, keep the scripted VAD's supported detection
 mode, and call `session.shutdown()` when a tool needs to end the session.
 LiveKit entrypoints also refuse `mcp_servers`, `MCPToolset` / remote `AsyncToolset`,
-`tool_handling`, `expressive=True`, `use_tts_aligned_transcript`, `ivr_detection`,
+`tool_handling`, `use_tts_aligned_transcript`, `ivr_detection`,
 `RunContext.update()`, non-default `on_duplicate`, and mid-run cascade <-> realtime mode
 switches before running.
 

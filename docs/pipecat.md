@@ -435,17 +435,17 @@ cd examples/pipecat_booking
 pytest -q
 ```
 
-The conversation as written passes. On Pipecat 1.17.0, the search reports five rules, including two same-instant cases for M1 rule 4.
+The conversation as written passes. On Pipecat 1.18.0, the search reports four rules and counts three as broken: M1 rule 4 appears only in two same-instant cases.
 
 ```text
-ContractFailure: booking on pipecat-ai 1.17.0: 1102 cases tried, 1102 judged, 4 contract rule(s) broken
+ContractFailure: booking on pipecat-ai 1.18.0: 1102 cases tried, 1102 judged, 3 contract rule(s) broken
 Earful ran the case's bot with Earful's standard pipeline, scripted recognition, model replies and voice. Application entry code was not run.
-    1254 run(s): 6 to find where to put things, 1098 for the cases, 146 to measure the failures, 4 to read an example of each
+    1221 run(s): 6 to find where to put things, 1098 for the cases, 4 to confirm failures in a fresh process, 113 to measure the failures
     by contract: pass, fail, nothing to judge, evidence lost
     A1      0     0  1102     0  Retired intent
     A2    679   406    17     0  One logical effect
     A3   1004     0    98     0  Truthful confirmation
-    M1   1083    17     2     0  Played vs. remembered
+    M1   1088    12     2     0  Played vs. remembered
     M2   1067    35     0     0  Turn integrity
     L1   1079     0    23     0  Progress
     L2      0     0  1102     0  Interruption
@@ -458,11 +458,6 @@ A2/rule  in 406 case(s)  — Duplicate side effect
     breaks with backend.wait 1 under backend.timeout 1, commit first from 0.000 s (no case exists beyond it) to 30.000 s (still breaks where the search stopped)
     breaks with backend.wait 1 under backend.timeout 1, commit later from 0.000 s (no case exists beyond it) to 30.000 s (still breaks where the search stopped)
 
-M1/rule 2  in 5 case(s)  — Heard speech missing from memory
-    call 2: all 6 word(s) were played to the end and none is remembered
-    changed: tts.ttfb 1 at 3.270 s (not declared as written)
-    breaks with tts.ttfb 1 from 3.001 s (a run beyond it could not be judged, invalid: 1 audio samples reached the sink altered) to 33.270 s (still breaks where the search stopped)
-
 M1/rule 4  in 2 case(s)  (at single instants only: same-instant order, not counted)  — Unheard speech in memory
     commit 1: it never became audible, yet 1 word(s) of it are remembered
     final history: it never became audible, yet 1 word(s) of it are remembered
@@ -470,7 +465,7 @@ M1/rule 4  in 2 case(s)  (at single instants only: same-instant order, not count
     breaks with user.hangup 0 from 3.800 s (passes beyond it) to 3.800 s (passes beyond it)
     breaks with user.hangup 0 from 5.440 s (passes beyond it) to 5.440 s (passes beyond it)
 
-M1/rule 5  in 10 case(s)
+M1/rule 5  in 10 case(s)  — Wrong interrupted flag in memory
     final history: the message is marked complete, but 5 of 6 words were played and the playout was cut short
     changed: user.hangup 0 at 4.760 s (not declared as written)
     breaks with user.hangup 0 from 4.760 s (passes beyond it) to 4.939 s (passes beyond it)
@@ -491,7 +486,8 @@ booked a second table. Send the key in `bot.py`:
 ```
 
 The key eliminates the duplicate booking. The remaining findings concern how Pipecat
-updates the conversation context after a cut or a delayed reply.
+updates the conversation context after a cut, and on Pipecat 1.16 and 1.17 after a slow
+voice.
 
 **M2 rule d: a booking with no trace in the context.** Pipecat adds a function call and
 its result to the context once the speech before them has played. The user hangs up
@@ -503,8 +499,10 @@ has neither the call nor its result. The booking was made.
 times by default. Pipecat can commit a word just before it becomes audible, or mark the
 reply complete when its final word starts. A hangup at either boundary can leave the
 context ahead of playout. With `tts_word_timestamps=False`, a sentence-only voice can
-forget an entire interrupted sentence (M1 rule 2). In this search rule 2 also appears
-when a slow voice causes Pipecat to forget a reply that eventually played.
+forget an entire interrupted sentence (M1 rule 2). On Pipecat 1.16.0 and 1.17.0 this
+search also reports M1 rule 2 in 5 cases: when the voice takes more than 3 s to produce
+its first audio, Pipecat forgets a reply that later plays. Pipecat 1.18 keeps waiting for
+the first audio while the voice's request is still running.
 
 If your application stores the context as the record of the call, inspect these findings
 before using it to audit what the bot said and did. The walkthrough discards that context
@@ -516,8 +514,9 @@ when the call ends and allows its memory findings by rule:
     )
 ```
 
-With the key sent and those rules allowed, both tests pass. Allowed rules still appear
-in the report.
+The list names M1 rule 2 because it breaks on Pipecat 1.16 and 1.17. With the key sent
+and those rules allowed, both tests pass on every supported release. Allowed rules still
+appear in the report.
 
 A function call still running when the user speaks is cancelled, which is Pipecat's default
 (`cancel_on_interruption`). A write it had started still commits, the model is shown no

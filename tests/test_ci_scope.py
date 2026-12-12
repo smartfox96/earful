@@ -223,6 +223,7 @@ _EXAMPLES = {
     "src/earful/livekit/**": "src/earful/livekit/seams/providers.py",
     "examples/booking/**": "examples/booking/test_booking.py",
     "examples/qa/**": "examples/qa/test_qa.py",
+    "examples/worker/**": "examples/worker/test_worker.py",
     "skills/**": "skills/earful/SKILL.md",
     "tests/golden/lk-*": "tests/golden/lk-1.5.6.x.jsonl",
     "tests/bundles/pc-**": "tests/bundles/pc-1.16.0.b/minimal.ledger.jsonl",

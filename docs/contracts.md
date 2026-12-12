@@ -631,9 +631,9 @@ Each is a choice with a reasonable alternative, recorded with its reason.
 
 ## 10. What the reference ledgers measure
 
-`earful check tests/golden/lk-*.jsonl --measures` prints these. The 48 LiveKit reference
-ledgers are six cases on eight releases. The 28 Pipecat reference ledgers, fourteen cases
-on two releases (`tests/golden/pc-*`), pass every contract they exercise.
+`earful check tests/golden/lk-*.jsonl --measures` prints these. The 54 LiveKit reference
+ledgers are six cases on nine releases. The 42 Pipecat reference ledgers, fourteen cases
+on three releases (`tests/golden/pc-*`), pass every contract they exercise.
 
 | Measure | Observed | Default it supports |
 | --- | --- | --- |

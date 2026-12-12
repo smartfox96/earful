@@ -475,3 +475,21 @@ def test_each_saved_case_page_runs_its_commands_on_the_named_release(monkeypatch
                 assert all(r.startswith("playout ran ahead of its audio") for r in reasons), output
             else:
                 assert status == (BROKEN if arguments[0] == "check" else OK), (page, arguments)
+
+
+def test_the_quickstart_quotes_what_earful_init_says_of_the_worker(tmp_path, monkeypatch, capsys):
+    import shutil
+
+    from doc_examples import blocks
+
+    from earful.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delitem(sys.modules, "worker", raising=False)
+    shutil.copy(ROOT / "examples/worker/worker.py", tmp_path)
+    assert main(["init", "worker:DriveThruAgent"]) == 2
+    assert "DriveThruAgent(userdata=None) raised" in capsys.readouterr().err
+    assert main(["init", "worker.py:entrypoint", "-o", "test_first.py"]) == 0
+    (warning,) = (line for line in capsys.readouterr().err.splitlines() if "warning" in line)
+    assert warning in [block.strip() for block in blocks("docs/quickstart.md", "text")]
+    monkeypatch.delitem(sys.modules, "worker", raising=False)

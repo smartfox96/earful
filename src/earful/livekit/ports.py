@@ -55,6 +55,7 @@ async def build(case: Case, context: RunContext) -> AsyncIterator[RunPorts]:
             stack.enter_context(seams.patch_builtin_cancellable_tools(tools.witness_tool))
             stack.enter_context(seams.patch_background_audio())
             stack.enter_context(seams.stub_silero_vad())
+            stack.enter_context(seams.skip_turn_detector_languages())
             if case.entrypoint is not None:
                 yield await start_entrypoint(case, context, witness, stack)
             else:

@@ -48,6 +48,11 @@ def _change(path, old, new):
     path.write_text(source.replace(old, new))
 
 
+def _forgets_a_slow_reply():
+    """Pipecat 1.16 and 1.17 forget a reply whose voice takes over 3 s to start (M1 rule 2)."""
+    return tuple(int(part) for part in version("pipecat-ai").split(".")[:2]) < (1, 18)
+
+
 def test_pipecat_as_shipped_the_conversation_passes_and_the_search_finds_a_second_booking(example):
     result = run(example)
     result.assert_outcomes(passed=1, failed=1)
@@ -67,14 +72,26 @@ def test_pipecat_as_shipped_the_conversation_passes_and_the_search_finds_a_secon
         for block in re.findall(r"```text\n(.*?)```", PAGE, flags=re.DOTALL)
         if "ContractFailure" in block
     ]
-    quoted = quoted.replace("pipecat-ai 1.17.0", f"pipecat-ai {version('pipecat-ai')}")
+    quoted = quoted.replace("pipecat-ai 1.18.0", f"pipecat-ai {version('pipecat-ai')}")
     said = result.stdout.str()
+    forgets = _forgets_a_slow_reply()
     for line in filter(None, (line.strip() for line in quoted.splitlines())):
         if "run(s):" in line:
             assert "6 to find where to put things, 1098 for the cases" in said, said
-            assert "146 to measure the failures" in said, said
+            assert forgets or "113 to measure the failures" in said, said
             continue
+        if forgets and line.startswith(("ContractFailure", "M1 ")):
+            continue  # on 1.16 and 1.17 these also count M1 rule 2
         assert line in said, line
+    if forgets:
+        result.stdout.fnmatch_lines(
+            [
+                "*: 1102 cases tried, 1102 judged, 4 contract rule(s) broken",
+                "*M1/rule 2  in 5 case(s)  — Heard speech missing from memory",
+                "*call 2: all 6 word(s) were played to the end and none is remembered",
+                "*breaks with tts.ttfb 1 from 3.001 s *",
+            ]
+        )
 
 
 def test_pipecat_with_a_key_sent_the_second_booking_is_gone_and_the_page_ends_green(example):
@@ -84,12 +101,10 @@ def test_pipecat_with_a_key_sent_the_second_booking_is_gone_and_the_page_ends_gr
     result.assert_outcomes(passed=1, failed=1)
     said = result.stdout.str()
     assert "A2/rule" not in said
-    assert set(re.findall(r"^E\s+([ALM]\d/rule(?: \w)?)  in ", said, re.MULTILINE)) == {
-        "M2/rule d",
-        "M1/rule 2",
-        "M1/rule 4",
-        "M1/rule 5",
-    }
+    found = {"M2/rule d", "M1/rule 4", "M1/rule 5"}
+    if _forgets_a_slow_reply():
+        found.add("M1/rule 2")
+    assert set(re.findall(r"^E\s+([ALM]\d/rule(?: \w)?)  in ", said, re.MULTILINE)) == found
     _change(example.path / "test_booking.py", SEARCHED, ALLOWED)
     run(example).assert_outcomes(passed=2)
 
@@ -159,7 +174,7 @@ def test_each_pipecat_case_page_runs_its_commands_on_the_named_release(monkeypat
                 )
             else:
                 assert status == (BROKEN if command == "check" else OK), output
-    if installed in {"1.16.0", "1.17.0"}:
+    if installed in {"1.16.0", "1.17.0", "1.18.0"}:
         assert {"replay", "crosscheck"} <= ran
 
 

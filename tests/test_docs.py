@@ -462,8 +462,13 @@ def test_each_flagship_case_links_to_its_published_timeline():
 
 
 def test_the_quickstart_shows_the_example_as_it_is_in_the_repository():
-    for name in ("agent.py", "test_booking.py"):
-        source = (ROOT / "examples" / "booking" / name).read_text()
+    for name in (
+        "booking/agent.py",
+        "booking/test_booking.py",
+        "worker/worker.py",
+        "worker/test_worker.py",
+    ):
+        source = (ROOT / "examples" / name).read_text()
         assert f"```python\n{source}```" in QUICKSTART, (
             f"the quickstart does not show {name} as it is"
         )
@@ -1125,12 +1130,18 @@ def test_command_blocks_use_the_installed_cli_and_declared_environments():
             elif page == ROOT / "README.md" and program == "mkdir":
                 assert args == ["-p", "$skill_dir"]
             elif page == ROOT / "README.md" and program == "curl":
-                assert args == [
-                    "-fsSL",
-                    "https://raw.githubusercontent.com/smartfox96/earful/main/skills/earful/SKILL.md",
-                    "-o",
-                    "$skill_dir/SKILL.md",
-                ]
+                raw = "https://raw.githubusercontent.com/smartfox96/earful/main"
+                if args[0] == "-fsSLO":
+                    (url,) = args[1:]
+                    assert url.startswith(f"{raw}/examples/booking/")
+                    assert (ROOT / url.removeprefix(f"{raw}/")).is_file()
+                else:
+                    assert args == [
+                        "-fsSL",
+                        f"{raw}/skills/earful/SKILL.md",
+                        "-o",
+                        "$skill_dir/SKILL.md",
+                    ]
             else:
                 assert program in {"pytest", "git", "cd", "open"} or program.endswith(
                     "/bin/python"

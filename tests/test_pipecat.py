@@ -1203,12 +1203,22 @@ def test_pipecat_a_reply_waits_for_its_first_audio_once_whatever_audio_contexts_
 
 
 def test_pipecat_a_voice_slower_than_pipecat_waits_is_judged():
-    """Pipecat reports an audio context that got no audio within 3 s. The run is still
-    evidence: what Pipecat said of itself is an event, without the context's random id."""
+    """Before 1.18, Pipecat reports an audio context that got no audio within 3 s. The run
+    is still evidence: what Pipecat said of itself is an event, without the context's
+    random id. From 1.18 it waits while the request is running, and reports nothing."""
+    import pipecat
+
     built = replace(greeting(), tts_word_timestamps=None)
     built.delays = [pc.Delay("tts.ttfb", 1, 3.3)]
     result = pc.run(built)
     assert result.report.valid and result.hash == pc.run(built).hash
+    (utterance,) = events(result, "tts.synthesized")
+    (played,) = [e["t_us"] for e in result.events if e["kind"] == "playout.started"]
+    assert played == utterance["started_us"] + utterance["ttfb_us"] == 5_050_000
+    if tuple(int(part) for part in pipecat.__version__.split(".")[:2]) >= (1, 18):
+        assert not events(result, "fw.error")
+        assert result.events[-1]["data"]["framework_warnings"] == 0
+        return
     (reported,) = events(result, "fw.error")
     assert reported["error"] == "TTS context # completed with no audio"
     assert result.events[-1]["data"]["framework_warnings"] == 1
@@ -1241,7 +1251,7 @@ def test_pipecat_adapter_warns_once_when_it_is_imported_on_an_untested_release(i
 
 
 def test_pipecat_outside_the_range_is_refused_by_the_command_before_the_adapter_loads(imported_on):
-    imported_on("pipecat-ai", "1.18.0").is_refused()
+    imported_on("pipecat-ai", "1.19.0").is_refused()
 
 
 def test_pipecat_a_name_an_untested_release_lacks_is_reported_with_the_tested_release(imported_on):
@@ -1250,7 +1260,7 @@ def test_pipecat_a_name_an_untested_release_lacks_is_reported_with_the_tested_re
         "ImportError: earful.pipecat cannot be imported on pipecat-ai 1.16.999, which is not a "
         "tested release (import of pipecat.clocks.base_clock halted"
     )
-    assert said.endswith("The tested releases are: 1.16.0, 1.17.0")
+    assert said.endswith("The tested releases are: 1.16.0, 1.17.0, 1.18.0")
 
 
 def test_pipecat_help_shows_each_public_function_as_a_function_of_the_adapter():

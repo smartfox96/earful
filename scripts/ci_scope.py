@@ -104,6 +104,7 @@ RULES = (
     ("src/earful/livekit/**", "livekit"),
     ("examples/booking/**", "livekit"),
     ("examples/qa/**", "livekit"),
+    ("examples/worker/**", "livekit"),
     ("skills/**", "livekit"),
     ("tests/golden/lk-*", "livekit"),
     ("tests/bundles/pc-**", "pipecat"),
@@ -389,7 +390,8 @@ def table() -> str:
 
         def releases(framework: str, source: str = "checkout") -> str:
             found = {c.version for c in cells if (c.framework, c.source) == (framework, source)}
-            return " and ".join(v for v in {**LIVEKIT, **PIPECAT} if v in found)
+            named = [v for v in {**LIVEKIT, **PIPECAT} if v in found]
+            return " and ".join(filter(None, [", ".join(named[:-1]), *named[-1:]]))
 
         if group == "its release":
             said.append("LiveKit, that release alone")

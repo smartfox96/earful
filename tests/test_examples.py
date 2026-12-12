@@ -110,3 +110,10 @@ def test_the_qa_example_runs_the_conversation_and_search(pytester):
     for name in ("agent.py", "test_qa.py"):
         shutil.copy(qa / name, pytester.path / name)
     run(pytester).assert_outcomes(passed=2)
+
+
+def test_the_worker_example_runs_its_entrypoint_and_search(pytester):
+    worker = EXAMPLE.with_name("worker")
+    for name in ("worker.py", "test_worker.py"):
+        shutil.copy(worker / name, pytester.path / name)
+    run(pytester).assert_outcomes(passed=2)

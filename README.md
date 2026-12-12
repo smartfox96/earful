@@ -15,10 +15,10 @@ events that explain the failure.
 | Case | Failure timeline | Affected releases tested | Repaired releases tested |
 | --- | --- | --- | --- |
 | Quickstart booking | [A timeout and retry book the same table twice](https://smartfox96.github.io/earful/booking.html) | Application retry logic | |
-| [livekit/agents#3702](https://github.com/smartfox96/earful/blob/main/docs/cases/3702-tool-result-lost-on-interruption.md) | [A lost tool result leads to a duplicate booking](https://smartfox96.github.io/earful/livekit-3702.html) | 1.5.6, 1.5.7, 1.6.5 | 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1 |
-| [livekit/agents#5509](https://github.com/smartfox96/earful/blob/main/docs/cases/5509-reply-starts-over-new-turn.md) | [A stale reply starts over a new user turn](https://smartfox96.github.io/earful/livekit-5509.html) | 1.5.6 | 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1 |
-| [livekit/agents#6569](https://github.com/smartfox96/earful/blob/main/docs/cases/6569-realtime-tool-result-lost-on-interruption.md) | [An interrupted realtime response loses the tool result and books twice](https://smartfox96.github.io/earful/livekit-6569.html) | 1.5.6, 1.5.7, 1.6.5, 1.6.6 | 1.8.12, 1.8.13, 1.9.0, 1.9.1 |
-| [pipecat-ai/pipecat#5823](https://github.com/smartfox96/earful/blob/main/docs/cases/5823-cough-silences-tool-reply.md) | [A cough silences the reply after a booking commits](https://smartfox96.github.io/earful/pipecat-5823.html) | 1.16.0, 1.17.0 | none |
+| [livekit/agents#3702](https://github.com/smartfox96/earful/blob/main/docs/cases/3702-tool-result-lost-on-interruption.md) | [A lost tool result leads to a duplicate booking](https://smartfox96.github.io/earful/livekit-3702.html) | 1.5.6, 1.5.7, 1.6.5 | 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1, 1.9.2 |
+| [livekit/agents#5509](https://github.com/smartfox96/earful/blob/main/docs/cases/5509-reply-starts-over-new-turn.md) | [A stale reply starts over a new user turn](https://smartfox96.github.io/earful/livekit-5509.html) | 1.5.6 | 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1, 1.9.2 |
+| [livekit/agents#6569](https://github.com/smartfox96/earful/blob/main/docs/cases/6569-realtime-tool-result-lost-on-interruption.md) | [An interrupted realtime response loses the tool result and books twice](https://smartfox96.github.io/earful/livekit-6569.html) | 1.5.6, 1.5.7, 1.6.5, 1.6.6 | 1.8.12, 1.8.13, 1.9.0, 1.9.1, 1.9.2 |
+| [pipecat-ai/pipecat#5823](https://github.com/smartfox96/earful/blob/main/docs/cases/5823-cough-silences-tool-reply.md) | [A cough silences the reply after a booking commits](https://smartfox96.github.io/earful/pipecat-5823.html) | 1.16.0, 1.17.0, 1.18.0 | none |
 
 ## Two-minute setup with Claude Code or Cursor
 
@@ -55,11 +55,13 @@ model tries a failed tool call again.
 ## Quickstart
 
 1. **Install.** Use the LiveKit install above to run the booking example.
-2. **Run the example.** From an Earful checkout, run these commands. The search
-   exits 1 because it finds a duplicate booking. Open `booking.html` in your browser.
+2. **Run the example.** In an empty directory, download the booking agent and its
+   test, then run the search. It exits 1 because it finds a duplicate booking. Open
+   `booking.html` in your browser.
 
    ```bash
-   cd examples/booking
+   curl -fsSLO https://raw.githubusercontent.com/smartfox96/earful/main/examples/booking/agent.py
+   curl -fsSLO https://raw.githubusercontent.com/smartfox96/earful/main/examples/booking/test_booking.py
    earful search test_booking:booking --quick --keep A2/rule --out failures
    earful report failures/lk-*.booking.A2-rule -o booking.html
    ```
@@ -143,7 +145,7 @@ model tries a failed tool call again.
 | [`docs/glossary.md`](https://github.com/smartfox96/earful/blob/main/docs/glossary.md) | Terms used in cases, contracts, and reports |
 | [`CHANGELOG.md`](https://github.com/smartfox96/earful/blob/main/CHANGELOG.md) | Changes by release |
 
-On Linux and macOS, livekit-agents 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0 and 1.9.1
-run on Python 3.10 to 3.14. pipecat-ai 1.16.0, 1.17.0, on Linux and macOS, Python 3.11 to 3.13.
+On Linux and macOS, livekit-agents 1.5.6, 1.5.7, 1.6.5, 1.6.6, 1.8.12, 1.8.13, 1.9.0, 1.9.1 and 1.9.2
+run on Python 3.10 to 3.14. pipecat-ai 1.16.0, 1.17.0, 1.18.0, on Linux and macOS, Python 3.11 to 3.13.
 
 [Contributing](https://github.com/smartfox96/earful/blob/main/CONTRIBUTING.md) · Apache-2.0

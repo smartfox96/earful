@@ -303,6 +303,18 @@ class _VirtualProc:
     http_proxy: str | None = None  # LiveKit's http_context reads it: a run uses no proxy
 
 
+class _VirtualInferenceExecutor(_StandIn):
+    """Stand-in for LiveKit's ``InferenceExecutor``. An application may hold it. A model run
+    through it would take real time, so a call makes the run invalid and names the method."""
+
+    _models = "InferenceExecutor"
+
+    async def do_inference(self, method: str, data: bytes) -> bytes | None:
+        message = f"InferenceExecutor.do_inference({method!r}) is not modelled"
+        harness_error(message)
+        raise NotModelled(message)
+
+
 class VirtualJobContext(_StandIn):
     """Deterministic in-memory stand-in for ``livekit.agents.JobContext``."""
 
@@ -351,6 +363,7 @@ class VirtualJobContext(_StandIn):
         self._telemetry_state: Any = None
         self._info = _VirtualJobInfo()
         self._tagger = seams.make_tagger()
+        self._inference_executor = _VirtualInferenceExecutor()
         self._shutdown_callbacks: list[Callable[..., Any]] = []
         self._shutdown_reason: str = ""
         self._closed_future: asyncio.Future[Ended] | None = None
@@ -369,6 +382,10 @@ class VirtualJobContext(_StandIn):
     @property
     def tagger(self) -> Any:
         return self._tagger
+
+    @property
+    def inference_executor(self) -> Any:
+        return self._inference_executor
 
     def is_fake_job(self) -> bool:
         return True

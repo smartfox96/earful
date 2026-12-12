@@ -23,6 +23,7 @@ Classification: framework defect. The maintainers accepted the report and merged
 | 1.8.13 | pass | not reproduced |
 | 1.9.0 | pass | not reproduced |
 | 1.9.1 | pass | not reproduced |
+| 1.9.2 | pass | not reproduced |
 
 Every row is the same case run through the same checker. `src/earful/core/` contains no
 reference to this issue.

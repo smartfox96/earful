@@ -1,7 +1,10 @@
 """What a run on LiveKit models of the session's and the agent's options, and what it refuses."""
 
+import copy
 import re
+from collections.abc import Callable
 from dataclasses import asdict, fields
+from typing import Any
 
 import pytest
 
@@ -10,10 +13,13 @@ pytest.importorskip("livekit.agents")
 import livekit.agents as lk
 
 from earful.core.checker import FAIL, NOT_EXERCISED
+from earful.core.ledger import Ledger, compare_view
 from earful.livekit import options
 from earful.livekit.cases import CASES
 from earful.livekit.harness import Case, run_case
 from earful.livekit.providers import ToolCall, UserSpeech, _unserved
+from earful.livekit.voice import StampedTTS
+from earful.scripted.model import Replies
 from earful.scripted.playbook import ScriptedModel, tool_succeeded
 
 
@@ -90,11 +96,12 @@ def test_an_option_no_release_has_is_refused():
         _case(session_kwargs={"speed": 1.2}).check()
 
 
-def test_an_option_the_installed_release_does_not_take_is_refused(monkeypatch):
-    taken = options.session_options() - {"max_tool_steps"}
+@pytest.mark.parametrize(("name", "value"), [("max_tool_steps", 2), ("expressive", True)])
+def test_an_option_the_installed_release_does_not_take_is_refused(monkeypatch, name, value):
+    taken = options.session_options() - {name}
     monkeypatch.setattr(options, "session_options", lambda: taken)
-    with pytest.raises(ValueError, match="'max_tool_steps' is not an AgentSession option"):
-        _case(session_kwargs={"max_tool_steps": 2}).check()
+    with pytest.raises(ValueError, match=f"'{name}' is not an AgentSession option"):
+        _case(session_kwargs={name: value}).check()
 
 
 def test_a_case_that_turns_interruptions_off_is_run_without_them():
@@ -136,7 +143,6 @@ def test_an_agent_with_a_provider_of_its_own_is_refused(provider):
             ("use_tts_aligned_transcript", True),
             ("mcp_servers", [object()]),
             ("tool_handling", {"async_options": {}}),
-            ("expressive", True),
         )
         if name in options.agent_options()
     ],
@@ -149,6 +155,96 @@ def test_an_agent_option_earful_does_not_model_is_refused(option, value):
         assert str(caught.value) == (
             "Agent sets its own mcp_servers, which reaches an MCP server over the network"
         )
+
+
+# The values of expressive the installed release takes: on, and its options.
+_EXPRESSIVE = (
+    [True, {"tts_instructions_append": "Speak warmly."}]
+    if "expressive" in options.session_options()
+    else []
+)
+
+
+def test_the_scripted_voice_declares_no_markup_so_livekit_keeps_expressive_speech_off():
+    voice = StampedTTS(Ledger(lambda: 0, run="options"), Replies(texts={}))
+    markup = getattr(voice, "markup", None)  # a release before 1.6 has none
+    assert markup is not None or "expressive" not in options.session_options()
+    assert markup is None or markup.llm_instructions() is None
+
+
+def _compared(result):
+    """The run's events, without the run id and the header's record of expressive."""
+    view = compare_view(copy.deepcopy(result.ledger.events))
+    view[0]["data"]["scenario"]["session"]["extra_options"].pop("expressive", None)
+    return view
+
+
+@pytest.mark.parametrize("value", _EXPRESSIVE)
+def test_expressive_in_session_kwargs_is_passed_and_the_header_records_it(value):
+    plain = run_case(CASES["reserve_table"]())
+    case = CASES["reserve_table"]()
+    case.session_kwargs = {"expressive": value}
+    result = run_case(case)
+    assert result.report.valid and result.report.outcomes() == plain.report.outcomes()
+    assert _session(result)["extra_options"] == {"expressive": value}
+    assert _compared(result) == _compared(plain)
+
+
+def _host(expressive: Any = None, update: Any = None) -> Callable[[], lk.Agent]:
+    given = {} if expressive is None else {"expressive": expressive}
+
+    class Host(lk.Agent):
+        def __init__(self) -> None:
+            super().__init__(instructions="You are a restaurant host.", **given)
+
+        async def on_enter(self) -> None:
+            if update is not None:
+                self.update_options(expressive=update)
+
+    return Host
+
+
+@pytest.mark.parametrize("value", _EXPRESSIVE)
+@pytest.mark.parametrize("where", ["Agent", "update_options"])
+def test_an_agent_that_sets_expressive_runs_as_one_that_does_not(where, value):
+    case = CASES["barge_in_mid_word"]()
+    case.agent = _host()
+    plain = run_case(case)
+    case.agent = _host(expressive=value) if where == "Agent" else _host(update=value)
+    result = run_case(case)
+    assert result.report.valid and result.report.outcomes() == plain.report.outcomes()
+    assert result.hash == plain.hash
+
+
+def _entrypoint_case(expressive: Any = None, update: Any = None) -> Case:
+    reference = CASES["barge_in_mid_word"]()
+    host = _host(update=update)
+
+    async def entrypoint(ctx: lk.JobContext) -> None:
+        await ctx.connect()
+        given = {} if expressive is None else {"expressive": expressive}
+        session: lk.AgentSession[None] = lk.AgentSession(**given)
+        await session.start(host(), room=ctx.room)
+
+    return Case(
+        name="expressive_entrypoint",
+        entrypoint=entrypoint,
+        speeches=reference.speeches,
+        policy=reference.policy,
+        intents=reference.intents,
+        hangup=reference.hangup,
+        drain_delay=reference.drain_delay,
+    )
+
+
+@pytest.mark.parametrize("value", _EXPRESSIVE)
+@pytest.mark.parametrize("where", ["AgentSession", "update_options"])
+def test_an_entrypoint_that_sets_expressive_runs_as_one_that_does_not(where, value):
+    plain = run_case(_entrypoint_case())
+    given = {"expressive": value} if where == "AgentSession" else {"update": value}
+    result = run_case(_entrypoint_case(**given))
+    assert result.report.valid and result.report.outcomes() == plain.report.outcomes()
+    assert result.hash == plain.hash
 
 
 def test_mcp_servers_session_option_is_refused_without_an_entrypoint_hint():

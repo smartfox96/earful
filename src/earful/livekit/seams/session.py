@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
+import inspect
 from collections.abc import AsyncIterator, Callable, Generator, Iterator
 from typing import Any
 
@@ -437,10 +438,9 @@ class _StubSileroVAD:
 def stub_silero_vad() -> Iterator[None]:
     """Stub ``livekit.plugins.silero.VAD.load`` when installed so prewarm spawns no ONNX threads."""
     try:
-        silero = importlib.import_module("livekit.plugins.silero")
+        silero: Any = importlib.import_module("livekit.plugins.silero")
     except ImportError:
-        yield
-        return
+        silero = None
     vad_cls = getattr(silero, "VAD", None)
     if vad_cls is None or not hasattr(vad_cls, "load"):
         yield
@@ -451,6 +451,27 @@ def stub_silero_vad() -> Iterator[None]:
         return _StubSileroVAD()
 
     with patches.attribute(vad_cls, "load", classmethod(_load)):
+        yield
+
+
+@contextlib.contextmanager
+def skip_turn_detector_languages() -> Iterator[None]:
+    """Build ``livekit.plugins.turn_detector`` models without reading their downloaded
+    ``languages.json`` when the plugin is installed: the scripted turn detector replaces them."""
+    try:
+        plugin: Any = importlib.import_module("livekit.plugins.turn_detector.base")
+    except ImportError:
+        plugin = None
+    model_cls = getattr(plugin, "EOUModelBase", None)
+    init = model_cls.__init__ if model_cls is not None else None
+    if init is None or "load_languages" not in inspect.signature(init).parameters:
+        yield
+        return
+
+    def _init(self: Any, *args: Any, **kwargs: Any) -> None:
+        init(self, *args, **{**kwargs, "load_languages": False})
+
+    with patches.attribute(model_cls, "__init__", _init):
         yield
 
 

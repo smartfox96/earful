@@ -487,10 +487,31 @@ MUTANTS = [
         first="a_verdict_that_fails_keeps",
     ),
     Mutant(
+        "livekit job: the job has no inference executor to hold",
+        "src/earful/livekit/container.py",
+        "self._inference_executor = _VirtualInferenceExecutor()",
+        "self._inference_executor = None",
+        first="running_a_model_through_the_inference_executor",
+    ),
+    Mutant(
+        "livekit seams: a plugin turn detector reads its downloaded languages",
+        "src/earful/livekit/seams/session.py",
+        'init(self, *args, **{**kwargs, "load_languages": False})',
+        "init(self, *args, **kwargs)",
+        first="turn_detector_plugin_is_built_without_its_downloaded_languages",
+    ),
+    Mutant(
+        "livekit options: expressive in session_kwargs is not passed",
+        "src/earful/livekit/options.py",
+        '"expressive": "expressive speech,',
+        '"expressive_": "expressive speech,',
+        first="expressive_in_session_kwargs_is_passed",
+    ),
+    Mutant(
         "releases: the Pipecat range includes an untested series",
         "src/earful/releases.toml",
-        'below = "1.18"',
         'below = "1.19"',
+        'below = "1.20"',
         first="each_extra_accepts_the_releases",
     ),
     Mutant(
