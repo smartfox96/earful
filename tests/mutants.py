@@ -4758,14 +4758,14 @@ MUTANTS = [
         "src/earful/pipecat/worker.py",
         "        if frame.exception is not None or frame.fatal:\n",
         "        if True:\n",
-        first="slower_than_pipecat_waits_is_judged",
+        first="error_a_processor_reports_without_an_exception",
     ),
     Mutant(
         "pipecat: a random id reaches the ledger",
         "src/earful/pipecat/worker.py",
         '            error=_UNSTABLE.sub("#", frame.error),\n',
         "            error=frame.error,\n",
-        first="slower_than_pipecat_waits_is_judged",
+        first="error_a_processor_reports_without_an_exception",
     ),
     Mutant(
         "pipecat: a programmatic run prints what the framework logs",

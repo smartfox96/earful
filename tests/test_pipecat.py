@@ -1224,6 +1224,26 @@ def test_pipecat_a_voice_slower_than_pipecat_waits_is_judged():
     assert result.events[-1]["data"]["framework_warnings"] == 1
 
 
+class _Complains(FrameProcessor):
+    """Reports an error of its own, naming a random id, as the pipeline starts."""
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        await self.push_frame(frame, direction)
+        if isinstance(frame, StartFrame):
+            await self.push_error("context 123e4567-e89b-12d3-a456-426614174000 went quiet")
+
+
+def test_pipecat_an_error_a_processor_reports_without_an_exception_is_an_event_of_the_run():
+    """The run stays valid, and the event carries the error with its random id taken out."""
+    built = _around(greeting(), _Complains, "llm")
+    result = pc.run(built)
+    assert result.report.valid and result.hash == pc.run(built).hash
+    (reported,) = events(result, "fw.error")
+    assert reported["error"] == "context # went quiet"
+    assert result.events[-1]["data"]["framework_warnings"] == 1
+
+
 def test_pipecat_search_is_quiet(tmp_path, capsys):
     from earful.pipecat.cases import cough_during_tool_call
     from earful.pipecat.harness import run_case

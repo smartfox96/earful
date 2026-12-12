@@ -296,7 +296,9 @@ async def entrypoint(ctx: lk.JobContext) -> None:
 ```
 
 The test runs that entrypoint as it is and declares what the worker reaches for. Save it
-as `test_worker.py` and run `pytest`. Both tests pass.
+as `test_worker.py` and run `pytest`. Both tests pass on livekit-agents 1.8.12 and later. On
+an earlier release the search reports what that release leaves out of the model's context
+when the caller hangs up (M2).
 
 <!-- examples/worker/test_worker.py -->
 ```python

@@ -113,7 +113,16 @@ def test_the_qa_example_runs_the_conversation_and_search(pytester):
 
 
 def test_the_worker_example_runs_its_entrypoint_and_search(pytester):
+    """The conversation passes on every release. Before 1.8.12 the search finds what the
+    release leaves out of the model's context when the caller hangs up (M2)."""
     worker = EXAMPLE.with_name("worker")
     for name in ("worker.py", "test_worker.py"):
         shutil.copy(worker / name, pytester.path / name)
-    run(pytester).assert_outcomes(passed=2)
+    result = run(pytester)
+    if VERSION >= (1, 8, 12):
+        result.assert_outcomes(passed=2)
+    else:
+        result.assert_outcomes(passed=1, failed=1)
+        said = result.stdout.str()
+        assert set(re.findall(r"^E\s+([ALM]\d)/rule \w  in ", said, re.MULTILINE)) == {"M2"}, said
+        assert "changed: user.hangup 0" in said
